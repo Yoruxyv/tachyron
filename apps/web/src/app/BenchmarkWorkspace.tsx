@@ -73,27 +73,38 @@ export default function BenchmarkWorkspace({
   const [mode, setMode] = useState<ExecutionMode>(
     operations.mode ?? 'benchmark',
   );
+  const [calibrationId, setCalibrationId] = useState(
+    operations.calibrationId ?? '',
+  );
   const formMode = execution.pending || active ? 'benchmark' : mode;
   const inspectionCounts = measuredCounts(
     history.detail?.result?.summaries ?? [],
   );
+  const formDisabled =
+    execution.busy ||
+    active ||
+    execution.coolingDown ||
+    importing ||
+    (view === 'experiments' && (operations.sending || operations.running));
+  function reuseSelection(source: string, dataset: string) {
+    setCalibrationId(source);
+    selectDataset(dataset);
+    setMode('reuse');
+    document.getElementById('experiment-configuration')?.focus();
+  }
   const form = (
     <JobForm
       datasets={datasets}
       datasetError={datasetError}
       retryDatasets={retryDatasets}
-      disabled={
-        execution.busy ||
-        active ||
-        execution.coolingDown ||
-        importing ||
-        (view === 'experiments' && (operations.sending || operations.running))
-      }
+      disabled={formDisabled}
       {...(view === 'experiments' && {
         controls: {
           value: formMode,
           select: setMode,
           execution: operations,
+          calibrationId,
+          setCalibrationId,
         },
       })}
       importAction={view === 'experiments' ? importAction : undefined}
@@ -171,6 +182,8 @@ export default function BenchmarkWorkspace({
           acceptedRunId={operations.runId}
           locked={operations.running}
           onState={operations.observe}
+          onReuse={reuseSelection}
+          reuseDisabled={formDisabled}
         />
       </div>
     );

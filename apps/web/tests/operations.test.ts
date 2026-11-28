@@ -36,6 +36,38 @@ describe('C2 dashboard writes', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('verifies the acknowledged source before trusting a reuse submission', async () => {
+    const body = {
+      dataset_id: 'browser-test',
+      mode: 'reuse',
+      calibration_id: otherRunId,
+    } as const;
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          operation({ mode: 'reuse', source_calibration_id: runId }),
+          { status: 202 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          operation({ mode: 'reuse', source_calibration_id: otherRunId }),
+          { status: 202 },
+        ),
+      );
+    vi.stubGlobal('fetch', fetch);
+    const signal = new AbortController().signal;
+    await expect(startOperation(body, signal)).rejects.toMatchObject({
+      status: 0,
+    });
+    await expect(startOperation(body, signal)).resolves.toMatchObject({
+      mode: 'reuse',
+      source_calibration_id: otherRunId,
+    });
+    expect(fetch.mock.calls[1]?.[1]?.body).toBe(JSON.stringify(body));
+  });
+
   it('requires server evidence of cancellation or a terminal outcome', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -101,6 +133,8 @@ describe('C2 snapshot decoding', () => {
     { events: [observation(2)] },
     { pool: { requested_workers: 2, observed_workers: [{ pid: 1 }] } },
     { resync_required: true },
+    { mode: 'reuse' },
+    { source_calibration_id: otherRunId },
   ])(
     'rejects incompatible snapshots instead of displaying partial state (%j)',
     (field) => {

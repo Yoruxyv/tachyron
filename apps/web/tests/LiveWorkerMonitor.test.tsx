@@ -15,6 +15,55 @@ import {
 } from './operation-fixtures';
 
 describe('live worker monitor presentation', () => {
+  it.each([true, false])(
+    'offers reuse only for a measured selection (fallback %s)',
+    async (fallback) => {
+      const user = userEvent.setup();
+      const onReuse = vi.fn();
+      const snapshot = api.parseOperation(
+        operation({
+          mode: 'adaptive',
+          state: 'COMPLETED',
+          selection: {
+            fallback,
+            status: fallback ? 'INCONCLUSIVE' : 'SELECTED',
+            workers: fallback ? 1 : 2,
+            reason: fallback
+              ? 'calibration_work_budget_bypass'
+              : 'measured_execution_gain',
+            profiled_inputs: 8,
+          },
+        }),
+        runId,
+        null,
+      );
+      vi.spyOn(api, 'getOperation').mockResolvedValue(snapshot);
+      const view = render(
+        <LiveWorkerMonitor
+          acceptedRunId={runId}
+          onReuse={onReuse}
+          reuseDisabled
+        />,
+      );
+      await screen.findByText('Terminal snapshot · Completed');
+      const button = screen.queryByRole('button', {
+        name: 'Reuse this selection',
+      });
+      if (fallback) {
+        expect(button).not.toBeInTheDocument();
+        return;
+      }
+      expect(button).toBeDisabled();
+      view.rerender(
+        <LiveWorkerMonitor acceptedRunId={runId} onReuse={onReuse} />,
+      );
+      await user.click(
+        screen.getByRole('button', { name: 'Reuse this selection' }),
+      );
+      expect(onReuse).toHaveBeenCalledWith(runId, 'browser-test');
+    },
+  );
+
   it('copies the monitored identity and keeps it selectable if clipboard access fails', async () => {
     const user = userEvent.setup();
     const copy = vi

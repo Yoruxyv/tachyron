@@ -19,6 +19,14 @@ const connectionLabels = {
   terminal: 'Terminal snapshot',
 };
 
+const modeLabels = {
+  manual: 'Manual',
+  adaptive: 'Adaptive',
+  reuse: 'Reused calibration',
+};
+
+type ReuseSelection = (id: string, dataset: string) => void;
+
 const runLabels = {
   QUEUED: 'Queued',
   RUNNING: 'Running',
@@ -32,13 +40,22 @@ function AttachedRun({
   runId,
   onState,
   owned,
+  onReuse,
+  reuseDisabled,
 }: {
   readonly runId: string;
   readonly onState: ((id: string, state: OperationalState) => void) | undefined;
   readonly owned: boolean;
+  readonly onReuse: ReuseSelection | undefined;
+  readonly reuseDisabled: boolean;
 }) {
   const { snapshot, connection, message, animateAfter, retry } =
     useOperationMonitor(runId, onState);
+  const reusable =
+    snapshot?.mode === 'adaptive' &&
+    snapshot.state === 'COMPLETED' &&
+    snapshot.selection?.fallback === false &&
+    snapshot.dataset_id;
   return (
     <>
       <div className="monitor-status">
@@ -48,7 +65,7 @@ function AttachedRun({
         </output>
         {snapshot && (
           <p>
-            {snapshot.mode === 'adaptive' ? 'Adaptive' : 'Manual'} ·{' '}
+            {modeLabels[snapshot.mode]} ·{' '}
             <OperationPhase phase={snapshot.phase} />
             {snapshot.dataset_id && ` · ${snapshot.dataset_id}`}
           </p>
@@ -59,6 +76,22 @@ function AttachedRun({
           </button>
         )}
       </div>
+      {snapshot?.source_calibration_id && (
+        <p className="monitor-run-id">
+          Source calibration <code>{snapshot.source_calibration_id}</code>
+        </p>
+      )}
+      {reusable && onReuse && (
+        <div className="monitor-status">
+          <button
+            type="button"
+            disabled={reuseDisabled}
+            onClick={() => onReuse(runId, reusable)}
+          >
+            Reuse this selection
+          </button>
+        </div>
+      )}
       {owned && snapshot && (
         <OperationCancellation
           snapshot={snapshot}
@@ -103,6 +136,8 @@ function RunIdentity({ runId }: { readonly runId: string }) {
 interface Props {
   readonly acceptedRunId?: string | null;
   readonly locked?: boolean;
+  readonly onReuse?: ReuseSelection | undefined;
+  readonly reuseDisabled?: boolean;
   readonly onState?: (id: string, state: OperationalState) => void;
 }
 
@@ -111,6 +146,8 @@ export default function LiveWorkerMonitor({
   acceptedRunId = null,
   locked = false,
   onState,
+  onReuse,
+  reuseDisabled = false,
 }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState('');
@@ -204,6 +241,8 @@ export default function LiveWorkerMonitor({
             runId={runId}
             owned={runId === acceptedRunId}
             onState={runId === acceptedRunId ? onState : undefined}
+            onReuse={onReuse}
+            reuseDisabled={reuseDisabled}
           />
         </div>
       )}

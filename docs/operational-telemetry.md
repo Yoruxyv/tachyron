@@ -2,7 +2,8 @@
 
 The local API admits explicit image-processing runs against dataset IDs from
 [`GET /api/datasets`](api.md#http-contract). Use `manual` for a fixed worker cap or
-`adaptive` to use experimental calibration with an explicit fallback.
+`adaptive` to use experimental calibration with an explicit fallback. Use
+`reuse` to run a compatible, previously measured configuration.
 The work uses the registered manifest and its resource limits. Scientific
 benchmark jobs continue to use `/api/jobs` and `/api/benchmarks`.
 
@@ -25,6 +26,17 @@ Send a strict JSON body with `dataset_id`, `mode`, optional `width` and
 `height` (each 1–4096, default 256), and `workers` for manual mode. Workers must
 be 1, 2, 4, or 8. For adaptive mode, omit `workers`. The server derives the
 output namespace and writes grayscale PNGs. [Default adaptive policy](adaptive-execution.md)
+
+For reuse, send `{"dataset_id":"example","mode":"reuse","calibration_id":"<uuid>"}`.
+The source UUID identifies an adaptive operation in the server's stored
+`operations/<uuid>` directory. Omit `workers`, `width`, and `height` to use the
+original values. The run has mode `reuse` and reports `source_calibration_id`
+in its snapshots. The worker pool appears after validation. Reuse runs no
+calibration trials. An accepted request can end with `calibration_unavailable`,
+`calibration_invalid`, `calibration_unselected`, `calibration_incompatible`,
+or `calibration_capacity`. Such a run does not start a pool. The source remains
+available while its receipts are retained on disk, even if the source's live
+snapshot expires. [Compatibility and CLI usage](adaptive-execution.md#reuse-a-measured-selection)
 
 The example assumes the `example` dataset is registered. [Register a dataset](api.md#configure-and-run)
 
@@ -114,13 +126,16 @@ An abbreviated running manual response:
 
 ## Live Worker Monitor
 
-In **Experiments**, choose **Benchmark**, **Manual**, or **Adaptive**.
+In **Experiments**, choose **Benchmark**, **Manual**, **Adaptive**, or **Reuse calibration**.
 Benchmark defaults to the 1/2/4/8 comparison and supports bounded custom counts.
 Manual processes one registered dataset with a fixed worker count. Adaptive calibrates before final
 processing, so it adds overhead and can fall back to one worker. It can take
 longer than a fixed run.
 
-Starting a manual or adaptive operation automatically attaches the **Live Worker
+Use **Reuse this selection** on a completed Adaptive run with a measured
+decision to prepare another operation. Open **Reuse calibration** to enter a
+previously saved run ID. Starting a manual, adaptive, or reuse operation
+automatically attaches the **Live Worker
 Monitor** when the server returns an accepted run ID. The current tab remembers
 the ID across navigation and reloads. Use **Cancel operation** in the monitor to
 request a cooperative stop. Dispatched work can finish before the run settles.

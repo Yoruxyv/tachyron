@@ -11,6 +11,7 @@ const modes = [
   { value: 'benchmark', label: 'Benchmark' },
   { value: 'manual', label: 'Manual' },
   { value: 'adaptive', label: 'Adaptive (experimental)' },
+  { value: 'reuse', label: 'Reuse calibration' },
 ] as const;
 
 const capacities = workers.map((count) => ({

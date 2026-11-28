@@ -209,7 +209,8 @@ class Coordinator:
             if self._operation is not None or self._signals or self._import_reserved:
                 raise AdmissionError("workload_busy", 409)
             manifest = self.resolve_manifest(request.dataset_id)
-            manifest.limits.check_output(request.transform(), len(manifest.entries))
+            if request.mode != "reuse":
+                manifest.limits.check_output(request.transform(), len(manifest.entries))
             identifier = str(uuid4())
             live = LiveTelemetry(
                 identifier,
@@ -218,6 +219,7 @@ class Coordinator:
                 len(manifest.entries),
                 dataset_id=request.dataset_id,
                 requested_workers=request.workers,
+                source_calibration_id=request.calibration_id,
             )
             self._operation = OperationalJob(request, manifest, live)
             self._operational_snapshots[identifier] = live

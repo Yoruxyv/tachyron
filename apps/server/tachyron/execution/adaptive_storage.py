@@ -533,12 +533,8 @@ def _report(
     return data
 
 
-def inspect_adaptive(directory: Path) -> dict[str, object]:
-    """Validate policy and linked receipts; incomplete publication stays unconfirmed.
-
-    Returns persisted timing through primary-result publication. The final timing
-    footer itself is excluded; returned/CLI total_seconds includes that footer.
-    """
+def _inspect_adaptive(directory: Path) -> tuple[dict[str, object], dict[str, object]]:
+    """Return the same validated admission and report to both inspection and reuse."""
     try:
         directory = dataset_root(directory)
         admission = _exact(
@@ -579,7 +575,7 @@ def inspect_adaptive(directory: Path) -> dict[str, object]:
             not (directory / "adaptive.json").exists()
             and not (directory / "adaptive.json").is_symlink()
         ):
-            return {
+            return admission, {
                 "mode": admission["mode"],
                 "calibration_id": identifier,
                 "state": "UNCONFIRMED",
@@ -590,7 +586,7 @@ def inspect_adaptive(directory: Path) -> dict[str, object]:
             not (directory / "timing.json").exists()
             and not (directory / "timing.json").is_symlink()
         ):
-            return {
+            return admission, {
                 **data,
                 "recorded_state": data["state"],
                 "state": "UNCONFIRMED",
@@ -615,8 +611,17 @@ def inspect_adaptive(directory: Path) -> dict[str, object]:
             < _number(data["elapsed_before_publication_seconds"])
         ):
             raise ValueError("Invalid adaptive publication timing")
-        return {**data, "timing": timing}
+        return admission, {**data, "timing": timing}
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         raise ProcessingError(
             "invalid_path", "Adaptive receipts are invalid or unavailable"
         ) from error
+
+
+def inspect_adaptive(directory: Path) -> dict[str, object]:
+    """Validate policy and linked receipts; incomplete publication stays unconfirmed.
+
+    Returns persisted timing through primary-result publication. The final timing
+    footer itself is excluded; returned/CLI total_seconds includes that footer.
+    """
+    return _inspect_adaptive(directory)[1]

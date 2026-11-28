@@ -13,7 +13,7 @@ from tachyron.execution.models import ExecutionResult, ExecutionState
 from tachyron.processing import ImageOutcome
 from tachyron.workers.telemetry import EVENT_WINDOW, ObservationChannel
 
-Mode = Literal["manual", "adaptive"]
+Mode = Literal["manual", "adaptive", "reuse"]
 State = Literal["QUEUED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "UNCONFIRMED"]
 Phase = Literal["queued", "preparing", "calibration", "execution"]
 Coverage = Literal["best_effort", "best_effort_with_gaps", "unavailable"]
@@ -70,6 +70,7 @@ class LiveSnapshot:
     transport_unavailable: bool
     coverage: Coverage
     events: list[dict[str, object]]
+    source_calibration_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -157,12 +158,14 @@ class LiveTelemetry:
         *,
         dataset_id: str | None = None,
         requested_workers: int | None = None,
+        source_calibration_id: str | None = None,
     ) -> None:
         self.run_id = run_id
         self.mode: Mode = mode
         self.requested_workers = requested_workers
         self.manifest_sha256 = manifest_sha256
         self.dataset_id = dataset_id
+        self.source_calibration_id = source_calibration_id
         self._lock = Lock()
         self._cancel = Event()
         self._state: State = "QUEUED"
@@ -387,4 +390,5 @@ class LiveTelemetry:
                 transport_unavailable=self._unavailable,
                 coverage=coverage,
                 events=events,
+                source_calibration_id=self.source_calibration_id,
             )

@@ -5,7 +5,7 @@ import { ApiError } from '@/api/benchmarks';
 import * as api from '@/api/operations';
 import { useOperationalExecution } from '@/features/operations/useOperationalExecution';
 
-import { operation, runId } from './operation-fixtures';
+import { operation, otherRunId, runId } from './operation-fixtures';
 
 const manual = {
   dataset_id: 'browser-test',
@@ -19,6 +19,34 @@ const accepted = api.parseOperation(operation(), runId, null);
 beforeEach(() => sessionStorage.clear());
 
 describe('operational submission ownership', () => {
+  it('retains the source calibration when a reuse run is recovered', async () => {
+    const snapshot = api.parseOperation(
+      operation({
+        mode: 'reuse',
+        source_calibration_id: otherRunId,
+      }),
+      runId,
+      null,
+    );
+    const post = vi.spyOn(api, 'startOperation').mockResolvedValue(snapshot);
+    const first = renderHook(useOperationalExecution);
+    await act(async () =>
+      first.result.current.start({
+        dataset_id: 'browser-test',
+        mode: 'reuse',
+        calibration_id: otherRunId,
+      }),
+    );
+    first.unmount();
+    const recovered = renderHook(useOperationalExecution);
+    expect(recovered.result.current).toMatchObject({
+      runId,
+      mode: 'reuse',
+      calibrationId: otherRunId,
+    });
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   it('issues exactly one request for repeated starts before React renders', async () => {
     const post = vi.spyOn(api, 'startOperation').mockResolvedValue(accepted);
     const { result, unmount } = renderHook(useOperationalExecution);

@@ -40,7 +40,7 @@ frontend. The app assumes a trusted local operator. [API request boundary](api.m
    The import review lists selected paths and allows explicit exclusions of valid
    files. Remove unsupported entries from the folder before starting an upload.
    Wait for server validation and registration to finish. [Folder import limits and recovery](dataset-imports.md)
-2. Choose the output dimensions and an execution mode.
+2. Choose an execution mode. Set output dimensions for Benchmark, Manual, or Adaptive.
    - **Benchmark** repeats the same dataset and transform across 1, 2, 4 and 8
      workers by default. **Benchmark settings → Custom worker counts** accepts
      up to ten distinct integers from 1 through 16, subject to server admission.
@@ -49,7 +49,10 @@ frontend. The app assumes a trusted local operator. [API request boundary](api.m
    - **Adaptive** profiles and evaluates bounded samples before processing the full
      dataset once. It can abstain and fall back to one worker. Compare total time,
      including calibration, against a fixed run. [Adaptive policy](adaptive-execution.md)
-3. Start explicitly. An accepted job can still be queued. Manual and Adaptive
+   - **Reuse calibration** uses the worker count and dimensions from a compatible
+     measured decision. Choose **Reuse this selection** in the live monitor
+     after a successful Adaptive selection. [Reuse requirements](adaptive-execution.md#reuse-a-measured-selection)
+3. Start explicitly. An accepted job can still be queued. Operational
    runs attach automatically to **Live Worker Monitor**, which shows acknowledged
    progress and confirmed worker observations. Benchmark progress reports batches
    including warm-ups and repeated image attempts. [Operational telemetry](operational-telemetry.md#live-worker-monitor)

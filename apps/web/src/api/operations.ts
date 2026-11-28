@@ -186,18 +186,22 @@ function eventWindowFrom(data: Record<string, unknown>, after: number | null) {
   };
 }
 
-export type OperationMode = 'manual' | 'adaptive';
+export type OperationMode = 'manual' | 'adaptive' | 'reuse';
 
 interface OperationInput {
   readonly dataset_id: string;
+}
+
+interface OutputSize {
   readonly width: number;
   readonly height: number;
 }
 
 export type OperationRequest = OperationInput &
   (
-    | { readonly mode: 'manual'; readonly workers: WorkerCount }
-    | { readonly mode: 'adaptive' }
+    | (OutputSize & { readonly mode: 'manual'; readonly workers: WorkerCount })
+    | (OutputSize & { readonly mode: 'adaptive' })
+    | { readonly mode: 'reuse'; readonly calibration_id: string }
   );
 
 /** Decode the consumed C2 fields and verify the server's window against this request. */
@@ -208,10 +212,14 @@ export function parseOperation(
 ) {
   const data = object(value);
   if (data.schema_version !== 1 || data.run_id !== runId) throw invalid();
+  const mode = choice(data.mode, ['manual', 'adaptive', 'reuse'] as const);
+  const source = optional(data.source_calibration_id, id);
+  if ((mode === 'reuse') !== (source !== null)) throw invalid();
   return {
     run_id: id(data.run_id),
     dataset_id: nullable(data.dataset_id, string),
-    mode: choice(data.mode, ['manual', 'adaptive'] as const),
+    mode,
+    source_calibration_id: source,
     requested_workers: nullable(data.requested_workers, capacity),
     state: choice(data.state, runStates),
     phase: choice(data.phase, phases),
@@ -257,6 +265,11 @@ export function startOperation(body: OperationRequest, signal: AbortSignal) {
       )
         throw invalid();
       if (body.mode === 'manual' && snapshot.requested_workers !== body.workers)
+        throw invalid();
+      if (
+        body.mode === 'reuse' &&
+        snapshot.source_calibration_id !== body.calibration_id
+      )
         throw invalid();
       return snapshot;
     },

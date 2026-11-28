@@ -13,9 +13,9 @@ import type { OperationalState } from './useOperationMonitor';
 
 const storageKey = 'tachyron.operation.v1';
 
-type Recovery =
-  | { kind: 'accepted'; runId: string; mode: OperationMode }
-  | { kind: 'uncertain'; mode: OperationMode };
+type Recovery = { mode: OperationMode; calibrationId?: string } & (
+  { kind: 'accepted'; runId: string } | { kind: 'uncertain' }
+);
 
 function recover(): Recovery | null {
   try {
@@ -26,19 +26,31 @@ function recover(): Recovery | null {
       !value ||
       typeof value !== 'object' ||
       !('mode' in value) ||
-      (value.mode !== 'manual' && value.mode !== 'adaptive') ||
+      (value.mode !== 'manual' &&
+        value.mode !== 'adaptive' &&
+        value.mode !== 'reuse') ||
       !('kind' in value)
     )
       return null;
-    if (value.kind === 'uncertain')
-      return { kind: value.kind, mode: value.mode };
+    const calibrationId =
+      'calibrationId' in value &&
+      typeof value.calibrationId === 'string' &&
+      isRunId(value.calibrationId)
+        ? value.calibrationId
+        : undefined;
+    if (value.mode === 'reuse' && !calibrationId) return null;
+    const context: Pick<Recovery, 'mode' | 'calibrationId'> = {
+      mode: value.mode,
+      ...(calibrationId && { calibrationId }),
+    };
+    if (value.kind === 'uncertain') return { ...context, kind: value.kind };
     if (
       value.kind === 'accepted' &&
       'runId' in value &&
       typeof value.runId === 'string' &&
       isRunId(value.runId)
     ) {
-      return { kind: value.kind, mode: value.mode, runId: value.runId };
+      return { ...context, kind: value.kind, runId: value.runId };
     }
   } catch {
     // Storage may be disabled. The mounted workspace can still follow a run.
@@ -116,16 +128,20 @@ export function useOperationalExecution() {
     request.current = owner;
     setError('');
     setSending(true);
-    const unresolved: Recovery = { kind: 'uncertain', mode: body.mode };
+    const unresolved: Recovery = {
+      kind: 'uncertain',
+      mode: body.mode,
+      ...(body.mode === 'reuse' && { calibrationId: body.calibration_id }),
+    };
     // Record uncertainty before dispatch. Reload cannot safely repeat a POST.
     preserve(unresolved);
     try {
       const snapshot = await startOperation(body, owner.signal);
       if (owner.signal.aborted) return;
       const accepted: Recovery = {
+        ...unresolved,
         kind: 'accepted',
         runId: snapshot.run_id,
-        mode: body.mode,
       };
       remember(accepted);
     } catch (failure) {
@@ -157,6 +173,7 @@ export function useOperationalExecution() {
   return {
     runId,
     mode: recovery?.mode,
+    calibrationId: recovery?.calibrationId,
     running,
     sending,
     error,

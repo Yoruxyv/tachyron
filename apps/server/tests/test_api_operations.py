@@ -20,6 +20,7 @@ from tachyron.execution import (
     adaptive,
     inspect_adaptive,
     inspect_execution,
+    reuse,
     run_adaptive,
     runner,
 )
@@ -178,6 +179,12 @@ def test_adaptive_api_reports_the_measured_decision(
 ) -> None:
     settings = _settings(tmp_path, 512)
     monkeypatch.setattr(operations, "perf_counter", lambda: controlled.now)
+    monkeypatch.setattr(reuse, "observe_resources", adaptive.observe_resources)
+    monkeypatch.setattr(
+        runner,
+        "capture_environment",
+        lambda: adaptive.observe_resources(TransformConfig(2, 2), 64, 1024).environment,
+    )
     monkeypatch.setattr(
         operations,
         "_run_adaptive_manifest",
@@ -192,6 +199,35 @@ def test_adaptive_api_reports_the_measured_decision(
     with local_client(create_app(settings)) as client:
         path, accepted = _submit(client, _ADAPTIVE)
         final = _wait(client, path, _state_is_terminal)
+        replay: dict[str, object] = {
+            "dataset_id": "tiny",
+            "mode": "reuse",
+            "calibration_id": accepted.run_id,
+        }
+        reused_path, reused_accepted = _submit(client, replay)
+        reused = _wait(client, reused_path, _state_is_terminal)
+        assert reused.source_calibration_id == accepted.run_id
+        assert reused.calibration_trials_finished == 0
+        assert reused.selection is None
+        assert all(event["phase"] != "calibration" for event in reused.events)
+        if fallback:
+            assert reused.state == "FAILED"
+            assert reused.error_code == "calibration_unselected"
+            assert reused.progress["not_started"] == 512
+        else:
+            assert reused.state == "COMPLETED"
+            assert reused.pool is not None
+            assert reused.pool.requested_workers == workers
+            assert reused.progress["succeeded"] == 512
+            replay_root = settings.data_dir / "operations" / reused_accepted.run_id
+            assert (replay_root / "calibration-reuse.json").is_file()
+            changed = next(settings.datasets["tiny"].iterdir())
+            changed.write_bytes(changed.read_bytes() + b"changed")
+            changed_path, _ = _submit(client, replay)
+            rejected = _wait(client, changed_path, _state_is_terminal)
+            assert rejected.state == "FAILED"
+            assert rejected.error_code == "calibration_incompatible"
+            assert rejected.pool is None
     assert final.state == "COMPLETED"
     assert final.selection is not None
     assert final.selection["status"] == status
@@ -599,3 +635,33 @@ def test_old_job_snapshots_are_evicted_without_reusing_ids(
         assert len(set(paths)) == len(paths)
         assert client.get(paths[0]).json() == {"detail": "operation_unavailable"}
         assert _poll(client, paths[1]).state == "FAILED"
+
+
+def test_reuse_api_only_accepts_a_local_calibration_id(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    source = str(uuid4())
+    request: dict[str, object] = {
+        "dataset_id": "tiny",
+        "mode": "reuse",
+        "calibration_id": source,
+    }
+    with local_client(create_app(settings)) as client:
+        for override in (
+            {"calibration_id": "../private"},
+            {"calibration_id": None},
+            {"workers": 1},
+            {"width": 256},
+            {"mode": "adaptive"},
+        ):
+            rejected = client.post(_OPERATIONS, json={**request, **override})
+            assert rejected.status_code == 422
+        location, accepted = _submit(client, request)
+        assert accepted.source_calibration_id == source
+        assert accepted.requested_workers is None
+        terminal = _wait(client, location, _state_is_terminal)
+        assert terminal.state == "FAILED"
+        assert terminal.error_code == "calibration_unavailable"
+        assert terminal.pool is None
+        assert terminal.calibration_trials_finished == 0
+        assert terminal.progress["not_started"] == 3
+        assert not (settings.data_dir / "operations" / accepted.run_id).exists()

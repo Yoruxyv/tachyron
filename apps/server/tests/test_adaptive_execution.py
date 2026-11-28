@@ -10,6 +10,7 @@ from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from PIL import Image
 
 from tachyron.benchmarking.models import BenchmarkError, Telemetry
 from tachyron.benchmarking.ownership import experiment_lock
@@ -18,7 +19,10 @@ from tachyron.execution import (
     adaptive,
     cli,
     inspect_adaptive,
+    inspect_execution,
+    reuse,
     run_adaptive,
+    run_reusing_calibration,
     runner,
 )
 from tachyron.execution.live import LiveTelemetry, TrialScope
@@ -519,3 +523,117 @@ def test_catastrophic_trial_failure_never_retries_full_workload(
     assert result.calibration.error_code == "worker_failure"
     assert not (tmp_path / "output" / "execution").exists()
     assert inspect_adaptive(tmp_path / "output")["state"] == "FAILED"
+
+
+def test_reuse_preserves_evidence_and_rechecks_current_boundaries(
+    tmp_path: Path,
+    controlled: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = image_dataset(tmp_path / "images", 320)
+    source = tmp_path / "calibrated"
+    config = TransformConfig(7, 9)
+    observe = adaptive.observe_resources
+    monkeypatch.setattr(reuse, "observe_resources", observe)
+    monkeypatch.setattr(
+        runner, "capture_environment", lambda: observe(config, 64, 1024).environment
+    )
+    measured = run_adaptive(
+        root, source, config, policy=CalibrationPolicy(sample_files=16)
+    )
+    assert measured.calibration.selection.status == "SELECTED"
+    assert measured.calibration.selection.workers == 2
+    before = controlled.trial_count
+    destination = tmp_path / "reused"
+    assert (
+        cli.main(
+            [
+                "reuse",
+                str(root),
+                "--calibration",
+                str(source),
+                "--output",
+                str(destination),
+            ]
+        )
+        == 0
+    )
+    assert (
+        json.loads(capsys.readouterr().out)["worker_selection"] == "reused_calibration"
+    )
+    reused = inspect_execution(destination)
+    assert reused.workers == 2
+    assert reused.state == "COMPLETED"
+    assert controlled.trial_count == before
+    origin = inspect_adaptive(source)
+    timing = cast("dict[str, object]", origin["timing"])
+    provenance = json.loads((destination / "calibration-reuse.json").read_text())
+    assert provenance["execution_id"] == reused.execution_id
+    assert provenance["source"]["calibration_id"] == measured.calibration_id
+    assert provenance["source"]["report_sha256"] == timing["report_sha256"]
+    assert provenance["source"]["config"] == {
+        "width": 7,
+        "height": 9,
+        "output_format": "PNG",
+    }
+    with Image.open(next(destination.glob("*.png"))) as image:
+        assert image.size == (7, 9)
+    assert measured.execution is not None
+    assert reused.counts == measured.execution.counts
+
+    rejected = tmp_path / "rejected"
+    with pytest.raises(reuse.CalibrationReuseError, match="No adaptive receipt"):
+        run_reusing_calibration(root, rejected, tmp_path / "unavailable")
+    fallback = tmp_path / "manual-fallback"
+    run_adaptive(root, fallback, config, policy=CalibrationPolicy(max_trial_images=1))
+    with pytest.raises(reuse.CalibrationReuseError, match="used a fallback"):
+        run_reusing_calibration(root, rejected, fallback)
+
+    controlled.constrain = True
+    with pytest.raises(reuse.CalibrationReuseError, match="no longer feasible"):
+        run_reusing_calibration(root, rejected, source)
+    controlled.constrain = False
+    with monkeypatch.context() as patch:
+        current = observe(config, 64, 1024)
+
+        def changed_runtime(
+            _config: TransformConfig, _pixels: int, _compressed_bytes: int
+        ) -> Resources:
+            return replace(
+                current,
+                environment=replace(current.environment, python_version="0.0.0"),
+            )
+
+        patch.setattr(reuse, "observe_resources", changed_runtime)
+        with pytest.raises(reuse.CalibrationReuseError, match="runtime has changed"):
+            run_reusing_calibration(root, rejected, source)
+    with pytest.raises(ProcessingError, match="output pixel limit"):
+        run_reusing_calibration(
+            root,
+            rejected,
+            source,
+            limits=replace(reuse.LOCAL_LIMITS, max_output_pixels=320),
+        )
+
+    admission = source / "adaptive-admission.json"
+    original = admission.read_bytes()
+    receipt = json.loads(original)
+    receipt["config"]["width"] = 6
+    admission.write_text(json.dumps(receipt), encoding="utf-8")
+    with pytest.raises(reuse.CalibrationReuseError, match="linked execution evidence"):
+        run_reusing_calibration(root, rejected, source)
+    admission.write_bytes(original)
+
+    timing_path = source / "timing.json"
+    original = timing_path.read_bytes()
+    timing_path.write_text("{}", encoding="utf-8")
+    with pytest.raises(reuse.CalibrationReuseError, match="linked execution evidence"):
+        run_reusing_calibration(root, rejected, source)
+    timing_path.write_bytes(original)
+
+    original_image = sorted(root.iterdir())[0]
+    original_image.write_bytes(original_image.read_bytes() + b"changed")
+    with pytest.raises(reuse.CalibrationReuseError, match="dataset differs"):
+        run_reusing_calibration(root, rejected, source)
+    assert not rejected.exists()

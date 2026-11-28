@@ -49,6 +49,39 @@ cooperative `cancelled` callback. Spawn requires the entry-point guard. Exit cod
 match local execution: 0 for completed full work (including an inconclusive
 fallback), 1 for failed/unconfirmed, 2 for setup/publication errors, 130 for cancellation.
 
+## Reuse a measured selection
+
+After Adaptive completes with a measured `SELECTED` decision, pass its complete
+output directory to `reuse`. Keep the original receipts and their linked trial
+and execution receipts available.
+
+```powershell
+uv run --locked --project apps/server tachyron-execute reuse datasets/workload --calibration results/adaptive-1 --output results/reused-1
+uv run --locked --project apps/server tachyron-execute inspect results/reused-1
+```
+
+Reuse runs the fixed worker pool once at the recorded worker count and output
+dimensions. It checks the current dataset against the original manifest of
+relative paths and content hashes and verifies the recorded transform against
+the linked executions. It also checks the machine, loaded backend source,
+runtime versions, CPU and affinity context, and visible CPU constraints.
+The current resource check uses the active decoded-image limit as a
+conservative memory estimate. A count that cannot be supported now is rejected
+before any output directory is created. The workers still perform the normal
+per-image validation and the output and disk guards still apply.
+
+A new `calibration-reuse.json` links the new execution to the source report
+by calibration ID, source execution ID, and report hash. It retains the
+measured worker count, decision, transform, and original runtime context.
+The standard execution receipt remains inspectable with `inspect`.
+Add `--telemetry` for the usual bounded fixed-worker observations.
+
+Reuse accepts completed, compatible v5 receipts with a measured selection.
+Older receipts remain inspectable. Switching backend builds, operating systems,
+or machines requires a compatible calibration from the new context. Reuse can
+avoid calibration cost. Changes in host load and data access can still affect
+performance even when the recorded context matches.
+
 ## Preflight and progressive budgets
 
 The feasible candidate set is 1/2/4/8. CPU count, affinity, quotas

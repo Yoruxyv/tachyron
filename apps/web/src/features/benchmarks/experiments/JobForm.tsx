@@ -11,6 +11,11 @@ import {
 import Select from '@/components/Select';
 import { parseWorkerCounts } from '@/api/decode';
 import {
+  isRunId,
+  type OperationMode,
+  type OperationRequest,
+} from '@/api/operations';
+import {
   ManualWorkers,
   ModeField,
   type ExecutionMode,
@@ -37,6 +42,8 @@ interface ModeControls {
   readonly value: ExecutionMode;
   readonly select: (mode: ExecutionMode) => void;
   readonly execution: ReturnType<typeof useOperationalExecution>;
+  readonly calibrationId: string;
+  readonly setCalibrationId: (id: string) => void;
 }
 
 function validDimension(value: number) {
@@ -61,7 +68,46 @@ function validRepetitions(request: RunRequest) {
 function submitLabel(mode: ExecutionMode, pending: RunRequest | undefined) {
   if (mode === 'manual') return 'Start manual run';
   if (mode === 'adaptive') return 'Start adaptive run';
+  if (mode === 'reuse') return 'Start with reused calibration';
   return pending ? 'Retry same submission' : '▷ Run experiment';
+}
+
+function configurationIsValid(
+  request: RunRequest,
+  mode: ExecutionMode,
+  dataset: Dataset | undefined,
+) {
+  if (dataset?.error_code !== null || !dataset.input_count) return false;
+  if (mode === 'reuse') return true;
+  return (
+    validDimension(request.width) &&
+    validDimension(request.height) &&
+    (mode !== 'benchmark' || validRepetitions(request))
+  );
+}
+
+function operationBody(
+  mode: OperationMode,
+  { dataset_id, width, height }: RunRequest,
+  workerCount: WorkerCount,
+  calibrationId: string,
+): OperationRequest {
+  if (mode === 'reuse')
+    return { dataset_id, mode, calibration_id: calibrationId };
+  return mode === 'manual'
+    ? { dataset_id, mode, width, height, workers: workerCount }
+    : { dataset_id, mode, width, height };
+}
+
+function blockedSubmission(
+  mode: ExecutionMode,
+  uncertain: boolean | undefined,
+  calibrationId: string,
+) {
+  return (
+    mode !== 'benchmark' &&
+    (uncertain || (mode === 'reuse' && !isRunId(calibrationId)))
+  );
 }
 
 interface Props {
@@ -100,7 +146,8 @@ export default function JobForm({
   const mode = controls?.value ?? 'benchmark';
   const benchmark = mode === 'benchmark';
   const operation = controls?.execution;
-  const blocked = !benchmark && operation?.uncertain;
+  const calibrationId = controls?.calibrationId.trim().toLowerCase() ?? '';
+  const blocked = blockedSubmission(mode, operation?.uncertain, calibrationId);
   const fieldsDisabled = disabled || Boolean(pending);
   const [workerCount, setWorkerCount] = useState<WorkerCount>(1);
   const [customCounts, setCustomCounts] = useState('');
@@ -142,14 +189,7 @@ export default function JobForm({
     const dataset = datasets.find(
       (item) => item.dataset_id === request.dataset_id,
     );
-    if (
-      !pending &&
-      (dataset?.error_code !== null ||
-        !dataset.input_count ||
-        !validDimension(request.width) ||
-        !validDimension(request.height) ||
-        (benchmark && !validRepetitions(request)))
-    ) {
+    if (!pending && !configurationIsValid(request, mode, dataset)) {
       setError(
         benchmark
           ? `Choose an available dataset, dimensions from ${dimensions.minimum} to ${dimensions.maximum}, and ${repetitionsRange.minimum}–${repetitionsRange.maximum} measured repetitions (${repetitionsRange.tinyMinimum}–${repetitionsRange.maximum} for a tiny functional test).`
@@ -160,12 +200,8 @@ export default function JobForm({
     }
     setError('');
     if (mode !== 'benchmark' && operation) {
-      const { dataset_id, width: outputWidth, height: outputHeight } = request;
-      const input = { dataset_id, width: outputWidth, height: outputHeight };
       void operation.start(
-        mode === 'manual'
-          ? { ...input, mode, workers: workerCount }
-          : { ...input, mode },
+        operationBody(mode, request, workerCount, calibrationId),
       );
       return;
     }
@@ -176,6 +212,8 @@ export default function JobForm({
   return (
     <section
       className={`card quick-card${compact ? ' compact' : ''}`}
+      id="experiment-configuration"
+      tabIndex={-1}
       aria-labelledby={`${id}-title`}
     >
       <div className="panel-heading">
@@ -255,7 +293,29 @@ export default function JobForm({
               select={setWorkerCount}
             />
           )}
+          {mode === 'reuse' && controls && (
+            <div className="form-field">
+              <label htmlFor={`${id}-calibration`}>Calibration run ID</label>
+              <input
+                type="text"
+                id={`${id}-calibration`}
+                value={controls.calibrationId}
+                onChange={(event) =>
+                  controls.setCalibrationId(event.target.value)
+                }
+                aria-describedby={`${id}-reuse-note`}
+                maxLength={36}
+                spellCheck={false}
+                autoComplete="off"
+              />
+              <p id={`${id}-reuse-note`} className="fine-print">
+                Use the same dataset. A completed adaptive run supplies the
+                measured worker count and output dimensions.
+              </p>
+            </div>
+          )}
           <details
+            hidden={mode === 'reuse'}
             className="benchmark-settings"
             open={settingsOpen}
             onToggle={(event) => setSettingsOpen(event.currentTarget.open)}

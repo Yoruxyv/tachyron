@@ -13,9 +13,15 @@ from tachyron.benchmarking.ownership import experiment_lock
 from tachyron.execution.adaptive import _run_adaptive_manifest
 from tachyron.execution.live import LiveTelemetry, Mode
 from tachyron.execution.models import ExecutionState, validate_limits
+from tachyron.execution.reuse import CalibrationReuseError, _run_reused_manifest
 from tachyron.execution.runner import _run_manifest
 from tachyron.jobs.models import DatasetId
-from tachyron.processing import DatasetManifest, TransformConfig
+from tachyron.processing import (
+    DatasetManifest,
+    ProcessingError,
+    TransformConfig,
+    build_manifest,
+)
 from tachyron.processing.dataset import dataset_root
 from tachyron.processing.models import DEFAULT_TRANSFORM
 from tachyron.workers import WorkerExecutionError
@@ -31,6 +37,10 @@ class OperationRequest(BaseModel):
     dataset_id: DatasetId
     mode: Mode
     workers: int | None = None
+    calibration_id: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+    )
     width: int = Field(default=DEFAULT_TRANSFORM.width, ge=1, le=4096)
     height: int = Field(default=DEFAULT_TRANSFORM.height, ge=1, le=4096)
 
@@ -39,8 +49,18 @@ class OperationRequest(BaseModel):
         """Only fixed mode accepts a supported explicit worker cap."""
         if self.mode == "manual" and self.workers not in WORKERS:
             raise ValueError("Manual mode requires 1, 2, 4 or 8 workers")
-        if self.mode == "adaptive" and self.workers is not None:
-            raise ValueError("Adaptive mode selects its own worker cap")
+        if self.mode != "manual" and self.workers is not None:
+            raise ValueError("Only manual mode accepts an explicit worker count")
+        if self.mode == "reuse":
+            if (
+                self.calibration_id is None
+                or {"width", "height"} & self.model_fields_set
+            ):
+                raise ValueError(
+                    "Reuse requires a calibration ID and uses its recorded transform"
+                )
+        elif self.calibration_id is not None:
+            raise ValueError("Only reuse mode accepts a calibration ID")
         return self
 
     def transform(self) -> TransformConfig:
@@ -65,6 +85,8 @@ class OperationalJob:
                 parent = data_dir / "operations"
                 parent.mkdir(mode=0o700, exist_ok=True)
                 directory = dataset_root(parent) / self.telemetry.run_id
+                if self.request.calibration_id is not None:
+                    return self._execute_reuse(directory, self.request.calibration_id)
                 return self._execute_manifest(directory, started)
         except BenchmarkError:
             return "FAILED", "workload_busy"
@@ -72,6 +94,28 @@ class OperationalJob:
             return "UNCONFIRMED", "execution_unconfirmed"
         except (OSError, ValueError, psutil.Error):
             return "FAILED", "operation_failure"
+
+    def _execute_reuse(
+        self, directory: Path, calibration_id: str
+    ) -> tuple[ExecutionState, str | None]:
+        live = self.telemetry
+        if live.cancelled():
+            return "CANCELLED", None
+        try:
+            current = build_manifest(self.manifest.root, self.manifest.limits)
+            if current.sha256 != self.manifest.sha256:
+                return "FAILED", "calibration_incompatible"
+            result = _run_reused_manifest(
+                current,
+                directory,
+                directory.with_name(calibration_id),
+                expected_id=calibration_id,
+                cancelled=live.cancelled,
+                live=live,
+            )
+        except (CalibrationReuseError, ProcessingError) as error:
+            return "FAILED", error.code
+        return result.state, result.error_code
 
     def _execute_manifest(
         self, directory: Path, started: float

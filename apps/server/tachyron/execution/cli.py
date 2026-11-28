@@ -14,8 +14,10 @@ from tachyron.execution import (
     inspect_execution,
     run_adaptive,
     run_local,
+    run_reusing_calibration,
 )
 from tachyron.execution.calibration import DEFAULT_CALIBRATION_POLICY
+from tachyron.execution.reuse import CalibrationReuseError
 from tachyron.execution.telemetry_storage import inspect_telemetry
 from tachyron.processing import ProcessingError, TransformConfig
 from tachyron.processing.models import DEFAULT_TRANSFORM
@@ -48,9 +50,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     adaptive = commands.add_parser(
         "adaptive", help="Calibrate bounded local samples, then execute once"
     )
-    for operation in (run, adaptive):
+    reuse = commands.add_parser(
+        "reuse", help="Execute once using an existing measured adaptive selection"
+    )
+    reuse.add_argument("--calibration", type=Path, required=True)
+    reuse.add_argument(
+        "--telemetry", action="store_true", help="Write bounded worker telemetry"
+    )
+    for operation in (run, adaptive, reuse):
         operation.add_argument("dataset", type=Path)
         operation.add_argument("--output", type=Path, required=True)
+    for operation in (run, adaptive):
         operation.add_argument("--width", type=int, default=DEFAULT_TRANSFORM.width)
         operation.add_argument("--height", type=int, default=DEFAULT_TRANSFORM.height)
     run.add_argument("--workers", type=int, choices=(1, 2, 4, 8), required=True)
@@ -104,6 +114,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     policy=_adaptive_policy(args),
                     telemetry=args.telemetry,
                 )
+            elif args.command == "reuse":
+                result = run_reusing_calibration(
+                    args.dataset,
+                    args.output,
+                    args.calibration,
+                    telemetry=args.telemetry,
+                )
             else:
                 result = run_local(
                     args.dataset,
@@ -114,13 +131,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             summary = result.to_dict()
             summary.pop("items", None)
+            if args.command == "reuse":
+                summary["worker_selection"] = "reused_calibration"
             state = result.state
     except KeyboardInterrupt:
         sys.stderr.write(
             "error: interrupted; no terminal completion is confirmed; inspect retained receipts\n"
         )
         return 130
-    except ProcessingError as error:
+    except (ProcessingError, CalibrationReuseError) as error:
         sys.stderr.write(f"error: {error.code}: {error}\n")
         return 2
     except BenchmarkError:

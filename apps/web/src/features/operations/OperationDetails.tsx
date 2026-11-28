@@ -114,6 +114,25 @@ function readableCode(code: string) {
   return code.replaceAll('_', ' ');
 }
 
+const calibrationErrors: Readonly<Partial<Record<string, string>>> = {
+  calibration_unavailable:
+    'The source calibration could not be found on this server.',
+  calibration_invalid:
+    'The source calibration or its linked receipts could not be validated.',
+  calibration_unselected:
+    'The source has no completed, measured selection. Run Adaptive again.',
+  calibration_incompatible:
+    'The dataset or runtime differs from the source calibration. Run Adaptive again.',
+  calibration_capacity:
+    'The source worker count is outside current resource limits.',
+};
+
+function reportedIssue(code: string) {
+  return Object.hasOwn(calibrationErrors, code)
+    ? calibrationErrors[code]
+    : readableCode(code);
+}
+
 function isFresh(event: OperationEvent, animateAfter: number | null) {
   return animateAfter !== null && event.sequence > animateAfter;
 }
@@ -437,7 +456,7 @@ export default function OperationDetails({
       )}
       {snapshot.error_code && (
         <p className="monitor-notice">
-          Reported issue · {readableCode(snapshot.error_code)}
+          Reported issue · {reportedIssue(snapshot.error_code)}
         </p>
       )}
       {snapshot.mode === 'adaptive' && <AdaptiveDetails snapshot={snapshot} />}

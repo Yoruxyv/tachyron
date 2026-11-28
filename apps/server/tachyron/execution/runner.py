@@ -15,6 +15,7 @@ from tachyron.benchmarking.provenance import capture_environment
 from tachyron.execution.live import LiveTelemetry, TrialScope
 from tachyron.execution.models import (
     LOCAL_LIMITS,
+    CalibrationReuse,
     ExecutionResult,
     ExecutionState,
     ItemResult,
@@ -162,6 +163,7 @@ def _run_manifest(
     telemetry: bool = False,
     live: LiveTelemetry | None = None,
     trial: TrialScope | None = None,
+    calibration_reuse: CalibrationReuse | None = None,
 ) -> ExecutionResult:
     """Run a frozen manifest while the caller owns the cooperative workload lock."""
     _admit(manifest, output, config)
@@ -185,6 +187,18 @@ def _run_manifest(
         "environment": asdict(capture_environment()),
     }
     publish_bytes(directory, "admission.json", encode(admission))
+    if calibration_reuse is not None:
+        publish_bytes(
+            directory,
+            "calibration-reuse.json",
+            encode(
+                {
+                    "schema_version": 1,
+                    "source": asdict(calibration_reuse),
+                    "execution_id": execution_id,
+                }
+            ),
+        )
     if live is not None:
         live.start_pool(
             execution_id, manifest.sha256, workers, len(manifest.entries), trial

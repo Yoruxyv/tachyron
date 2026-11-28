@@ -5,11 +5,13 @@ import unicodedata
 from dataclasses import asdict, dataclass, fields
 from typing import Literal
 
+from tachyron.benchmarking.models import Environment
 from tachyron.processing import (
     DatasetManifest,
     ImageOutcome,
     ProcessingError,
     ResourceLimits,
+    TransformConfig,
 )
 
 LOCAL_LIMITS = ResourceLimits(
@@ -50,6 +52,24 @@ def validate_names(manifest: DatasetManifest) -> None:
                 "invalid_path", "Local manifest names are excessive or ambiguous"
             )
         names.add(key)
+
+
+@dataclass(frozen=True)
+class CalibrationReuse:
+    """Portable reference to a measured decision and its original verified context."""
+
+    calibration_id: str
+    report_sha256: str
+    execution_id: str
+    measured_at: str
+    method: str
+    manifest_sha256: str
+    config: TransformConfig
+    environment: Environment
+    workers: int
+    reason: str
+    cpu_quota_cores: float | None
+    constraint_status: str
 
 
 @dataclass(frozen=True)
