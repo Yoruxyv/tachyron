@@ -12,9 +12,9 @@ Run from the repository root. Use an existing dataset and an unused output
 location whose parent already exists. [Create an example dataset](processing.md#reproducible-example)
 
 ```powershell
-uv sync --locked --project apps/server
-uv run --locked --project apps/server tachyron-execute adaptive datasets/example --output results/adaptive-1
-uv run --locked --project apps/server tachyron-execute inspect-adaptive results/adaptive-1
+uv sync --locked --project apps/server --no-dev
+uv run --locked --project apps/server --no-dev tachyron-execute adaptive datasets/example --output results/adaptive-example
+uv run --locked --project apps/server --no-dev tachyron-execute inspect-adaptive results/adaptive-example
 ```
 
 Defaults are 256x256 grayscale PNG, 32 sample files (64 on eligible large
@@ -51,13 +51,18 @@ fallback), 1 for failed/unconfirmed, 2 for setup/publication errors, 130 for can
 
 ## Reuse a measured selection
 
-After Adaptive completes with a measured `SELECTED` decision, pass its complete
-output directory to `reuse`. Keep the original receipts and their linked trial
-and execution receipts available.
+To try Reuse, calibrate your own representative dataset and inspect the decision.
+The two-image example is too small for a measured selection. With default
+budgets, calibration trials need at least 576 inputs. A measured selection
+is still uncertain.
+Once Adaptive completes with `SELECTED`, pass the same dataset and that run's
+output directory to `reuse`. Keep the original and linked receipts available.
 
 ```powershell
-uv run --locked --project apps/server tachyron-execute reuse datasets/workload --calibration results/adaptive-1 --output results/reused-1
-uv run --locked --project apps/server tachyron-execute inspect results/reused-1
+uv run --locked --project apps/server --no-dev tachyron-execute adaptive datasets/workload --output results/adaptive-1
+uv run --locked --project apps/server --no-dev tachyron-execute inspect-adaptive results/adaptive-1
+uv run --locked --project apps/server --no-dev tachyron-execute reuse datasets/workload --calibration results/adaptive-1 --output results/reused-1
+uv run --locked --project apps/server --no-dev tachyron-execute inspect results/reused-1
 ```
 
 Reuse runs the fixed worker pool once at the recorded worker count and output

@@ -1,7 +1,7 @@
 # Sequential image processing
 
 Tachyron's processing package is usable without FastAPI, HTTP, a frontend, or
-SQLite. Pillow is its only runtime dependency. This is a correctness baseline:
+SQLite. This is a correctness baseline:
 it does not measure benchmark timings, create workers, or compare performance.
 
 ## Reproducible example
@@ -11,10 +11,10 @@ fresh directory names when repeating the example; existing datasets/results are
 deliberately preserved. The generator creates two tiny images locally:
 
 ```powershell
-uv sync --locked --project apps/server
-uv run --locked --project apps/server python -c "from pathlib import Path; from PIL import Image; p = Path('datasets/example'); p.mkdir(parents=True, exist_ok=False); Image.new('RGB', (12, 8), 'red').save(p / 'red.png'); Image.new('RGB', (8, 12), 'blue').save(p / 'blue.jpg'); Path('results').mkdir(exist_ok=True)"
-uv run --locked --project apps/server tachyron-process datasets/example --output results/example-1 --width 4 --height 3
-uv run --locked --project apps/server tachyron-process datasets/example --output results/example-2 --width 4 --height 3
+uv sync --locked --project apps/server --no-dev
+uv run --locked --project apps/server --no-dev python -c "from pathlib import Path; from PIL import Image; p = Path('datasets/example'); p.mkdir(parents=True, exist_ok=False); Image.new('RGB', (12, 8), 'red').save(p / 'red.png'); Image.new('RGB', (8, 12), 'blue').save(p / 'blue.jpg'); Path('results').mkdir(exist_ok=True)"
+uv run --locked --project apps/server --no-dev tachyron-process datasets/example --output results/example-1 --width 4 --height 3
+uv run --locked --project apps/server --no-dev tachyron-process datasets/example --output results/example-2 --width 4 --height 3
 ```
 
 Both invocations report two successes and zero failures. Each new output directory

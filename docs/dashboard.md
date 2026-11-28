@@ -6,20 +6,23 @@ receipts and measurements.
 
 ## Run locally
 
-From the repository root, start the loopback API:
+Follow the [installation prerequisites](../README.md#install-from-source).
+Run the following commands from the repository root in two terminals.
 
-```powershell
-uv sync --locked --project apps/server --no-dev --extra api
-uv run --locked --project apps/server --no-dev --extra api uvicorn tachyron.api:app --host 127.0.0.1 --port 8000
-```
-
-To register an existing directory instead of importing a folder from the browser,
-set these variables in the API terminal before startup. The example relies on the
-repository root as the current directory:
+The dataset catalog starts empty. You can import a folder in Experiments or
+optionally register existing folders before API startup. For example, after
+[creating the two-image dataset](processing.md#reproducible-example), set this in
+the API terminal:
 
 ```powershell
 $env:TACHYRON_DATASETS = '{"example":"datasets/example"}'
-$env:TACHYRON_DATA_DIR = 'results/api'
+```
+
+In a POSIX shell, use `export TACHYRON_DATASETS='{"example":"datasets/example"}'`.
+Relative paths are resolved from the API's working directory. Then start the API:
+
+```sh
+uv run --locked --project apps/server --no-dev --extra api uvicorn tachyron.api:app --host 127.0.0.1 --port 8000
 ```
 
 In a second terminal, install the locked frontend dependencies and start Vite:
@@ -50,8 +53,11 @@ frontend. The app assumes a trusted local operator. [API request boundary](api.m
      dataset once. It can abstain and fall back to one worker. Compare total time,
      including calibration, against a fixed run. [Adaptive policy](adaptive-execution.md)
    - **Reuse calibration** uses the worker count and dimensions from a compatible
-     measured decision. Choose **Reuse this selection** in the live monitor
-     after a successful Adaptive selection. [Reuse requirements](adaptive-execution.md#reuse-a-measured-selection)
+     measured decision. After Adaptive completes with **Selected**, choose
+     **Reuse this selection** in the live monitor, then **Start with reused
+     calibration**. A **Fallback** result is ineligible. Two-image and other tiny
+     test datasets can verify the workflow through fallback without yielding a
+     reusable decision. [Reuse requirements](adaptive-execution.md#reuse-a-measured-selection)
 3. Start explicitly. An accepted job can still be queued. Operational
    runs attach automatically to **Live Worker Monitor**, which shows acknowledged
    progress and confirmed worker observations. Benchmark progress reports batches
@@ -97,7 +103,10 @@ An ideal line is theoretical. Separate saved comparisons retain separate context
   retry. Liveness alone leaves dataset and job availability unverified.
 - **Port conflict:** A listener already owns the port. Use the running intended
   service or stop the instance you own before restarting. If using another local
-  API port, point Vite at it. Browser requests also need an allowed origin.
+  API port, set `TACHYRON_API_URL` before starting Vite. Keep the dashboard on
+  port 5173 for the default allowed browser origin.
+- **Dataset list is empty:** Import a folder in Experiments, or set
+  `TACHYRON_DATASETS` in the terminal that starts the API and restart it.
 - **Dataset unavailable or upload rejected:** Verify the registered path and
   restart the API to refresh its frozen manifest. For imports, inspect the review
   and processing messages and check format, count, and byte limits.
@@ -106,6 +115,8 @@ An ideal line is theoretical. Separate saved comparisons retain separate context
   benchmark. The dashboard retains the request and idempotency key in the current
   tab. For an uncertain operational submission, confirm its status before using
   **Allow a new submission**. [Operational submission recovery](operational-telemetry.md#live-worker-monitor)
+- **Reuse reports insufficient capacity:** Reuse estimates memory conservatively.
+  Free resources before retrying or choose fewer workers in Manual mode.
 - **Worker observations missing:** Inspect the coverage note. Slow or interrupted
   polling can miss part of the retained event window. After snapshots expire or
   the API restarts, inspect the local operational receipts.

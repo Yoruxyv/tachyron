@@ -7,6 +7,8 @@ name = "tachyron"
 version = "0.1.0"
 description = "Single-host parallel image-processing benchmarks."
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",

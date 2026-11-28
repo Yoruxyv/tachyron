@@ -11,6 +11,7 @@ import json
 import subprocess
 import sys
 import sysconfig
+from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -24,6 +25,16 @@ from tachyron.execution.storage import _array
 assert sys.flags.isolated
 assert tachyron.__file__ is not None
 assert Path(tachyron.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+package = distribution("tachyron")
+assert package.metadata["License-Expression"] == "MIT"
+assert package.metadata["License-File"] == "LICENSE"
+expected_license = (Path(__file__).parents[3] / "LICENSE").read_bytes()
+assert any(
+    file.name == "LICENSE"
+    and file.parent.name == "licenses"
+    and Path(file.locate()).read_bytes() == expected_license
+    for file in package.files or ()
+)
 
 if sys.argv[1:] == ["--api"]:
     from tachyron.api import create_app, health
