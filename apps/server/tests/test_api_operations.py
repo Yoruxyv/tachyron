@@ -162,6 +162,18 @@ def test_operational_request_trust_and_validation(tmp_path: Path) -> None:
             == 403
         )
         assert client.get(path, params={"after": -1}).status_code == 422
+        diagnostics = f"{path}/diagnostics"
+        assert (
+            client.get(diagnostics, headers={"X-Tachyron-Request": ""}).status_code
+            == 403
+        )
+        assert (
+            client.get(
+                diagnostics, headers={"Origin": "https://hostile.example"}
+            ).status_code
+            == 403
+        )
+        assert client.get(diagnostics).json() == {"detail": "operation_unavailable"}
 
 
 @pytest.mark.parametrize(
@@ -350,6 +362,14 @@ def test_manual_polling_is_bounded_and_independent_of_slow_reader(
         assert terminal.pool is not None
         assert terminal.pool.observed_workers[0]["state"] == "EXITED"
         assert terminal.event_window_evictions > 0
+        diagnostics = client.get(f"{path}/diagnostics").json()
+        coverage = diagnostics["telemetry"]
+        assert coverage["status"] == "incomplete"
+        assert coverage["event_window_evictions"] == terminal.event_window_evictions
+        assert diagnostics["work"]["acknowledged"] == 80
+        assert coverage["observed_worker_exits"] == [
+            {"scope": "execution", "exit_code": 0, "workers": 1}
+        ]
         assert len(terminal.events) == 256
         assert _poll(client, path, 1).resync_required
         assert _poll(client, path, terminal.snapshot_sequence + 1).resync_required
@@ -401,6 +421,10 @@ def test_cancellation_drains_actual_worker(
             draining = _SNAPSHOT.validate_json(response.content)
             assert draining.cancel_requested
             assert draining.state == "RUNNING"
+            diagnosis = client.get(f"{path}/diagnostics").json()
+            assert diagnosis["cancel_requested"] is True
+            assert diagnosis["state"] == "RUNNING"
+            assert diagnosis["work"]["pending"] > 0
         finally:
             if output.is_dir():
                 (output / "worker-release").touch()
@@ -408,7 +432,10 @@ def test_cancellation_drains_actual_worker(
         assert finished.state == "CANCELLED"
         assert finished.progress["pending"] == 0
         assert finished.progress["unknown"] == 0
-        assert finished.progress["not_started"] > 0
+        diagnosis = client.get(f"{path}/diagnostics").json()
+        assert diagnosis["state"] == "CANCELLED"
+        assert diagnosis["cancel_requested"] is True
+        assert diagnosis["work"]["not_started"] == finished.progress["not_started"] > 0
         assert finished.progress == {
             **inspect_execution(output).counts,
             "total": 12,
@@ -426,6 +453,21 @@ def test_crash_leaves_unknown_attempts_and_observed_exit(
     with local_client(create_app(settings)) as client:
         path, accepted = _submit(client, _MANUAL)
         finished = _wait(client, path, _state_is_terminal)
+        response = client.get(f"{path}/diagnostics")
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        assert all(
+            value not in response.text
+            for value in (accepted.run_id, finished.manifest_sha256, str(tmp_path))
+        )
+        diagnosis = response.json()
+        assert diagnosis["source"] == "live_snapshot"
+        assert diagnosis["controller_exit"] == "not_established"
+        assert diagnosis["failure_kinds"] == ["worker_failure"]
+        assert diagnosis["work"]["unknown"] == finished.progress["unknown"]
+        assert diagnosis["telemetry"]["observed_worker_exits"] == [
+            {"scope": "execution", "exit_code": 23, "workers": 1}
+        ]
     assert finished.state == "FAILED"
     assert finished.error_code == "worker_failure"
     assert finished.progress["unknown"] > 0
@@ -466,6 +508,7 @@ def test_adaptive_trials_stream_genuine_observations_and_reconcile(
     with local_client(create_app(settings)) as client:
         path, accepted = _submit(client, _ADAPTIVE)
         final, events = _adaptive_events(client, path, accepted.snapshot_sequence)
+        diagnostics = client.get(f"{path}/diagnostics").json()
     directory = settings.data_dir / "operations" / accepted.run_id
     assert final.calibration_trials_finished > 0
     assert final.selection is not None
@@ -480,6 +523,11 @@ def test_adaptive_trials_stream_genuine_observations_and_reconcile(
         assert final.progress["not_started"] == 288
         assert final.pool is not None
         assert final.pool.progress["unknown"] > 0
+        assert diagnostics["work"]["not_started"] == 288
+        assert diagnostics["failure_kinds"] == ["worker_failure"]
+        assert {"scope": "calibration", "exit_code": 23, "workers": 1} in (
+            diagnostics["telemetry"]["observed_worker_exits"]
+        )
         assert any(
             event["type"] == "worker_exited" and event["exit_code"] == 23
             for event in trial_events
@@ -634,6 +682,9 @@ def test_old_job_snapshots_are_evicted_without_reusing_ids(
             paths.append(path)
         assert len(set(paths)) == len(paths)
         assert client.get(paths[0]).json() == {"detail": "operation_unavailable"}
+        assert client.get(f"{paths[0]}/diagnostics").json() == {
+            "detail": "operation_unavailable"
+        }
         assert _poll(client, paths[1]).state == "FAILED"
 
 

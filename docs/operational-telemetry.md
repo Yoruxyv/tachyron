@@ -170,6 +170,23 @@ respect reduced-motion settings. Reconnects and resyncs refresh the display
 without replaying transitions. Use the coverage details to distinguish
 event-window eviction from worker transport gaps.
 
+## Download shareable diagnostics
+
+Select **Download diagnostics** in the Live Worker Monitor to save a JSON
+summary of the server's current retained snapshot. The loopback endpoint
+`GET /api/operations/{run_id}/diagnostics` uses the same request header as the
+status endpoint and returns the same export. It includes final-work counts,
+the cancellation flag, stable error codes, and grouped worker exits from
+the latest pool and retained events. Calibration exits are labeled separately.
+Eviction and transport counters describe observed gaps. The dashboard reports
+acknowledged image failures in aggregate. The CLI can also count each
+per-image error code from the local execution receipt.
+
+The download omits paths, dataset identifiers, manifest hashes, run or worker
+identifiers, and raw events. Active work retains a separate pending count.
+After snapshot eviction or restart, use the [local diagnostics CLI](local-execution.md#shareable-failure-diagnostics)
+if the execution receipts still exist.
+
 ## Inspect persisted receipts
 
 Live snapshots are process-lifetime data. After eviction or a server restart,

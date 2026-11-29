@@ -5,6 +5,7 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
 
 from tachyron.benchmarking.models import BenchmarkError
@@ -17,10 +18,13 @@ from tachyron.execution import (
     run_reusing_calibration,
 )
 from tachyron.execution.calibration import DEFAULT_CALIBRATION_POLICY
+from tachyron.execution.diagnostics import diagnose_execution
 from tachyron.execution.reuse import CalibrationReuseError
 from tachyron.execution.telemetry_storage import inspect_telemetry
 from tachyron.processing import ProcessingError, TransformConfig
+from tachyron.processing.dataset import dataset_root, validate_relative
 from tachyron.processing.models import DEFAULT_TRANSFORM
+from tachyron.processing.processor import publish_bytes
 from tachyron.workers import WorkerExecutionError
 
 
@@ -38,6 +42,32 @@ def _adaptive_policy(args: argparse.Namespace) -> CalibrationPolicy | None:
     if args.sample_files is None and policy == defaults:
         return None
     return policy
+
+
+def _export_diagnostics(args: argparse.Namespace) -> int:
+    try:
+        summary = diagnose_execution(
+            args.directory, controller_exited=args.controller_exited
+        )
+    except (OSError, ProcessingError):
+        sys.stderr.write("error: execution receipts are invalid or unavailable\n")
+        return 2
+    content = (
+        json.dumps(asdict(summary), sort_keys=True, indent=2, allow_nan=False) + "\n"
+    )
+    if args.output is None:
+        sys.stdout.write(content)
+        return 0
+    try:
+        validate_relative(args.output.name)
+        parent = dataset_root(args.output.parent)
+        if parent.is_relative_to(args.directory.resolve(strict=True)):
+            raise ValueError("Export path overlaps the execution directory")
+        publish_bytes(parent, args.output.name, content.encode("utf-8"))
+    except (OSError, ValueError):
+        sys.stderr.write("error: could not write a new diagnostics file\n")
+        return 2
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -95,8 +125,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser(
         "inspect-adaptive", help="Validate adaptive and linked execution receipts"
     ).add_argument("directory", type=Path)
+    diagnose = commands.add_parser(
+        "diagnose", help="Export a shareable summary of one local execution"
+    )
+    diagnose.add_argument("directory", type=Path)
+    diagnose.add_argument(
+        "--output",
+        type=Path,
+        help="Write a new JSON file instead of printing to stdout",
+    )
+    diagnose.add_argument(
+        "--controller-exited",
+        action="store_true",
+        help="Record controller termination witnessed by the operator",
+    )
     args = parser.parse_args(argv)
     try:
+        if args.command == "diagnose":
+            return _export_diagnostics(args)
         if args.command == "inspect-adaptive":
             summary = inspect_adaptive(args.directory)
             state = summary["state"]

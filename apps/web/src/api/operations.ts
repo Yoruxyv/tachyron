@@ -309,3 +309,22 @@ export function getOperation(
     { cache: 'no-store' },
   );
 }
+
+/** Read the server's shareable projection, keeping it intact for download. */
+export function getOperationDiagnostics(runId: string, signal: AbortSignal) {
+  return request(
+    `/api/operations/${encodeURIComponent(runId)}/diagnostics`,
+    (body) => {
+      const summary = object(body);
+      if (
+        summary.schema_version !== 1 ||
+        summary.mode !== 'worker-failure-diagnostics-v1' ||
+        summary.source !== 'live_snapshot'
+      )
+        throw invalid();
+      return summary;
+    },
+    signal,
+    { cache: 'no-store' },
+  );
+}

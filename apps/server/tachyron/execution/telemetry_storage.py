@@ -245,6 +245,19 @@ def _validate_coverage(snapshot: dict[str, object], evicted: int) -> None:
         raise ValueError("Invalid telemetry coverage")
 
 
+def _validated_telemetry(root: Path, receipt: ExecutionResult) -> dict[str, object]:
+    if receipt.state == "UNCONFIRMED":
+        raise ValueError("Terminal receipt unavailable")
+    snapshot = _read(root, "telemetry.json", MAX_SNAPSHOT_BYTES)
+    _validate_header(snapshot, receipt)
+    workers = _validate_workers(snapshot["observed_workers"], receipt.workers)
+    events = _array(snapshot["recent_events"])
+    sequence = _integer(snapshot["snapshot_sequence"])
+    _validate_events(events, sequence, receipt, workers)
+    _validate_coverage(snapshot, sequence - len(events))
+    return snapshot
+
+
 def inspect_telemetry(directory: Path) -> dict[str, object]:
     """Read and validate terminal telemetry from a trusted local run directory.
 
@@ -259,16 +272,7 @@ def inspect_telemetry(directory: Path) -> dict[str, object]:
     """
     try:
         root = dataset_root(directory)
-        receipt = inspect_execution(root)
-        if receipt.state == "UNCONFIRMED":
-            raise ValueError("Terminal receipt unavailable")
-        snapshot = _read(root, "telemetry.json", MAX_SNAPSHOT_BYTES)
-        _validate_header(snapshot, receipt)
-        workers = _validate_workers(snapshot["observed_workers"], receipt.workers)
-        events = _array(snapshot["recent_events"])
-        sequence = _integer(snapshot["snapshot_sequence"])
-        _validate_events(events, sequence, receipt, workers)
-        _validate_coverage(snapshot, sequence - len(events))
+        return _validated_telemetry(root, inspect_execution(root))
     except (
         OSError,
         ValueError,
@@ -280,4 +284,3 @@ def inspect_telemetry(directory: Path) -> dict[str, object]:
         raise ProcessingError(
             "invalid_path", "Operational telemetry unavailable"
         ) from error
-    return snapshot

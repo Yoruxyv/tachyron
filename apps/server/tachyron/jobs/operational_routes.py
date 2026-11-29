@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Response
 
+from tachyron.execution.diagnostics import DiagnosticSummary, diagnose_snapshot
 from tachyron.execution.live import LiveSnapshot
 from tachyron.jobs.models import ErrorResponse
 from tachyron.jobs.operations import OperationRequest
@@ -40,6 +41,15 @@ def operation_status(
     """Read a current snapshot and a bounded suffix after the supplied cursor."""
     response.headers["Cache-Control"] = "no-store"
     return manager.operation(str(run_id), after)
+
+
+@router.get("/{run_id}/diagnostics")
+def operation_diagnostics(
+    run_id: UUID, manager: Manager, response: Response
+) -> DiagnosticSummary:
+    """Return a shareable projection of the currently retained operation."""
+    response.headers["Cache-Control"] = "no-store"
+    return diagnose_snapshot(manager.operation(str(run_id), None))
 
 
 @router.post("/{run_id}/cancel", status_code=202)

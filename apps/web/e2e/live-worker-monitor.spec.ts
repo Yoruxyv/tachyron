@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+
 import {
   expect,
   test,
@@ -238,6 +240,28 @@ test('shows an actual child exit, unknown outcomes and an unavailable run', asyn
   ).toBeVisible();
   await expect(monitor.getByText(/Exit code 23/).first()).toBeVisible();
   await expect(monitor.getByRole('progressbar')).toHaveAttribute('value', '0');
+  const downloadEvent = page.waitForEvent('download');
+  await monitor.getByRole('button', { name: 'Download diagnostics' }).click();
+  const download = await downloadEvent;
+  expect(download.suggestedFilename()).toBe('tachyron-worker-diagnostics.json');
+  const downloaded = testInfo.outputPath(download.suggestedFilename());
+  await download.saveAs(downloaded);
+  const content = await readFile(downloaded, 'utf8');
+  expect(content).not.toContain(path.slice(path.lastIndexOf('/') + 1));
+  expect(content).not.toContain('monitor-worker-exit');
+  expect(content).not.toContain('"manifest_sha256"');
+  expect(JSON.parse(content)).toMatchObject({
+    schema_version: 1,
+    state: 'FAILED',
+    controller_exit: 'not_established',
+    failure_kinds: ['worker_failure'],
+    work: { unknown: terminal.progress.unknown },
+    telemetry: {
+      observed_worker_exits: expect.arrayContaining([
+        expect.objectContaining({ scope: 'execution', exit_code: 23 }),
+      ]),
+    },
+  });
   await monitor.screenshot({ path: testInfo.outputPath('worker-failure.png') });
   await testInfo.attach('worker-failure-snapshot', {
     body: JSON.stringify(terminal),

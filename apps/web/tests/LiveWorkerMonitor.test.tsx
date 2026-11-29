@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '@/api/benchmarks';
 import * as api from '@/api/operations';
 import LiveWorkerMonitor from '@/features/operations/LiveWorkerMonitor';
 
@@ -134,7 +135,11 @@ describe('live worker monitor presentation', () => {
       runId,
       null,
     );
-    const get = vi.spyOn(api, 'getOperation').mockResolvedValue(snapshot);
+    const get = vi
+      .spyOn(api, 'getOperation')
+      .mockImplementation(async (_id, after) =>
+        after === null ? snapshot : { ...snapshot, events: [] },
+      );
     const user = userEvent.setup();
     render(<LiveWorkerMonitor />);
     expect(get).not.toHaveBeenCalled();
@@ -176,6 +181,27 @@ describe('live worker monitor presentation', () => {
     expect(within(events).getByText('Task submitted')).toBeVisible();
     expect(
       within(events).queryByText('Worker readiness observed'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('reports an expired diagnostics snapshot without exposing transport details', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, 'getOperation').mockResolvedValue(
+      api.parseOperation(operation({ state: 'COMPLETED' }), runId, null),
+    );
+    const diagnostics = vi
+      .spyOn(api, 'getOperationDiagnostics')
+      .mockRejectedValue(new ApiError('Private response detail', 404));
+    render(<LiveWorkerMonitor acceptedRunId={runId} />);
+    await user.click(
+      await screen.findByRole('button', { name: 'Download diagnostics' }),
+    );
+    expect(diagnostics).toHaveBeenCalledWith(runId, expect.any(AbortSignal));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The server no longer retains this run. Use the local CLI',
+    );
+    expect(
+      screen.queryByText('Private response detail'),
     ).not.toBeInTheDocument();
   });
 

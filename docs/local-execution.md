@@ -89,6 +89,35 @@ uv run --locked --project apps/server tachyron-execute inspect-telemetry results
   telemetry setup or publication fails, the CLI logs that the artifact is
   unavailable. Telemetry is operator-local and opt-in.
 
+## Shareable failure diagnostics
+
+Use `diagnose` with the directory containing `admission.json`. The command
+prints `worker-failure-diagnostics-v1` JSON to stdout or uses `--output` to
+write a new file outside the execution directory. Export succeeds with exit
+code 0 regardless of the diagnosed state. Invalid receipts and export errors
+return 2.
+
+```powershell
+uv run --locked --project apps/server tachyron-execute diagnose results/traced --output results/worker-diagnostics.json
+```
+
+The summary includes work counts, stable error codes, and counts of workers
+observed exiting with each code. It omits paths, filenames, manifest hashes,
+run and worker identifiers, and raw events. Acknowledged work includes
+successful and failed items backed by receipt evidence. Failed images can
+include input, output, or I/O errors. Unknown work may have run, while
+`not_started` requires evidence that it did not. Exit observations give a
+process exit status without assigning a root cause.
+
+If the terminal receipt is absent, cancellation and the final outcome are
+unconfirmed. Use `--controller-exited` only when you witnessed the controller
+stop. It records an operator report independently of the outcome and does
+not establish why the controller stopped. Missing, invalid, or incomplete
+telemetry does not change the receipt counts. Existing receipts work without
+telemetry. For Adaptive mode, point `diagnose` at the final `execution/`
+directory or a particular trial's receipt directory. Use `inspect-adaptive`
+for the full workflow receipt.
+
 ## Admission and filesystem boundaries
 
 The local operator authorizes the root by invoking the CLI/Python function with

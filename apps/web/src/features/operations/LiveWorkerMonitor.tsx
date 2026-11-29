@@ -5,6 +5,7 @@ import Icon from '@/components/Icon';
 
 import OperationCancellation from './OperationCancellation';
 import OperationDetails, { OperationPhase } from './OperationDetails';
+import OperationDiagnostics from './OperationDiagnostics';
 import {
   useOperationMonitor,
   type OperationalState,
@@ -98,6 +99,7 @@ function AttachedRun({
           live={connection === 'live'}
         />
       )}
+      {snapshot && <OperationDiagnostics runId={runId} />}
       {message && <output className="monitor-notice">{message}</output>}
       {snapshot && (
         <OperationDetails

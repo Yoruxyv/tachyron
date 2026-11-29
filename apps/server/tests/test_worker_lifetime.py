@@ -16,6 +16,7 @@ import pytest
 from PIL import Image
 
 from tachyron.execution import inspect_execution, run_local
+from tachyron.execution.diagnostics import diagnose_execution
 from tachyron.processing import (
     ImageOutcome,
     ManifestEntry,
@@ -130,6 +131,26 @@ def test_forced_controller_exit_stops_owned_worker_tree(tmp_path: Path) -> None:
             "unknown": 2,
             "not_started": 0,
         }
+        without_report = diagnose_execution(output)
+        summary = diagnose_execution(output, controller_exited=True)
+        assert without_report.controller_exit == "not_established"
+        assert summary.controller_exit == "reported_by_operator"
+        assert summary.state == without_report.state == "UNCONFIRMED"
+        assert summary.cancel_requested is None
+        assert (
+            summary.work
+            == without_report.work
+            == {
+                "acknowledged": 1,
+                "succeeded": 1,
+                "failed": 0,
+                "unknown": 2,
+                "not_started": 0,
+                "pending": 0,
+            }
+        )
+        assert summary.telemetry.status == "missing"
+        assert not summary.telemetry.observed_worker_exits
         outcome = result.items[0].outcome
         assert outcome is not None
         assert outcome.output_name is not None

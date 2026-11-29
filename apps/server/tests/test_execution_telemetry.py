@@ -13,6 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 from tachyron.execution import inspect_execution, run_local, runner
+from tachyron.execution.diagnostics import ObservedExit, diagnose_execution
 from tachyron.execution.storage import _array, _object
 from tachyron.execution.telemetry_storage import inspect_telemetry
 from tachyron.processing import (
@@ -242,6 +243,12 @@ def test_multiple_real_workers_and_per_image_failure(
     assert result.state == "FAILED"
     assert result.error_code == "image_failure"
     assert snapshot["counts"] == result.counts
+    summary = diagnose_execution(output)
+    assert summary.error_code == "image_failure"
+    assert set(summary.failure_kinds) == {"image_failure", "input_error"}
+    assert summary.image_error_codes == {"invalid_image": 1}
+    assert summary.work["acknowledged"] == len(result.items)
+    assert summary.telemetry.observed_worker_exits == [ObservedExit("execution", 0, 2)]
     workers = [_object(row) for row in _array(snapshot["observed_workers"])]
     assert len(workers) == 2
     assert len({worker["pid"] for worker in workers}) == 2
@@ -315,6 +322,16 @@ def test_abrupt_and_exception_failures_keep_unknown_tasks(
     ]
     assert worker_exit["exit_code"] == exit_code
     assert "attempt_id" not in worker_exit
+    summary = diagnose_execution(output)
+    assert summary.failure_kinds == ["worker_failure"]
+    assert summary.work["acknowledged"] == 0
+    assert summary.work["unknown"] == result.counts["unknown"]
+    assert summary.telemetry.observed_worker_exits == [
+        ObservedExit("execution", exit_code, 1)
+    ]
+    if transport_lost:
+        assert summary.telemetry.status == "incomplete"
+        assert summary.telemetry.transport_loss_count_unquantified is True
     assert {p.pid for p in multiprocessing.active_children()} <= before
 
 
