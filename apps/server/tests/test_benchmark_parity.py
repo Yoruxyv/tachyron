@@ -258,6 +258,50 @@ def test_v3_api_persists_request_reference_and_baseline(
         assert detail["result"] == metrics
 
 
+def test_v3_api_retains_output_verification_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def pool_without_output(
+        manifest: DatasetManifest,
+        directory: Path,
+        transform: TransformConfig,
+        workers: int,
+        *,
+        custom_comparison: bool,
+    ) -> BatchResult:
+        batch = _pool(
+            manifest, directory, transform, workers, custom_comparison=custom_comparison
+        )
+        name = batch.outcomes[0].output_name
+        assert name is not None
+        (directory / name).unlink()
+        return batch
+
+    monkeypatch.setattr(runner, "run_parallel", pool_without_output)
+    manifest = make_manifest(tmp_path / "input")
+    settings = Settings({"tiny": manifest.root}, tmp_path / "history")
+    with local_client(create_app(settings)) as client:
+        accepted = client.post(
+            "/api/jobs",
+            json={**BODY, "worker_counts": [1], "include_sequential": True},
+        )
+        assert accepted.status_code == 202, accepted.text
+        job = terminal(client, accepted.json()["id"])
+        assert job.state == "FAILED"
+        assert job.error_code == "output_verification_failure"
+        assert (job.completed_batches, job.succeeded_images, job.failed_images) == (
+            2,
+            6,
+            0,
+        )
+        assert client.get(f"/api/jobs/{job.id}/metrics").status_code == 409
+        result = client.get(f"/api/benchmarks/{job.id}").json()["result"]
+    failed = result["experiment"]["records"][-1]
+    assert failed["parity"]["verified"] == 2
+    assert failed["parity"]["issues"] == [{"index": 0, "code": "missing_output"}]
+    assert all(row["speedup"] is None for row in result["summaries"])
+
+
 def test_old_metrics_wire_shape_excludes_v3_fields() -> None:
     metrics = Metrics.from_experiment(example_experiment())
     payload = json.loads(metrics.model_dump_json())

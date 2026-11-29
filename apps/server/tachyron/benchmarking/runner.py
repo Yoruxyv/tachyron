@@ -107,6 +107,28 @@ def _save_record(directory: Path, record: RunRecord, *, include_parity: bool) ->
     )
 
 
+def _batch_failure(record: RunRecord) -> str | None:
+    """Classify completed processing and verification before output cleanup."""
+    if record.failed:
+        return "image_failure"
+    if record.parity is not None and record.parity.pixels_sha256 is None:
+        return "output_verification_failure"
+    return None
+
+
+def _publish_failed_attempt(
+    experiment: Experiment, directory: Path, *, include_parity: bool
+) -> None:
+    """Retain partial evidence while preserving the active execution error."""
+    try:
+        _save_record(directory, experiment.records[-1], include_parity=include_parity)
+        publish_exports(experiment, directory)
+    except (OSError, BenchmarkError):
+        logger.warning(
+            "Failure evidence could not be fully published; no successful comparison is available"
+        )
+
+
 def run_experiment(
     manifest: DatasetManifest,
     output_dir: Path,
@@ -127,7 +149,7 @@ def run_experiment(
         on_record: Observe published records outside timing; observer errors propagate.
 
     Returns:
-        Successful evidence, or explicitly failed evidence after an image failure.
+        Successful evidence, or explicitly failed evidence after an image or parity failure.
 
     Raises:
         BenchmarkError: Incompatible provenance, invalid timing, or another owner.
@@ -236,15 +258,13 @@ def run_experiment(
                     )
                 code = "provenance_changed"
                 _check_environment(context)
-                failure = "image_failure" if batch.failed else None
                 if verify:
                     code = "output_verification_failure"
                     parity, reference = verify_outputs(
                         manifest, batch, transform, reference
                     )
                     record = replace(record, parity=parity)
-                    if failure is None and parity.pixels_sha256 is None:
-                        failure = "output_verification_failure"
+                failure = _batch_failure(record)
                 code = "cleanup_failure"
                 if failure is None:
                     _remove_successful_images(batch)
@@ -257,13 +277,7 @@ def run_experiment(
                 failed = Experiment(
                     identifier, context, config, plan, tuple(records), status
                 )
-                try:
-                    _save_record(directory, record, include_parity=verify)
-                    publish_exports(failed, directory)
-                except (OSError, BenchmarkError):
-                    logger.warning(
-                        "Failure evidence could not be fully published; no successful comparison is available"
-                    )
+                _publish_failed_attempt(failed, directory, include_parity=verify)
                 raise
             record = replace(
                 record,

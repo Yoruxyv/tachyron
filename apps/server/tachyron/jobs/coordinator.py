@@ -30,6 +30,7 @@ from tachyron.jobs.models import (
     TERMINAL,
     DatasetInfo,
     Job,
+    JobState,
     Metrics,
     RunRequest,
 )
@@ -73,6 +74,21 @@ def _benchmark_batch_count(request: RunRequest, manifest: DatasetManifest) -> in
         except BenchmarkError as error:
             raise AdmissionError("comparison_budget_exceeded", 422) from error
     return len(scheduled_counts(schedule)) * (request.repetitions + 1)
+
+
+def _benchmark_outcome(
+    result: Metrics | None, error_code: str | None
+) -> tuple[JobState, str | None]:
+    """Resolve the durable job state while retaining any execution error."""
+    if error_code is not None or result is None:
+        return "FAILED", error_code
+    experiment = result.experiment
+    if experiment.status == "success":
+        return "COMPLETED", None
+    if experiment.status == "interrupted":
+        return "CANCELLED", None
+    records = experiment.records
+    return "FAILED", records[-1].error_code if records else "execution_failure"
 
 
 class Coordinator:
@@ -474,15 +490,7 @@ class Coordinator:
             error_code = "execution_failure"
             if owned:
                 result = self._recover_result(job, directory)
-        state = "FAILED"
-        if error_code is None and result is not None:
-            if result.experiment.status == "success":
-                state = "COMPLETED"
-            elif result.experiment.status == "interrupted":
-                state = "CANCELLED"
-            else:
-                records = result.experiment.records
-                error_code = records[-1].error_code if records else "execution_failure"
+        state, error_code = _benchmark_outcome(result, error_code)
         with self._condition:
             current = self.store.get(job.id)
             if current is None:
