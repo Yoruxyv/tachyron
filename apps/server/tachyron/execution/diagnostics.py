@@ -215,16 +215,19 @@ def _event_exits(
 ) -> Iterable[tuple[Scope, str, dict[str, object]]]:
     for event in snapshot.events:
         owner = event.get("execution_id")
-        if event["type"] == "worker_exited" and isinstance(owner, str):
-            scope: Scope = (
-                "execution" if event.get("trial_index") is None else "calibration"
-            )
-            yield scope, owner, event
+        if event["type"] != "worker_exited" or not isinstance(owner, str):
+            continue
+        scope: Scope = (
+            "execution" if event.get("trial_index") is None else "calibration"
+        )
+        yield scope, owner, event
+
     pool = snapshot.pool
-    if pool is not None:
-        scope = "calibration" if pool.trial is not None else "execution"
-        for worker in pool.observed_workers:
-            yield scope, pool.execution_id, worker
+    if pool is None:
+        return
+    scope = "calibration" if pool.trial is not None else "execution"
+    for worker in pool.observed_workers:
+        yield scope, pool.execution_id, worker
 
 
 def diagnose_snapshot(snapshot: LiveSnapshot) -> DiagnosticSummary:
