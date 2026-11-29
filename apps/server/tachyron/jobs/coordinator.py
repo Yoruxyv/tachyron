@@ -18,6 +18,7 @@ from tachyron.benchmarking.models import (
     BenchmarkError,
     CustomBenchmarkConfig,
     RunRecord,
+    scheduled_counts,
 )
 from tachyron.benchmarking.runner import run_experiment
 from tachyron.execution.live import LiveSnapshot, LiveTelemetry
@@ -71,7 +72,7 @@ def _benchmark_batch_count(request: RunRequest, manifest: DatasetManifest) -> in
             schedule.validate_budget(input_count, transform)
         except BenchmarkError as error:
             raise AdmissionError("comparison_budget_exceeded", 422) from error
-    return len(schedule.counts) * (request.repetitions + 1)
+    return len(scheduled_counts(schedule)) * (request.repetitions + 1)
 
 
 class Coordinator:
@@ -480,7 +481,8 @@ class Coordinator:
             elif result.experiment.status == "interrupted":
                 state = "CANCELLED"
             else:
-                error_code = "image_failure"
+                records = result.experiment.records
+                error_code = records[-1].error_code if records else "execution_failure"
         with self._condition:
             current = self.store.get(job.id)
             if current is None:

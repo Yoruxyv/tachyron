@@ -18,6 +18,10 @@ from tachyron.benchmarking.models import (
     CustomBenchmarkConfig,
     Environment,
     Experiment,
+    OutputIssue,
+    OutputIssueCode,
+    OutputParity,
+    ParityBenchmarkConfig,
     RunRecord,
     Step,
     Telemetry,
@@ -37,10 +41,20 @@ def encode_document(value: object) -> bytes:
     )
 
 
-def record_document(record: RunRecord) -> dict[str, object]:
+def baseline_document(config: BenchmarkSchedule) -> dict[str, str]:
+    """Identify the new baseline without changing the historical wire shapes."""
+    return {"speedup_baseline": "sequential"} if config.schema_version == 3 else {}
+
+
+def record_document(
+    record: RunRecord, *, include_parity: bool = False
+) -> dict[str, object]:
     """Include independently checkable throughput beside raw counts and duration."""
+    raw = asdict(record)
+    if not include_parity:
+        del raw["parity"]
     return {
-        **asdict(record),
+        **raw,
         "throughput_images_per_second": throughput(
             record.succeeded, record.elapsed_seconds
         )
@@ -55,7 +69,13 @@ def experiment_document(experiment: Experiment) -> dict[str, object]:
         **asdict(experiment),
         "schema_version": experiment.config.schema_version,
         "context_id": experiment.context.digest,
-        "records": [record_document(record) for record in experiment.records],
+        **baseline_document(experiment.config),
+        "records": [
+            record_document(
+                record, include_parity=experiment.config.schema_version == 3
+            )
+            for record in experiment.records
+        ],
     }
 
 
@@ -72,9 +92,13 @@ def _csv(rows: list[dict[str, object]], *, columns: list[str] | None = None) -> 
 
 
 def _run_row(experiment: Experiment, record: RunRecord) -> dict[str, object]:
-    document = record_document(record)
+    document = record_document(
+        record, include_parity=experiment.config.schema_version == 3
+    )
     document.pop("step")
     document.pop("telemetry")
+    if document.get("parity") is not None:
+        document["parity"] = json.dumps(document["parity"], sort_keys=True)
     return {
         "schema_version": experiment.config.schema_version,
         "experiment_id": experiment.experiment_id,
@@ -98,6 +122,7 @@ def _summary_row(experiment: Experiment, summary: WorkerSummary) -> dict[str, ob
         "context_json": json.dumps(
             asdict(experiment.context), sort_keys=True, allow_nan=False
         ),
+        **baseline_document(experiment.config),
         **document,
         "elapsed_mean_seconds": elapsed.mean if elapsed else None,
         "elapsed_median_seconds": elapsed.median if elapsed else None,
@@ -107,7 +132,9 @@ def _summary_row(experiment: Experiment, summary: WorkerSummary) -> dict[str, ob
     }
 
 
-def publish_exports(experiment: Experiment, directory: Path) -> None:
+def publish_exports(
+    experiment: Experiment, directory: Path
+) -> None:  # Review LATER : Function doing too much, consider splitting into smaller/helper functions
     """Exclusively publish raw/summary JSON/CSV, then the final completion manifest.
 
     Args:
@@ -133,6 +160,9 @@ def publish_exports(experiment: Experiment, directory: Path) -> None:
                     field.name
                     for field in fields(RunRecord)
                     if field.name not in ("step", "telemetry")
+                    and (
+                        field.name != "parity" or experiment.config.schema_version == 3
+                    )
                 ),
                 "throughput_images_per_second",
                 *(field.name for field in fields(Telemetry)),
@@ -145,6 +175,7 @@ def publish_exports(experiment: Experiment, directory: Path) -> None:
                 "context_id": experiment.context.digest,
                 "context": asdict(experiment.context),
                 "status": experiment.status,
+                **baseline_document(experiment.config),
                 "summaries": [asdict(summary) for summary in summaries],
                 "units": {
                     "elapsed": "seconds",
@@ -227,7 +258,9 @@ def _list(value: object) -> list[object]:
     return cast("list[object]", value)  # JSON array elements remain untrusted.
 
 
-def _environment(value: object) -> Environment:
+def _environment(
+    value: object,
+) -> Environment:  # Review LATER : confusing function name, consider renaming to _parse_environment or similar
     data = _exact(value, {field.name for field in fields(Environment)})
     affinity = data["cpu_affinity"]
     return Environment(
@@ -324,11 +357,31 @@ def _telemetry(value: object) -> Telemetry:
     )
 
 
-def _record(value: object) -> RunRecord:
-    data = _exact(
-        value,
-        {field.name for field in fields(RunRecord)} | {"throughput_images_per_second"},
+def _output_issue(value: object) -> OutputIssue:
+    data = _exact(value, {"index", "code"})
+    return OutputIssue(
+        _integer(data["index"]), cast("OutputIssueCode", _string(data["code"]))
     )
+
+
+def _parity(value: object) -> OutputParity:
+    data = _exact(value, {field.name for field in fields(OutputParity)})
+    pixel_digest = data["pixels_sha256"]
+    return OutputParity(
+        verified=_integer(data["verified"]),
+        issues=tuple(_output_issue(issue) for issue in _list(data["issues"])),
+        unexpected_output=_boolean(data["unexpected_output"]),
+        pixels_sha256=None if pixel_digest is None else _string(pixel_digest),
+    )
+
+
+def _record(value: object, *, include_parity: bool) -> RunRecord:
+    names = {field.name for field in fields(RunRecord)} | {
+        "throughput_images_per_second"
+    }
+    if not include_parity:
+        names.remove("parity")
+    data = _exact(value, names)
     record = RunRecord(
         step=_step(data["step"]),
         context_id=_string(data["context_id"]),
@@ -345,6 +398,7 @@ def _record(value: object) -> RunRecord:
         actual_workers=None
         if data["actual_workers"] is None
         else _integer(data["actual_workers"]),
+        parity=None if data.get("parity") is None else _parity(data["parity"]),
     )
     expected = (
         throughput(record.succeeded, record.elapsed_seconds)
@@ -370,9 +424,12 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _config(value: object, version: int) -> BenchmarkSchedule:
-    if version not in (1, 2):
-        raise BenchmarkError("Unsupported benchmark schema")
-    config_type = BenchmarkConfig if version == 1 else CustomBenchmarkConfig
+    config_types: dict[int, type[BenchmarkSchedule]] = {
+        1: BenchmarkConfig,
+        2: CustomBenchmarkConfig,
+        3: ParityBenchmarkConfig,
+    }
+    config_type = config_types[version]
     data = _exact(value, {field.name for field in fields(config_type)})
     default = BenchmarkConfig(
         _integer(data["repetitions"]),
@@ -382,8 +439,20 @@ def _config(value: object, version: int) -> BenchmarkSchedule:
     )
     if version == 1:
         return default
+    counts = tuple(_integer(count) for count in _list(data["worker_counts"]))
+    if config_type is ParityBenchmarkConfig:
+        if data["include_sequential"] is not True:
+            raise BenchmarkError("Expected explicit sequential comparison policy")
+        return ParityBenchmarkConfig(
+            worker_counts=counts,
+            repetitions=default.repetitions,
+            seed=default.seed,
+            sampling_interval=default.sampling_interval,
+            tiny=default.tiny,
+            include_sequential=True,
+        )
     return CustomBenchmarkConfig(
-        worker_counts=tuple(_integer(count) for count in _list(data["worker_counts"])),
+        worker_counts=counts,
         repetitions=default.repetitions,
         seed=default.seed,
         sampling_interval=default.sampling_interval,
@@ -410,17 +479,26 @@ def read_experiment(path: Path) -> Experiment:
             ),
             object_pairs_hook=_unique,
         )
+        version = _integer(_object(raw)["schema_version"])
+        config = _config(_object(raw)["config"], version)
+        baseline = baseline_document(config)
         data = _exact(
             raw,
             {field.name for field in fields(Experiment)}
-            | {"schema_version", "context_id"},
+            | {"schema_version", "context_id"}
+            | baseline.keys(),
         )
+        if baseline and data["speedup_baseline"] != baseline["speedup_baseline"]:
+            raise BenchmarkError("Comparison speedup baseline is inconsistent")
         experiment = Experiment(
             _string(data["experiment_id"]),
             _context(data["context"]),
-            _config(data["config"], _integer(data["schema_version"])),
+            config,
             tuple(_step(value) for value in _list(data["plan"])),
-            tuple(_record(value) for value in _list(data["records"])),
+            tuple(
+                _record(value, include_parity=version == 3)
+                for value in _list(data["records"])
+            ),
             _string(data["status"]),
         )
         if experiment.context.digest != data["context_id"]:

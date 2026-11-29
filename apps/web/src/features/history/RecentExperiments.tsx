@@ -17,8 +17,9 @@ export default function RecentExperiments({
     <div className="recent-scroller">
       <table className="recent-table">
         <caption className="sr-only">
-          Saved experiments. Time and speedup show {worker}-worker measurements
-          from each saved comparison when available.
+          Saved experiments. Time and speedup show{' '}
+          {worker === 0 ? 'sequential' : `${worker}-worker`} measurements from
+          each saved comparison when available.
         </caption>
         <thead>
           <tr>
@@ -53,7 +54,7 @@ export default function RecentExperiments({
                   </button>
                 </td>
                 <td>Resize + Grayscale</td>
-                <td className="mono">{worker}</td>
+                <td className="mono">{worker === 0 ? 'Sequential' : worker}</td>
                 <td className="mono">
                   {metric(summary?.elapsed?.mean, 's', 1)}
                 </td>

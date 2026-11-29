@@ -38,7 +38,8 @@ export default function HistoryInspector({
       {detail ? (
         <>
           <p className="fine-print">
-            Inspecting {selected} workers · full scaling evidence below
+            Inspecting {selected === 0 ? 'Sequential' : `${selected} workers`} ·
+            full scaling evidence below
           </p>
           <dl className="inspector-metrics">
             {[

@@ -115,7 +115,15 @@ Requests select only `resize-grayscale-v1`, width/height 1–4096, repetitions 5
 (1–20 with explicit `tiny: true`), seed 0–2³²−1, and sampling interval 0.01–10 s.
 The existing aggregate output-pixel limit is also enforced before admission.
 
-Omit `worker_counts` to use the legacy 1/2/4/8 schedule and unchanged v1 job and
+Set `"include_sequential": true` to run schema v3 with the same default or
+custom pool sizes plus direct sequential execution. Job requests with the
+option enabled retain it in history. V3 metrics identify
+`speedup_baseline: "sequential"`, use worker count zero for the direct
+configuration, and include each run's `parity` evidence. An output mismatch
+fails the job with `output_verification_failure`. View partial verification in
+`GET /api/benchmarks/{id}`. [Verification contract](benchmarking.md#sequential-comparison-v3)
+
+Omit both options to use the legacy 1/2/4/8 schedule and unchanged v1 job and
 metrics formats. An optional `worker_counts` array, such as `[1, 3, 9]`, selects
 a custom schedule of 1–10 distinct integers from 1 to 16. Accepted custom requests
 store the counts in ascending order and return schema v2 metrics. Static custom

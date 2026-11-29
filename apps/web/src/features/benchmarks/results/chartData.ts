@@ -50,6 +50,22 @@ export const chartDefinitions = [
 ] as const;
 export type ChartMetric = (typeof chartDefinitions)[number]['id'];
 
+export const configurationLabel = (count: number) =>
+  count === 0 ? 'Sequential' : `${count}W`;
+
+export const comparisonBaseline = (sequential: boolean) =>
+  sequential
+    ? {
+        workers: 0,
+        title: 'Sequential',
+        description: 'direct sequential execution',
+      }
+    : {
+        workers: 1,
+        title: 'One-worker pool',
+        description: 'the 1-worker process pool',
+      };
+
 /** Return only counts with recorded measured rounds, in numeric order. */
 export function measuredCounts(summaries: readonly WorkerSummary[]): number[] {
   return [
@@ -59,7 +75,7 @@ export function measuredCounts(summaries: readonly WorkerSummary[]): number[] {
           (summary) =>
             summary.measured_count > 0 &&
             Number.isInteger(summary.workers) &&
-            summary.workers > 0 &&
+            summary.workers >= 0 &&
             summary.workers <= maxCustomWorkerCount,
         )
         .map((summary) => summary.workers),
@@ -103,7 +119,7 @@ export function highlightCounts(
   const counts = measuredCounts(summaries);
   if (counts.length <= 4) return counts;
   const priority = [
-    1,
+    counts.includes(0) ? 0 : 1,
     selected,
     ...elapsedRanking(summaries).map((item) => item.count),
     ...counts,

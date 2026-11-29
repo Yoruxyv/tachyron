@@ -21,11 +21,18 @@ export default function WorkerSelector({
           <button
             key={count}
             type="button"
+            aria-label={count === 0 ? 'Sequential' : undefined}
             aria-pressed={value === count}
             onClick={() => onChange(count)}
           >
-            {count}
-            <span className="sr-only"> workers</span>
+            {count === 0 ? (
+              <abbr title="Sequential">Seq.</abbr>
+            ) : (
+              <>
+                {count}
+                <span className="sr-only"> workers</span>
+              </>
+            )}
           </button>
         ))}
       </div>

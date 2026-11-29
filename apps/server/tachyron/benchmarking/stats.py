@@ -6,15 +6,18 @@ import statistics
 from dataclasses import dataclass, replace
 
 from tachyron.benchmarking.models import (
+    COMPARISON_MODE,
     BenchmarkError,
     Context,
     CustomBenchmarkConfig,
     Experiment,
+    ParityBenchmarkConfig,
     RunRecord,
     Step,
     finite,
     integer,
     make_plan,
+    scheduled_counts,
 )
 
 
@@ -81,10 +84,15 @@ class WorkerSummary:
 
 def _validate_image_accounting(record: RunRecord, input_count: int) -> None:
     """Check known workload totals and reject incomplete successful results."""
+    missing = (
+        sum(issue.code == "missing_result" for issue in record.parity.issues)
+        if record.parity is not None
+        else 0
+    )
     if (
         record.succeeded is not None
         and record.failed is not None
-        and record.succeeded + record.failed != input_count
+        and record.succeeded + record.failed + missing != input_count
     ):
         raise BenchmarkError("Run counts do not account for the fixed workload")
     if record.status != "success":
@@ -116,6 +124,60 @@ def _validate_record(record: RunRecord, step: Step, context: Context) -> None:
         )
 
 
+def _validate_parity(experiment: Experiment) -> None:
+    enabled = isinstance(experiment.config, ParityBenchmarkConfig)
+    if enabled != (experiment.context.execution_mode == COMPARISON_MODE):
+        raise BenchmarkError("Output verification policy differs from the schedule")
+    reference = None
+    for index, record in enumerate(experiment.records):
+        parity = record.parity
+        if not enabled or parity is None:
+            if (
+                parity is not None
+                or (not enabled and record.error_code == "output_verification_failure")
+                or (
+                    enabled
+                    and (
+                        record.status == "success"
+                        or record.error_code in ("image_failure", "cleanup_failure")
+                    )
+                )
+            ):
+                raise BenchmarkError(
+                    "Run has inconsistent output verification evidence"
+                )
+            continue
+        total = experiment.context.input_count
+        if (
+            parity.verified + len(parity.issues) != total
+            or any(issue.index >= total for issue in parity.issues)
+            or record.succeeded is None
+            or sum(issue.code == "image_failure" for issue in parity.issues)
+            != record.failed
+            or (
+                index == 0
+                and any(issue.code == "pixel_mismatch" for issue in parity.issues)
+            )
+        ):
+            raise BenchmarkError(
+                "Verification does not account for the frozen workload"
+            )
+        if index == 0:
+            reference = parity.pixels_sha256
+        complete = (
+            parity.pixels_sha256 is not None and parity.pixels_sha256 == reference
+        )
+        if (
+            (parity.pixels_sha256 is not None and not complete)
+            or (record.status == "success" and not complete)
+            or (record.error_code == "output_verification_failure" and complete)
+            or (record.error_code == "image_failure") != bool(record.failed)
+        ):
+            raise BenchmarkError(
+                "Run results contradict the sequential pixel reference"
+            )
+
+
 def validate(experiment: Experiment) -> None:
     """Reject mixed provenance, reordered/duplicate records or dishonest accounting."""
     if experiment.plan != make_plan(experiment.config, experiment.experiment_id):
@@ -133,6 +195,7 @@ def validate(experiment: Experiment) -> None:
         )
     for record, step in zip(experiment.records, experiment.plan, strict=False):
         _validate_record(record, step, experiment.context)
+    _validate_parity(experiment)
     complete = len(experiment.records) == len(experiment.plan) and all(
         record.status == "success" for record in experiment.records
     )
@@ -201,8 +264,10 @@ def _compare_to_baseline(
     if baseline is None or duration is None or duration <= 0:
         raise BenchmarkError("Baseline and selected durations must be positive")
     speedup = baseline / duration
-    efficiency = speedup / summary.workers * 100
-    if not math.isfinite(speedup) or not math.isfinite(efficiency):
+    efficiency = speedup / summary.workers * 100 if summary.workers else None
+    if not math.isfinite(speedup) or (
+        efficiency is not None and not math.isfinite(efficiency)
+    ):
         raise BenchmarkError("Speedup exceeds representable values")
     return replace(summary, speedup=speedup, efficiency_percent=efficiency)
 
@@ -211,7 +276,7 @@ def _complete_summaries(
     counts: tuple[int, ...],
     records: tuple[RunRecord, ...],
 ) -> tuple[WorkerSummary, ...]:
-    """Aggregate complete evidence before comparing against the one-worker pool."""
+    """Aggregate complete evidence before comparing against the declared baseline."""
     summaries = tuple(
         _summarize_worker(
             workers,
@@ -223,7 +288,7 @@ def _complete_summaries(
         )
         for workers in counts
     )
-    if counts[0] != 1:
+    if counts[0] not in (0, 1):
         return summaries
     baseline = summaries[0].elapsed.mean if summaries[0].elapsed is not None else None
     return tuple(_compare_to_baseline(summary, baseline) for summary in summaries)
@@ -231,7 +296,7 @@ def _complete_summaries(
 
 def _partial_custom(experiment: Experiment) -> tuple[WorkerSummary, ...]:
     summaries: list[WorkerSummary] = []
-    for count in experiment.config.counts:
+    for count in scheduled_counts(experiment.config):
         measured = tuple(
             record
             for record in experiment.records
@@ -253,7 +318,7 @@ def _partial_custom(experiment: Experiment) -> tuple[WorkerSummary, ...]:
 def summarize(
     experiment: Experiment, *, require_complete: bool = True
 ) -> tuple[WorkerSummary, ...]:
-    """Compare means against the pool-based one-worker baseline, excluding warm-ups.
+    """Compare measured means against the versioned baseline, excluding warm-ups.
 
     Args:
         experiment: One fixed-context experiment with raw ordered evidence.
@@ -267,7 +332,9 @@ def summarize(
     """
     validate(experiment)
     if experiment.status == "success":
-        return _complete_summaries(experiment.config.counts, experiment.records)
+        return _complete_summaries(
+            scheduled_counts(experiment.config), experiment.records
+        )
     if require_complete:
         raise BenchmarkError("An unsuccessful experiment is not a complete comparison")
     if isinstance(experiment.config, CustomBenchmarkConfig):

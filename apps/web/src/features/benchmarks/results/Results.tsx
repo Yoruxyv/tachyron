@@ -5,11 +5,17 @@ import Icon from '@/components/Icon';
 import ChartBoundary from '@/components/ChartBoundary';
 import { comparisonHref } from '@/components/useNavigation';
 
-import { chartDefinitions, inspectedCount, measuredCounts } from './chartData';
+import {
+  chartDefinitions,
+  comparisonBaseline,
+  inspectedCount,
+  measuredCounts,
+} from './chartData';
 import ChartPanel from './ChartPanel';
 import { metric, timestamp } from '@/lib/format';
 import WorkerSelector from './WorkerSelector';
 import ResultsTable from './ResultsTable';
+import OutputVerification from './OutputVerification';
 
 const Charts = lazy(() => import('./Charts'));
 interface Props {
@@ -33,9 +39,20 @@ export function Kpis({
     (item) => item.workers === selected && item.complete,
   );
   const runCount = summary?.measured_count ?? 0;
+  const sequentialBaseline = detail?.result?.speedup_baseline === 'sequential';
+  const baseline = comparisonBaseline(sequentialBaseline);
   const baselineMissing =
     Boolean(summaries) &&
-    !summaries?.some((item) => item.workers === 1 && item.complete);
+    !summaries?.some(
+      (item) => item.workers === baseline.workers && item.complete,
+    );
+  const unavailable = sequentialBaseline
+    ? 'Sequential baseline unavailable'
+    : 'One-worker baseline unavailable';
+  const efficiencyNote =
+    selected === 0
+      ? 'For process-pool configurations'
+      : `Relative to ideal ${selected}× scaling`;
   const values = [
     {
       icon: 'time',
@@ -52,9 +69,7 @@ export function Kpis({
       label: 'Parallel speedup',
       value: metric(summary?.speedup, '×', 2, 2),
       unit: '',
-      note: baselineMissing
-        ? 'One-worker baseline unavailable'
-        : 'Against the 1-worker process pool',
+      note: baselineMissing ? unavailable : `Against ${baseline.description}`,
     },
     {
       icon: 'cpu',
@@ -68,9 +83,7 @@ export function Kpis({
       label: 'Scaling efficiency',
       value: metric(summary?.efficiency_percent, '%', 1),
       unit: '',
-      note: baselineMissing
-        ? 'One-worker baseline unavailable'
-        : `Relative to ideal ${selected}× scaling`,
+      note: baselineMissing ? unavailable : efficiencyNote,
     },
   ] as const;
   return (
@@ -102,6 +115,7 @@ export default function Results({
     detail?.job.state === 'COMPLETED' &&
     detail.result?.experiment.status === 'success';
   const summaries = valid ? (detail.result?.summaries ?? []) : [];
+  const sequentialBaseline = detail?.result?.speedup_baseline === 'sequential';
   const counts = measuredCounts(summaries);
   const selected = inspectedCount(counts, preferred);
   const resultsHref = detail?.result
@@ -119,6 +133,8 @@ export default function Results({
       <p id="comparison-table-note" className="fine-print">
         Warm-ups excluded. Mean ± sample standard deviation (ddof = 1);
         unavailable observations stay unavailable. Ideal speedup is theoretical.
+        {sequentialBaseline &&
+          ' Speedup uses the measured direct sequential mean.'}
       </p>
       <ResultsTable summaries={summaries} selected={selected} select={select} />
       <p className="fine-print">
@@ -164,6 +180,7 @@ export default function Results({
         </p>
       )}
       {!overview && measurementTable}
+      {!overview && detail && <OutputVerification detail={detail} />}
       {valid ? (
         <ChartBoundary>
           <Suspense fallback={<output>Loading charts…</output>}>
@@ -173,6 +190,7 @@ export default function Results({
               select={select}
               overview={overview}
               resultsHref={resultsHref}
+              sequentialBaseline={sequentialBaseline}
             />
           </Suspense>
         </ChartBoundary>
@@ -186,6 +204,7 @@ export default function Results({
               summaries={[]}
               overview={overview}
               resultsHref={resultsHref}
+              sequentialBaseline={sequentialBaseline}
             >
               <div className="chart-canvas chart-empty">
                 No complete measurements yet<span>{definition.unit}</span>

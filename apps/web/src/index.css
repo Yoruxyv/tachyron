@@ -1460,6 +1460,10 @@ td small {
 .results-table > p {
   margin-top: 12px;
 }
+.output-verification th,
+.output-verification td {
+  white-space: normal;
+}
 
 .results-details > summary {
   color: #b9c1cc;

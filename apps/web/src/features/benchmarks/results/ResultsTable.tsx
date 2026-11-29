@@ -1,5 +1,6 @@
 import type { WorkerSummary } from '@/api/contracts';
 import { metric } from '@/lib/format';
+import { configurationLabel } from './chartData';
 
 const availableRuns = (count: number) =>
   `${count} ${count === 1 ? 'run' : 'runs'}`;
@@ -21,7 +22,11 @@ export default function ResultsTable({
         </caption>
         <thead>
           <tr>
-            <th scope="col">Workers</th>
+            <th scope="col">
+              {summaries.some((row) => row.workers === 0)
+                ? 'Execution'
+                : 'Workers'}
+            </th>
             <th scope="col">Runs</th>
             <th scope="col">Time mean ± SD (s)</th>
             <th scope="col">Min–max (s)</th>
@@ -44,7 +49,7 @@ export default function ResultsTable({
                   aria-pressed={summary.workers === selected}
                   onClick={() => select(summary.workers)}
                 >
-                  {summary.workers}W
+                  {configurationLabel(summary.workers)}
                 </button>
               </th>
               <td>
@@ -69,7 +74,7 @@ export default function ResultsTable({
                 <small>({availableRuns(summary.memory_runs_available)})</small>
               </td>
               <td>
-                {metric(summary.speedup, '×')} / {summary.workers}×
+                {metric(summary.speedup, '×')} / {summary.workers || 1}×
               </td>
               <td>{metric(summary.efficiency_percent, '%')}</td>
             </tr>

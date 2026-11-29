@@ -136,6 +136,7 @@ export default function History({
                     </small>
                   </span>
                   <span className="history-worker-counts mono">
+                    {job.request.include_sequential && 'Sequential + '}
                     {(job.request.worker_counts ?? workers).join('/')}W
                   </span>
                   <span className={`state ${job.state.toLowerCase()}`}>

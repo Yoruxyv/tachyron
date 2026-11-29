@@ -20,6 +20,7 @@ import type { WorkerSummary } from '@/api/contracts';
 import {
   chartDefinitions,
   chartValues,
+  configurationLabel,
   highlightCounts,
   measuredCounts,
   type ChartMetric,
@@ -43,6 +44,7 @@ interface Props {
   readonly selected: number;
   readonly select: (count: number) => void;
   readonly overview?: boolean;
+  readonly sequentialBaseline?: boolean;
   readonly resultsHref?: string | undefined;
 }
 /** Own one Chart.js instance; destroy it before replacing its data or selection. */
@@ -53,6 +55,7 @@ export function MetricChart({
   kind,
   overview = false,
   full = false,
+  sequentialBaseline = false,
   resultsHref,
 }: Props & { readonly kind: ChartMetric; readonly full?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -64,6 +67,9 @@ export function MetricChart({
         ? highlightCounts(summaries, selected)
         : measuredCounts(summaries);
     const values = chartValues(summaries, kind, axis, full);
+    const poolAxisTitle = full
+      ? 'Requested process-pool workers'
+      : 'Process-pool workers';
     const datasets: ChartDataset<'bar' | 'line', (number | null)[]>[] = [
       {
         label: definition.unit,
@@ -107,7 +113,7 @@ export function MetricChart({
       datasets.push({
         label: 'Theoretical ideal',
         type: 'line',
-        data: [...axis],
+        data: axis.map((count) => count || 1),
         borderColor: '#8e98a6',
         borderDash: [5, 5],
         pointStyle: 'triangle',
@@ -136,7 +142,8 @@ export function MetricChart({
       type: definition.type,
       data: {
         labels: axis.map((count) => {
-          if (!overview || kind !== 'elapsed') return `${count}W`;
+          if (!count || !overview || kind !== 'elapsed')
+            return configurationLabel(count);
           return `${count} ${count === 1 ? 'worker' : 'workers'}`;
         }),
         datasets,
@@ -183,9 +190,9 @@ export function MetricChart({
             },
             title: {
               display: !overview,
-              text: full
-                ? 'Requested process-pool workers'
-                : 'Process-pool workers',
+              text: sequentialBaseline
+                ? 'Execution configuration'
+                : poolAxisTitle,
               color: '#a4acb6',
             },
           },
@@ -214,7 +221,9 @@ export function MetricChart({
                     return `${seconds.toLocaleString('en-US', { maximumSignificantDigits: 2 })}s`;
                   return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
                 }
-                return `${value}${kind === 'cpu' ? '%' : ''}${kind === 'elapsed' ? 's' : ''}`;
+                if (kind === 'elapsed')
+                  return `${Number(value).toLocaleString('en-US', { maximumSignificantDigits: 4 })}s`;
+                return `${value}${kind === 'cpu' ? '%' : ''}`;
               },
             },
             title: {
@@ -232,7 +241,16 @@ export function MetricChart({
       document.fonts?.removeEventListener('loadingdone', refreshFonts);
       chart.destroy();
     };
-  }, [summaries, selected, select, kind, definition, overview, full]);
+  }, [
+    summaries,
+    selected,
+    select,
+    kind,
+    definition,
+    overview,
+    full,
+    sequentialBaseline,
+  ]);
   if (!definition) return null;
   return (
     <ChartPanel
@@ -241,6 +259,7 @@ export function MetricChart({
       summaries={summaries}
       overview={overview}
       full={full}
+      sequentialBaseline={sequentialBaseline}
       resultsHref={resultsHref}
     >
       <div className="chart-canvas">

@@ -47,7 +47,10 @@ frontend. The app assumes a trusted local operator. [API request boundary](api.m
    - **Benchmark** repeats the same dataset and transform across 1, 2, 4 and 8
      workers by default. **Benchmark settings → Custom worker counts** accepts
      up to ten distinct integers from 1 through 16, subject to server admission.
-     Tiny functional tests are labeled separately. [Benchmark policy](benchmarking.md)
+     Enable **Compare with sequential execution and verify outputs** to make
+     direct execution the speedup baseline and show decoded-output coverage in
+     Compare and All Worker Results. Tiny functional tests are labeled
+     separately. [Benchmark policy](benchmarking.md)
    - **Manual** processes the registered dataset once with 1, 2, 4 or 8 workers.
    - **Adaptive** profiles and evaluates bounded samples before processing the full
      dataset once. It can abstain and fall back to one worker. Compare total time,

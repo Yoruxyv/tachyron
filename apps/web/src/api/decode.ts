@@ -10,6 +10,7 @@ import {
   type JobState,
   type Metrics,
   type RunRequest,
+  type VerificationRecord,
   type WorkerSummary,
 } from './contracts';
 
@@ -139,6 +140,9 @@ export function parseRequest(value: unknown): RunRequest {
     ...(data.worker_counts === undefined
       ? {}
       : { worker_counts: parseWorkerCounts(data.worker_counts) }),
+    ...(data.include_sequential === undefined
+      ? {}
+      : { include_sequential: boolean(data.include_sequential) }),
   };
   if (
     request.width < 1 ||
@@ -154,6 +158,11 @@ export function parseRequest(value: unknown): RunRequest {
     throw invalid();
   }
   return request;
+}
+
+function requestedCounts(request: RunRequest): readonly number[] {
+  const counts = request.worker_counts ?? workers;
+  return request.include_sequential ? [0, ...counts] : counts;
 }
 
 function state(value: unknown): JobState {
@@ -197,9 +206,9 @@ export function parseJob(value: unknown): Job {
   if (job.total_batches < 1 || job.completed_batches > job.total_batches)
     throw invalid();
   if (
-    job.request.worker_counts &&
+    (job.request.worker_counts || job.request.include_sequential) &&
     job.total_batches !==
-      job.request.worker_counts.length * (job.request.repetitions + 1)
+      requestedCounts(job.request).length * (job.request.repetitions + 1)
   )
     throw invalid();
   return job;
@@ -270,6 +279,49 @@ function validMeasuredRounds(summary: WorkerSummary, repetitions: number) {
   return elapsed?.count === count && (elapsed.mean ?? 0) > 0;
 }
 
+function parseVerification(value: unknown): VerificationRecord {
+  const data = object(value);
+  const step = object(data.step);
+  return {
+    workers: integer(step.workers),
+    repetition: integer(step.repetition),
+    parity: nullable(data.parity, (value) => {
+      const parity = object(value);
+      return {
+        verified: integer(parity.verified),
+        unexpected_output: boolean(parity.unexpected_output),
+        issues: array(parity.issues, (value) => {
+          const issue = object(value);
+          const code = string(issue.code);
+          if (
+            ![
+              'missing_result',
+              'missing_output',
+              'invalid_output',
+              'pixel_mismatch',
+              'image_failure',
+            ].includes(code)
+          )
+            throw invalid();
+          return { index: integer(issue.index), code };
+        }),
+      };
+    }),
+  };
+}
+
+function metricCounts(
+  version: 1 | 2 | 3,
+  experiment: Record<string, unknown>,
+): number[] {
+  if (version === 1) return [...workers];
+  const config = object(experiment.config);
+  const counts = parseWorkerCounts(config.worker_counts);
+  if (version === 2) return counts;
+  if (config.include_sequential !== true) throw invalid();
+  return [0, ...counts];
+}
+
 /**
  * Decode the versioned fields the dashboard consumes, without recomputing evidence.
  * The raw API link retains the complete experiment, records, and provenance.
@@ -279,17 +331,19 @@ function validMeasuredRounds(summary: WorkerSummary, repetitions: number) {
  */
 export function parseMetrics(value: unknown): Metrics {
   const data = object(value);
-  if (data.schema_version !== 1 && data.schema_version !== 2) throw invalid();
+  const version = data.schema_version;
+  if (version !== 1 && version !== 2 && version !== 3) throw invalid();
+  const sequential = version === 3;
+  if (sequential && data.speedup_baseline !== 'sequential') throw invalid();
   const experiment = object(data.experiment);
-  const counts =
-    data.schema_version === 2
-      ? parseWorkerCounts(object(experiment.config).worker_counts)
-      : workers;
+  const counts = metricCounts(version, experiment);
   const summaries = parseSummaries(data.summaries, counts);
   const status = string(experiment.status);
-  const baseline = summaries.find((row) => row.workers === 1 && row.complete);
+  const baseline = summaries.find(
+    (row) => row.workers === (sequential ? 0 : 1) && row.complete,
+  );
   if (
-    data.schema_version === 2 &&
+    version !== 1 &&
     (status !== 'success' || !baseline) &&
     summaries.some(
       (summary) =>
@@ -300,13 +354,17 @@ export function parseMetrics(value: unknown): Metrics {
   const context = object(experiment.context);
   const environment = object(context.environment);
   return {
-    schema_version: data.schema_version,
+    schema_version: version,
+    ...(sequential && { speedup_baseline: 'sequential' as const }),
     context_id: string(data.context_id),
     summaries,
     experiment: {
-      ...(experiment.experiment_id !== undefined || data.schema_version === 2
+      ...(experiment.experiment_id !== undefined || version !== 1
         ? { experiment_id: benchmarkId(experiment.experiment_id) }
         : {}),
+      ...(sequential && {
+        verification: array(experiment.records, parseVerification),
+      }),
       status,
       context: {
         tiny: boolean(context.tiny),
@@ -327,9 +385,54 @@ export function parseHistoryItem(value: unknown): HistoryItem {
   return {
     job,
     summaries: nullable(data.summaries, (summaries) =>
-      parseSummaries(summaries, job.request.worker_counts),
+      parseSummaries(summaries, requestedCounts(job.request)),
     ),
   };
+}
+
+function validateVerification(
+  result: Metrics,
+  job: Job,
+  counts: readonly number[],
+) {
+  const records = result.experiment.verification ?? [];
+  const complete = result.experiment.status === 'success';
+  if (
+    records.length !== job.completed_batches ||
+    records.length > job.total_batches ||
+    (complete && records.length !== job.total_batches)
+  )
+    throw invalid();
+  const reference = records[0];
+  if (reference && (reference.workers !== 0 || reference.repetition !== 0))
+    throw invalid();
+  const slots = new Set<string>();
+  for (const { workers, repetition, parity } of records) {
+    const slot = `${repetition}:${workers}`;
+    if (
+      !counts.includes(workers) ||
+      repetition > job.request.repetitions ||
+      slots.has(slot)
+    )
+      throw invalid();
+    slots.add(slot);
+    if (
+      parity &&
+      (parity.verified + parity.issues.length !== job.input_count ||
+        parity.issues.some(
+          (issue, index) =>
+            issue.index >= job.input_count ||
+            (index > 0 &&
+              issue.index <= (parity.issues[index - 1]?.index ?? -1)),
+        ))
+    )
+      throw invalid();
+    if (
+      complete &&
+      (!parity || parity.issues.length || parity.unexpected_output)
+    )
+      throw invalid();
+  }
 }
 
 export function parseHistoryDetail(value: unknown): HistoryDetail {
@@ -337,10 +440,12 @@ export function parseHistoryDetail(value: unknown): HistoryDetail {
   const job = parseJob(data.job);
   const result = nullable(data.result, parseMetrics);
   if (result) {
-    const requested = job.request.worker_counts;
-    if (result.schema_version !== (requested ? 2 : 1)) throw invalid();
+    const poolVersion = job.request.worker_counts ? 2 : 1;
+    const version = job.request.include_sequential ? 3 : poolVersion;
+    const requested = requestedCounts(job.request);
+    if (result.schema_version !== version) throw invalid();
     if (
-      requested &&
+      version !== 1 &&
       (result.summaries.length !== requested.length ||
         result.summaries.some(
           (summary, index) =>
@@ -349,6 +454,7 @@ export function parseHistoryDetail(value: unknown): HistoryDetail {
         ))
     )
       throw invalid();
+    if (version === 3) validateVerification(result, job, requested);
   }
   return { job, result };
 }

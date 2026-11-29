@@ -7,8 +7,9 @@ performance evidence. More workers need not be faster.
 
 ## Timing and experiment schedule
 
-The primary baseline is **one worker in a process pool**. The sequential
-`tachyron-process` command remains available but is not mixed into this comparison.
+Benchmark v1 and v2 use **one worker in a process pool** as their baseline
+when that count is present. [Sequential comparison v3](#sequential-comparison-v3)
+uses direct sequential execution as its baseline.
 `time.perf_counter()` brackets each complete `run_parallel()` call, including
 validation, output directory creation, pool startup, reads, decoding, orientation,
 compositing, resizing, grayscale conversion, PNG writes, per-batch report writing,
@@ -59,6 +60,58 @@ one-worker baseline. No other worker count supplies those metrics. A partial cus
 comparison retains statistics from successful measured rounds, with partial labels
 and no scaling ratios. Benchmark controls and artifacts report requested counts;
 the existing sampler does not establish how many workers executed tasks.
+
+## Sequential comparison v3
+
+Use `tachyron-benchmark run --include-sequential`, set
+`"include_sequential": true` in a benchmark job, or select **Compare with
+sequential execution and verify outputs** in Benchmark settings. Set optional
+worker counts as usual. The default pool matrix is 1/2/4/8. The direct
+configuration has `workers: 0` in artifacts and runs on the calling process
+through `run_sequential`. It uses the same manifest, transform, output layout
+and processing safeguards as the spawned pools. The custom comparison
+admission policy applies, with the sequential batches included in schedule,
+image-attempt and output-pixel limits. Only pool batches start worker processes.
+
+The sequential warm-up runs first and establishes an ordered reference of
+decoded 8-bit grayscale pixels at the requested dimensions. Other warm-ups
+and measured rounds use the seeded ordering. Each complete batch is checked
+after its processing timer and resource sampler stop. Verification checks the
+expected filename mapping, PNG mode and dimensions, decoded pixels, failed
+input results, missing results or files, and unexpected PNG outputs. PNG
+compression and metadata are outside decoded-pixel equality. A successful
+check covers every manifest entry. The sequential warm-up establishes the
+reference and later batches compare against it, including later sequential
+repetitions.
+
+Each v3 `runs.json` record and standalone batch record includes a `parity`
+field. Null means verification evidence is unavailable. Otherwise
+`verified` counts reference outputs checked or outputs matching the reference.
+`issues` identifies nonverified entries by zero-based manifest index, with
+`missing_result`, `missing_output`, `invalid_output`, `pixel_mismatch`,
+or `image_failure`. Use each batch's `run.json` and the ordered manifest
+for paths. `unexpected_output` reports extra output or invalid coverage.
+For a fully verified batch, `pixels_sha256` hashes the concatenated
+lowercase SHA-256 hex digests of decoded pixel bytes in manifest order.
+Encoding details are excluded. Inspection checks reported coverage and
+digests for consistency using retained evidence. Successful PNGs are removed
+after verification. Failed batches retain their outputs and end the experiment
+with no speedup ratios. Verification compares against the on-host sequential
+implementation, so it does not establish independent correctness of shared
+Pillow code or cross-version pixel equivalence.
+
+V3 reports `speedup_baseline: "sequential"` in the comparison outputs.
+Speedup is the mean measured sequential time divided by the mean measured
+configuration time. Sequential speedup is 1× and its efficiency is unavailable.
+Pooled efficiency remains speedup divided by the requested worker count.
+Verification adds untimed workflow cost and reads outputs between repetitions,
+which can affect the OS cache. The recorded processing time includes the same
+start-to-finish batch boundary for both execution modes. Corresponding v1/v2
+exports and saved jobs retain their original shapes and interpretation.
+
+```powershell
+uv run --locked --project apps/server --no-dev tachyron-benchmark run datasets/example --include-sequential --worker-counts 1 2 --tiny --output results/verified-example
+```
 
 ## CPU and memory observations
 
@@ -192,7 +245,9 @@ if __name__ == "__main__":
 ## Schema versions and file lifecycle
 
 Fixed-schedule exports retain schema v1, the existing fields, and four summary
-rows. A custom comparison uses v2 and includes `worker_counts` in its config.
+rows. A custom pool comparison uses v2 and includes `worker_counts` in its
+config. An explicitly enabled sequential comparison uses v3 and adds the
+baseline and per-run verification evidence above.
 The timing, seed ordering, provenance, record accounting and units are shared.
 `compare` reads either version and recomputes only the recorded schedule.
 

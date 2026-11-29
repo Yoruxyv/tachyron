@@ -6,7 +6,7 @@ import json
 import math
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Literal
+from typing import ClassVar, Literal
 from uuid import UUID, uuid5
 
 from tachyron.processing import ResourceLimits, TransformConfig
@@ -19,6 +19,8 @@ MAX_CUSTOM_PROCESS_STARTS = 1024
 MAX_CUSTOM_IMAGE_ATTEMPTS = 120_000
 MAX_CUSTOM_OUTPUT_PIXELS = 8_000_000_000
 TIMING_POLICY = "spawn-batch-e2e-v1"
+COMPARISON_TIMING_POLICY = "sequential-pool-batch-e2e-v1"
+COMPARISON_MODE = "sequential_and_process_pool"
 CPU_POLICY = "observed-tree-logical-core-percent-v1"
 
 
@@ -86,7 +88,7 @@ class BenchmarkConfig:
         return WORKERS
 
     @property
-    def schema_version(self) -> Literal[1, 2]:
+    def schema_version(self) -> Literal[1, 2, 3]:
         """Discriminate the serialized schedule and its derived evidence."""
         return 1
 
@@ -94,6 +96,8 @@ class BenchmarkConfig:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CustomBenchmarkConfig:
     """Explicit v2 schedule using the same benchmark measurement method."""
+
+    schema_version: ClassVar[Literal[2, 3]] = 2
 
     worker_counts: tuple[int, ...]
     repetitions: int = 5
@@ -112,7 +116,7 @@ class CustomBenchmarkConfig:
             raise BenchmarkError("Custom worker counts must be distinct and ordered")
         rounds = self.repetitions + 1
         if (
-            len(counts) * rounds > MAX_CUSTOM_BATCHES
+            len(self.scheduled_counts) * rounds > MAX_CUSTOM_BATCHES
             or sum(counts) * rounds > MAX_CUSTOM_PROCESS_STARTS
         ):
             raise BenchmarkError(
@@ -125,13 +129,13 @@ class CustomBenchmarkConfig:
         return self.worker_counts
 
     @property
-    def schema_version(self) -> Literal[1, 2]:
-        """Identify the explicit custom benchmark schedule."""
-        return 2
+    def scheduled_counts(self) -> tuple[int, ...]:
+        """Return every scheduled configuration, including any inline baseline."""
+        return (0, *self.counts) if self.schema_version == 3 else self.counts
 
     def validate_budget(self, input_count: int, transform: TransformConfig) -> None:
         """Bound total attempts and output work, including all warm-ups."""
-        attempts = input_count * len(self.counts) * (self.repetitions + 1)
+        attempts = input_count * len(self.scheduled_counts) * (self.repetitions + 1)
         if (
             attempts > MAX_CUSTOM_IMAGE_ATTEMPTS
             or attempts * transform.width * transform.height > MAX_CUSTOM_OUTPUT_PIXELS
@@ -141,7 +145,32 @@ class CustomBenchmarkConfig:
             )
 
 
-BenchmarkSchedule = CustomBenchmarkConfig | BenchmarkConfig
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ParityBenchmarkConfig(CustomBenchmarkConfig):
+    """Explicit v3 comparison with a true inline baseline and decoded output checks."""
+
+    schema_version: ClassVar[Literal[2, 3]] = 3
+
+    include_sequential: Literal[True]
+
+    def __post_init__(self) -> None:
+        if self.include_sequential is not True:
+            raise BenchmarkError("Sequential comparison requires explicit opt-in")
+        CustomBenchmarkConfig.__post_init__(self)
+
+
+BenchmarkSchedule = CustomBenchmarkConfig | BenchmarkConfig | ParityBenchmarkConfig
+
+
+def scheduled_counts(config: BenchmarkSchedule) -> tuple[int, ...]:
+    """Return all comparable configurations in numeric order."""
+    return (
+        config.scheduled_counts
+        if isinstance(config, CustomBenchmarkConfig)
+        else config.counts
+    )
+
+
 DEFAULT_CONFIG = BenchmarkConfig()
 
 
@@ -244,17 +273,14 @@ class Context:
         ):
             raise BenchmarkError("Workload exceeds its resource policy")
         if (
-            self.pipeline,
-            self.execution_mode,
-            self.timing_policy,
-            self.cpu_policy,
-            self.cache_policy,
-        ) != (
-            "resize-grayscale-v1",
-            "process_pool",
-            TIMING_POLICY,
-            CPU_POLICY,
-            "uncontrolled-os-cache-one-warmup",
+            self.pipeline != "resize-grayscale-v1"
+            or self.cpu_policy != CPU_POLICY
+            or self.cache_policy != "uncontrolled-os-cache-one-warmup"
+            or (self.execution_mode, self.timing_policy)
+            not in (
+                ("process_pool", TIMING_POLICY),
+                (COMPARISON_MODE, COMPARISON_TIMING_POLICY),
+            )
         ):
             raise BenchmarkError("Unsupported comparison policy or execution mode")
         BenchmarkConfig(tiny=self.tiny, sampling_interval=self.sampling_interval)
@@ -282,7 +308,7 @@ class Step:
 
     def __post_init__(self) -> None:
         UUID(self.run_id)
-        if not integer(self.workers, 1) or self.workers > MAX_CUSTOM_WORKERS:
+        if not integer(self.workers) or self.workers > MAX_CUSTOM_WORKERS:
             raise BenchmarkError("Worker count is outside supported benchmark bounds")
         if (
             not isinstance(self.warmup, bool)
@@ -302,11 +328,14 @@ def make_plan(config: BenchmarkSchedule, experiment_id: str) -> tuple[Step, ...]
     plan: list[Step] = []
     for repetition in range(config.repetitions + 1):
         order = sorted(
-            config.counts,
+            scheduled_counts(config),
             key=lambda count: hashlib.sha256(
                 f"{config.seed}:{repetition}:{count}".encode()
             ).digest(),
         )
+        if repetition == 0 and isinstance(config, ParityBenchmarkConfig):
+            order.remove(0)
+            order.insert(0, 0)
         for workers in order:
             index = len(plan)
             plan.append(
@@ -386,6 +415,55 @@ class Telemetry:
             raise BenchmarkError("CPU samples require positive observed time")
 
 
+OutputIssueCode = Literal[
+    "missing_result",
+    "missing_output",
+    "invalid_output",
+    "pixel_mismatch",
+    "image_failure",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class OutputIssue:
+    """Why an ordered manifest entry did not verify."""
+
+    index: int
+    code: OutputIssueCode
+
+    def __post_init__(self) -> None:
+        if not integer(self.index) or self.code not in (
+            "missing_result",
+            "missing_output",
+            "invalid_output",
+            "pixel_mismatch",
+            "image_failure",
+        ):
+            raise BenchmarkError("Invalid output verification issue")
+
+
+@dataclass(frozen=True, slots=True)
+class OutputParity:
+    """Verified manifest coverage and the digest of completely verified pixels."""
+
+    verified: int
+    issues: tuple[OutputIssue, ...]
+    unexpected_output: bool
+    pixels_sha256: str | None
+
+    def __post_init__(self) -> None:
+        indexes = tuple(issue.index for issue in self.issues)
+        complete = not self.issues and not self.unexpected_output
+        if (
+            not integer(self.verified)
+            or indexes != tuple(sorted(set(indexes)))
+            or not isinstance(self.unexpected_output, bool)
+            or complete != (self.pixels_sha256 is not None)
+            or (self.pixels_sha256 is not None and not digest(self.pixels_sha256))
+        ):
+            raise BenchmarkError("Invalid output verification coverage")
+
+
 @dataclass(frozen=True, slots=True)
 class RunRecord:
     """Completed or explicitly unsuccessful attempt, retaining its schedule slot."""
@@ -401,6 +479,7 @@ class RunRecord:
     error_code: str | None
     telemetry: Telemetry
     actual_workers: int | None = None
+    parity: OutputParity | None = None
 
     def __post_init__(self) -> None:
         if not digest(self.context_id):
@@ -431,6 +510,7 @@ class RunRecord:
             "execution_failure",
             "invalid_duration",
             "cleanup_failure",
+            "output_verification_failure",
             "provenance_changed",
         ):
             raise BenchmarkError("Unsupported failure code")

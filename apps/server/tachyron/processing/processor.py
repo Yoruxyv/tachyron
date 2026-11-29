@@ -152,6 +152,11 @@ def validate_image(data: bytes, limits: ResourceLimits = DEFAULT_LIMITS) -> None
     rgb.close()
 
 
+def output_filename(relative_path: str) -> str:
+    """Derive the portable output name from the ordered manifest path."""
+    return hashlib.sha256(relative_path.encode("utf-8")).hexdigest() + ".png"
+
+
 def process_image(
     root: Path,
     entry: ManifestEntry,
@@ -198,7 +203,7 @@ def process_image(
             gray.save(
                 buffer, format=config.output_format, optimize=False, compress_level=6
             )
-        name = hashlib.sha256(entry.relative_path.encode("utf-8")).hexdigest() + ".png"
+        name = output_filename(entry.relative_path)
         publish_bytes(directory, name, buffer.getvalue())
         return ImageOutcome(entry.relative_path, name, input_size=original_size)
     except ProcessingError as error:

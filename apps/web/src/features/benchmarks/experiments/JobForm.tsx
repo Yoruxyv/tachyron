@@ -155,6 +155,10 @@ export default function JobForm({
   const [height, setHeight] = useState(String(defaults.height));
   const [repetitions, setRepetitions] = useState(String(defaults.repetitions));
   const [tiny, setTiny] = useState(defaults.tiny);
+  const [includeSequential, setIncludeSequential] = useState(false);
+  const showSequential = pending
+    ? pending.include_sequential === true
+    : includeSequential;
   const [error, setError] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(!compact);
   const selected = pending?.dataset_id ?? datasetId;
@@ -171,6 +175,7 @@ export default function JobForm({
       height: Number(height),
       repetitions: Number(repetitions),
       tiny,
+      ...(benchmark && includeSequential && { include_sequential: true }),
     };
     if (benchmark && !compact && !pending && customCounts.trim()) {
       try {
@@ -394,6 +399,18 @@ export default function JobForm({
                   <label className="checkbox-label">
                     <input
                       type="checkbox"
+                      checked={showSequential}
+                      onChange={(event) =>
+                        setIncludeSequential(event.target.checked)
+                      }
+                    />
+                    <span>
+                      Compare with sequential execution and verify outputs
+                    </span>
+                  </label>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
                       checked={pending?.tiny ?? tiny}
                       onChange={(event) => setTiny(event.target.checked)}
                     />
@@ -416,6 +433,7 @@ export default function JobForm({
           <p className={compact ? 'matrix-label sr-only' : 'matrix-label'}>
             Execution matrix{' '}
             <span className="mono">
+              {showSequential && 'Sequential + '}
               {pending || compact
                 ? (pending?.worker_counts ?? workers).join(' · ')
                 : shownCounts.trim() || workers.join(' · ')}{' '}
@@ -444,7 +462,7 @@ export default function JobForm({
         </button>
         {benchmark && (
           <p className="fine-print">
-            {compact && !pending?.worker_counts
+            {compact && !pending?.worker_counts && !showSequential
               ? `Measured locally · full ${workers.join('/')}-worker matrix.`
               : `One local warm-up, then measured repetitions per configuration. Resize + grayscale uses Lanczos. Seed ${pending?.seed ?? defaults.seed} · sample interval ${pending?.sampling_interval ?? defaults.sampling_interval} s.`}
           </p>

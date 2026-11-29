@@ -17,10 +17,12 @@ from tachyron.benchmarking.models import (
     DEFAULT_CONFIG,
     MAX_CUSTOM_COUNTS,
     MAX_CUSTOM_WORKERS,
+    WORKERS,
     BenchmarkConfig,
     BenchmarkSchedule,
     CustomBenchmarkConfig,
     Experiment,
+    ParityBenchmarkConfig,
 )
 from tachyron.benchmarking.stats import WorkerSummary, summarize
 from tachyron.processing import TransformConfig
@@ -54,6 +56,7 @@ class RunRequest(BaseModel):
     )
     tiny: bool = DEFAULT_CONFIG.tiny
     worker_counts: CustomCounts | None = None
+    include_sequential: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @field_validator("worker_counts")
     @classmethod
@@ -78,6 +81,15 @@ class RunRequest(BaseModel):
 
     def benchmark_config(self) -> BenchmarkSchedule:
         """Return the shared core configuration without changing its defaults."""
+        if self.include_sequential:
+            return ParityBenchmarkConfig(
+                worker_counts=self.worker_counts or WORKERS,
+                repetitions=self.repetitions,
+                seed=self.seed,
+                sampling_interval=self.sampling_interval,
+                tiny=self.tiny,
+                include_sequential=True,
+            )
         if self.worker_counts is not None:
             return CustomBenchmarkConfig(
                 worker_counts=self.worker_counts,
@@ -134,16 +146,28 @@ class Job(BaseModel):
 class Metrics(BaseModel):
     """Raw core evidence and authoritative statistics, with unchanged units."""
 
-    schema_version: Literal[1, 2] = 1
+    schema_version: Literal[1, 2, 3] = 1
+    speedup_baseline: Literal["sequential"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     context_id: str
     experiment: Experiment
     summaries: tuple[WorkerSummary, ...]
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, serialize: SerializerFunctionWrapHandler):
+        data = serialize(self)
+        if self.schema_version != 3:
+            for record in data.get("experiment", {}).get("records", ()):
+                record.pop("parity", None)
+        return data
 
     @model_validator(mode="after")
     def validate_evidence(self) -> "Metrics":
         """Reject inconsistent stored contexts/statistics rather than serving them."""
         if (
             self.schema_version != self.experiment.config.schema_version
+            or (self.speedup_baseline == "sequential") != (self.schema_version == 3)
             or self.context_id != self.experiment.context.digest
             or self.summaries != summarize(self.experiment, require_complete=False)
         ):
@@ -155,6 +179,9 @@ class Metrics(BaseModel):
         """Preserve incomplete evidence without promoting it to a comparison."""
         return cls(
             schema_version=experiment.config.schema_version,
+            speedup_baseline="sequential"
+            if experiment.config.schema_version == 3
+            else None,
             context_id=experiment.context.digest,
             experiment=experiment,
             summaries=summarize(experiment, require_complete=False),

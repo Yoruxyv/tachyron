@@ -10,13 +10,19 @@ from pathlib import Path
 
 import psutil
 
-from tachyron.benchmarking.exports import publish_exports, read_experiment
+from tachyron.benchmarking.exports import (
+    baseline_document,
+    publish_exports,
+    read_experiment,
+)
 from tachyron.benchmarking.models import (
     DEFAULT_CONFIG,
+    WORKERS,
     BenchmarkConfig,
     BenchmarkSchedule,
     CustomBenchmarkConfig,
     Experiment,
+    ParityBenchmarkConfig,
 )
 from tachyron.benchmarking.runner import run_experiment
 from tachyron.benchmarking.stats import summarize
@@ -39,6 +45,7 @@ class Arguments(argparse.Namespace):
     sampling_interval: float
     tiny: bool
     worker_counts: list[int] | None
+    include_sequential: bool
 
 
 def _arguments(argv: Sequence[str] | None) -> Arguments:
@@ -64,6 +71,11 @@ def _arguments(argv: Sequence[str] | None) -> Arguments:
         nargs="+",
         type=int,
         help="Custom matrix of 1-10 distinct counts from 1-16",
+    )
+    run.add_argument(
+        "--include-sequential",
+        action="store_true",
+        help="Use a direct sequential speedup baseline and verify decoded output parity",
     )
     run.add_argument("--seed", type=int, default=DEFAULT_CONFIG.seed)
     run.add_argument(
@@ -100,7 +112,18 @@ def _run(arguments: Arguments) -> Experiment:
         tiny=arguments.tiny,
     )
     schedule: BenchmarkSchedule = config
-    if arguments.worker_counts is not None:
+    if arguments.include_sequential:
+        schedule = ParityBenchmarkConfig(
+            worker_counts=WORKERS
+            if arguments.worker_counts is None
+            else tuple(sorted(arguments.worker_counts)),
+            repetitions=config.repetitions,
+            seed=config.seed,
+            sampling_interval=config.sampling_interval,
+            tiny=config.tiny,
+            include_sequential=True,
+        )
+    elif arguments.worker_counts is not None:
         schedule = CustomBenchmarkConfig(
             worker_counts=tuple(sorted(arguments.worker_counts)),
             repetitions=config.repetitions,
@@ -130,8 +153,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: Arguments, or process arguments when omitted.
 
     Returns:
-        0 for a complete comparison, 1 for image failures, 2 for setup/execution/
-        export failure, and 130 for interruption. Argparse syntax errors exit 2.
+        0 for a complete comparison, 1 for image or output verification failures,
+        2 for setup/execution/export failure, and 130 for interruption. Argparse
+        syntax errors exit 2.
     """
     arguments = _arguments(argv)
     try:
@@ -144,6 +168,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "context_id": experiment.context.digest,
             "status": experiment.status,
             "tiny": experiment.config.tiny,
+            **baseline_document(experiment.config),
             "summaries": [
                 asdict(row) for row in summarize(experiment, require_complete=False)
             ],

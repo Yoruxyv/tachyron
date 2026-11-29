@@ -7,11 +7,13 @@ import { comparisonHref } from '@/components/useNavigation';
 import {
   chartDefinitions,
   chartValues,
+  configurationLabel,
   inspectedCount,
   measuredCounts,
   type ChartMetric,
 } from '@/features/benchmarks/results/chartData';
 import ResultsTable from '@/features/benchmarks/results/ResultsTable';
+import OutputVerification from '@/features/benchmarks/results/OutputVerification';
 import { metric, timestamp } from '@/lib/format';
 
 import type { useHistory } from './hooks/useHistory';
@@ -30,9 +32,12 @@ const metricOptions = chartDefinitions.map(({ id, title }) => ({
 function EvidenceHeader({ detail }: { readonly detail: HistoryDetail }) {
   const { job, result } = detail;
   const environment = result?.experiment.context.environment;
-  const source = job.request.worker_counts
+  const poolSource = job.request.worker_counts
     ? 'Custom benchmark v2'
     : 'Benchmark v1';
+  const source = job.request.include_sequential
+    ? 'Sequential comparison v3'
+    : poolSource;
   return (
     <section
       className="card worker-results-source"
@@ -107,6 +112,7 @@ function FullComparison({
   const [sortByValue, setSortByValue] = useState(false);
   const summaries = detail.result?.summaries ?? [];
   const counts = measuredCounts(summaries);
+  const sequentialBaseline = detail.result?.speedup_baseline === 'sequential';
   const selected = inspectedCount(counts, preferred);
   const included = summaries.filter((item) => counts.includes(item.workers));
   const tableRows = sortByValue
@@ -147,7 +153,8 @@ function FullComparison({
         </div>
         {selectedRow && (
           <p className="fine-print">
-            Inspecting {selected}W · {selectedRow.measured_count} measured{' '}
+            Inspecting {configurationLabel(selected)} ·{' '}
+            {selectedRow.measured_count} measured{' '}
             {selectedRow.measured_count === 1 ? 'round' : 'rounds'} ·{' '}
             {metric(selectedRow.elapsed?.mean, ' s')} mean wall time
           </p>
@@ -163,6 +170,7 @@ function FullComparison({
                 select={select}
                 summaries={included}
                 full
+                sequentialBaseline={sequentialBaseline}
               />
             </Suspense>
           </ChartBoundary>
@@ -193,8 +201,9 @@ function FullComparison({
           startup and teardown. Throughput is the mean of per-run image rates.
           CPU is sampled across the process tree, where 100% equals one logical
           core. RSS sums observed resident memory and can miss short peaks.
-          Speedup and efficiency use the measured one-worker pool baseline when
-          comparable evidence is available.
+          {sequentialBaseline
+            ? ' Speedup and pool efficiency use the measured direct sequential mean when comparable evidence is available.'
+            : ' Speedup and efficiency use the measured one-worker pool baseline when comparable evidence is available.'}
         </p>
       </section>
     </>
@@ -240,6 +249,7 @@ export default function AllWorkerResults({
       {detail && !history.detailError && (
         <>
           <EvidenceHeader detail={detail} />
+          <OutputVerification detail={detail} />
           {detail.job.request.tiny && (
             <p className="notice">
               Tiny functional test. Timings verify functionality and are not

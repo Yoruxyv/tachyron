@@ -1,0 +1,122 @@
+# Copyright (c) 2026 Hans Valerie
+"""Bounded decoded-output verification against the direct sequential reference."""
+
+import hashlib
+import warnings
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image
+
+from tachyron.benchmarking.models import (
+    BenchmarkError,
+    OutputIssue,
+    OutputIssueCode,
+    OutputParity,
+)
+from tachyron.processing import (
+    BatchResult,
+    DatasetManifest,
+    ResourceLimits,
+    TransformConfig,
+)
+from tachyron.processing.dataset import read_input
+from tachyron.processing.processor import output_filename
+
+OUTPUT_LIMITS = ResourceLimits()
+
+
+def _pixel_digest(directory: Path, name: str, transform: TransformConfig) -> str:
+    data = read_input(directory, name, OUTPUT_LIMITS)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        image = Image.open(BytesIO(data), formats=("PNG",))
+    with image:
+        if (
+            image.mode != "L"
+            or image.size != (transform.width, transform.height)
+            or getattr(image, "n_frames", 1) != 1
+        ):
+            raise ValueError(
+                "Output must be a single-frame grayscale PNG at the requested dimensions"
+            )
+        return hashlib.sha256(image.tobytes()).hexdigest()
+
+
+def _check_image(
+    directory: Path,
+    name: str,
+    transform: TransformConfig,
+    expected: str | None,
+) -> tuple[str | None, OutputIssueCode | None]:
+    try:
+        pixels = _pixel_digest(directory, name, transform)
+    except FileNotFoundError:
+        return None, "missing_output"
+    except (
+        OSError,
+        ValueError,
+        SyntaxError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+    ):
+        return None, "invalid_output"
+    if expected is not None and pixels != expected:
+        return None, "pixel_mismatch"
+    return pixels, None
+
+
+def verify_outputs(
+    manifest: DatasetManifest,
+    batch: BatchResult,
+    transform: TransformConfig,
+    reference: tuple[str | None, ...] | None,
+) -> tuple[OutputParity, tuple[str | None, ...]]:
+    """Check every ordered input once and retain only digests for the reference."""
+    if batch.manifest != manifest or batch.config != transform:
+        raise BenchmarkError(
+            "Output verification requires the frozen manifest and transform"
+        )
+    outcomes = {outcome.relative_path: outcome for outcome in batch.outcomes}
+    issues: list[OutputIssue] = []
+    pixels: list[str | None] = []
+    owned: set[str] = set()
+    for index, entry in enumerate(manifest.entries):
+        outcome = outcomes.get(entry.relative_path)
+        name = output_filename(entry.relative_path)
+        pixel = None
+        if outcome is None:
+            code: OutputIssueCode | None = "missing_result"
+        elif not outcome.success:
+            code = "image_failure"
+        elif outcome.output_name != name:
+            code = "invalid_output"
+        else:
+            owned.add(name)
+            pixel, code = _check_image(
+                batch.output_dir,
+                name,
+                transform,
+                None if reference is None else reference[index],
+            )
+        pixels.append(pixel)
+        if code is not None:
+            issues.append(OutputIssue(index, code))
+    paths = {entry.relative_path for entry in manifest.entries}
+    unexpected = (
+        len(outcomes) != len(batch.outcomes)
+        or not outcomes.keys() <= paths
+        or any(
+            path.name not in owned and path.suffix.lower() == ".png"
+            for path in batch.output_dir.iterdir()
+        )
+    )
+    digest = (
+        hashlib.sha256(
+            "".join(pixel for pixel in pixels if pixel is not None).encode("ascii")
+        ).hexdigest()
+        if not issues and not unexpected
+        else None
+    )
+    parity = OutputParity(len(pixels) - len(issues), tuple(issues), unexpected, digest)
+    return parity, tuple(pixels) if reference is None else reference

@@ -5,6 +5,8 @@ import type { WorkerSummary } from '@/api/contracts';
 import {
   chartDefinitions,
   chartValues,
+  comparisonBaseline,
+  configurationLabel,
   fastestCounts,
   highlightCounts,
   measuredCounts,
@@ -12,12 +14,18 @@ import {
 } from './chartData';
 import { metric } from '@/lib/format';
 
+const selectionPrompts = {
+  bar: 'Select a bar to inspect an execution configuration.',
+  line: 'Select a point to inspect an execution configuration.',
+};
+
 export default function ChartPanel({
   kind,
   selected,
   summaries,
   overview = false,
   full = false,
+  sequentialBaseline = false,
   resultsHref,
   children,
 }: {
@@ -26,6 +34,7 @@ export default function ChartPanel({
   readonly summaries: readonly WorkerSummary[];
   readonly overview?: boolean;
   readonly full?: boolean;
+  readonly sequentialBaseline?: boolean;
   readonly resultsHref?: string | undefined;
   readonly children: ReactNode;
 }) {
@@ -34,12 +43,16 @@ export default function ChartPanel({
   const summary = summaries.find(
     (item) => item.workers === selected && item.complete,
   );
-  const baseline = summaries.find(
-    (item) => item.workers === 1 && (item.complete || full),
+  const baseline = comparisonBaseline(sequentialBaseline);
+  const baselineSummary = summaries.find(
+    (item) => item.workers === baseline.workers && (item.complete || full),
   );
-  let note = 'Select a point to inspect a worker count.';
-  if (definition.type === 'bar')
-    note = 'Select a bar to inspect a worker count.';
+  const description =
+    kind === 'speedup'
+      ? `Ratio of means against ${baseline.description}`
+      : definition.note;
+  const selectionLabel = selected === 0 ? 'Sequential' : `${selected} workers`;
+  let note = selectionPrompts[definition.type];
   if (
     chartValues(summaries, kind, measuredCounts(summaries), full).every(
       (value) => value === null,
@@ -47,13 +60,15 @@ export default function ChartPanel({
   )
     note = 'No observations available for this metric.';
   if (kind === 'elapsed')
-    note += ` One-worker pool baseline · ${metric(baseline?.elapsed?.mean, ' seconds', 1)}.`;
+    note += ` ${baseline.title} baseline · ${metric(baselineSummary?.elapsed?.mean, ' seconds')}.`;
   const total = measuredCounts(summaries).length;
   const highlights =
     kind === 'elapsed' && !full
       ? highlightCounts(summaries, selected).length
       : total;
   const fastest = kind === 'elapsed' ? fastestCounts(summaries) : [];
+  const fastestLabel =
+    fastest.length > 1 ? 'Tied lowest observed mean' : 'Lowest observed mean';
   return (
     <section
       className={`card chart-card ${kind}${overview ? ' overview-chart' : ''}`}
@@ -62,7 +77,7 @@ export default function ChartPanel({
       <div className="panel-heading">
         <div>
           <h2 id={`chart-${kind}`}>{definition.title}</h2>
-          <p>{definition.note}</p>
+          <p>{description}</p>
         </div>
         {kind === 'cpu' ? (
           <span className="chart-key">
@@ -81,14 +96,14 @@ export default function ChartPanel({
           </span>
           <span className="chart-key">
             <i />
-            Selected · {selected}W
+            Selected · {configurationLabel(selected)}
           </span>
         </div>
       )}
       {children}
       {overview && kind === 'cpu' ? (
         <div className="cpu-footer">
-          <span>Selected: {selected} workers</span>
+          <span>Selected: {selectionLabel}</span>
           <strong>
             {metric(summary?.cpu_mean_core_percent, '% CPU')} ·{' '}
             {metric(summary?.rss_peak_mib, ' MiB')}
@@ -104,10 +119,7 @@ export default function ChartPanel({
           )}
           {fastest.length > 0 && (
             <p className="chart-note">
-              {fastest.length > 1
-                ? 'Tied lowest observed mean'
-                : 'Lowest observed mean'}{' '}
-              · {fastest.map((count) => `${count}W`).join(', ')}.
+              {fastestLabel} · {fastest.map(configurationLabel).join(', ')}.
             </p>
           )}
           {kind === 'elapsed' && resultsHref && !full && (

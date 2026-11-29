@@ -1,0 +1,271 @@
+# Copyright (c) 2026 Hans Valerie
+"""Sequential benchmark v3 output coverage, publication and compatibility."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from threading import Event
+from unittest.mock import Mock
+
+import pytest
+from PIL import Image
+
+from tachyron.api import create_app
+from tachyron.benchmarking import runner
+from tachyron.benchmarking.exports import read_experiment
+from tachyron.benchmarking.models import (
+    BenchmarkError,
+    OutputParity,
+    ParityBenchmarkConfig,
+    RunRecord,
+)
+from tachyron.benchmarking.stats import summarize
+from tachyron.jobs.coordinator import Settings
+from tachyron.jobs.models import Metrics
+from tachyron.processing import (
+    BatchResult,
+    DatasetManifest,
+    TransformConfig,
+    run_sequential,
+)
+from tests.benchmark_helpers import example_experiment, make_manifest
+from tests.job_helpers import BODY, local_client, terminal
+
+TINY = ParityBenchmarkConfig(
+    worker_counts=(1,), repetitions=1, tiny=True, include_sequential=True
+)
+
+
+@pytest.mark.spawn
+def test_sequential_reference_verifies_real_spawn_and_survives_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inline = Mock(wraps=runner.run_sequential)
+    monkeypatch.setattr(runner, "run_sequential", inline)
+    result = runner.run_experiment(
+        make_manifest(tmp_path / "input"), tmp_path / "run", TransformConfig(3, 2), TINY
+    )
+    assert inline.call_count == 2
+    assert result.plan[0].workers == 0
+    assert result.plan[0].warmup
+    assert result.status == "success"
+    checks = [record.parity for record in result.records]
+    assert len(checks) == 4
+    assert all(
+        check is not None and check.verified == 3 and not check.issues
+        for check in checks
+    )
+    assert len({check.pixels_sha256 for check in checks if check is not None}) == 1
+    assert not tuple((tmp_path / "run/batches").rglob("*.png"))
+    serial, single = summarize(result)
+    assert serial.workers == 0
+    assert serial.speedup == 1
+    assert serial.efficiency_percent is None
+    assert single.workers == 1
+    assert serial.elapsed is not None
+    assert single.elapsed is not None
+    assert serial.elapsed.mean is not None
+    assert single.elapsed.mean is not None
+    assert single.speedup == pytest.approx(serial.elapsed.mean / single.elapsed.mean)
+    raw = tmp_path / "run/runs.json"
+    assert read_experiment(raw) == result
+    persisted = Metrics.from_experiment(result)
+    assert Metrics.model_validate_json(persisted.model_dump_json()) == persisted
+    data = json.loads(raw.read_text(encoding="utf-8"))
+    data["records"][1]["parity"]["pixels_sha256"] = "b" * 64
+    forged = tmp_path / "forged.json"
+    forged.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(BenchmarkError, match="Invalid benchmark export"):
+        read_experiment(forged)
+
+
+def test_verification_does_not_extend_processing_duration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = 0.0
+    verify = runner.verify_outputs
+
+    def timer() -> float:
+        nonlocal clock
+        clock += 1
+        return clock
+
+    def delayed_verify(
+        manifest: DatasetManifest,
+        batch: BatchResult,
+        config: TransformConfig,
+        reference: tuple[str | None, ...] | None,
+    ) -> tuple[OutputParity, tuple[str | None, ...]]:
+        nonlocal clock
+        clock += 10
+        return verify(manifest, batch, config, reference)
+
+    monkeypatch.setattr(runner, "perf_counter", timer)
+    monkeypatch.setattr(runner, "verify_outputs", delayed_verify)
+    monkeypatch.setattr(runner, "run_parallel", Mock(side_effect=_pool))
+    result = runner.run_experiment(
+        make_manifest(tmp_path / "input"), tmp_path / "run", TransformConfig(2, 2), TINY
+    )
+    assert [record.elapsed_seconds for record in result.records] == [1.0] * 4
+    assert clock == 48
+
+
+def _pool(
+    manifest: DatasetManifest,
+    directory: Path,
+    transform: TransformConfig,
+    workers: int,
+    *,
+    custom_comparison: bool,
+) -> BatchResult:
+    assert workers == 1
+    assert custom_comparison
+    return run_sequential(manifest, directory, transform)
+
+
+@pytest.mark.parametrize(
+    ("damage", "expected"),
+    [
+        ("pixels", "pixel_mismatch"),
+        ("dimensions", "invalid_output"),
+        ("mode", "invalid_output"),
+        ("missing_file", "missing_output"),
+        ("missing_result", "missing_result"),
+        ("extra", None),
+    ],
+)
+def test_output_damage_fails_and_retains_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str, expected: str | None
+) -> None:
+    def broken(
+        manifest: DatasetManifest,
+        directory: Path,
+        transform: TransformConfig,
+        workers: int,
+        *,
+        custom_comparison: bool,
+    ) -> BatchResult:
+        batch = _pool(
+            manifest, directory, transform, workers, custom_comparison=custom_comparison
+        )
+        name = batch.outcomes[0].output_name
+        assert name is not None
+        output = directory / name
+        if damage == "missing_file":
+            output.unlink()
+        elif damage == "missing_result":
+            output.unlink()
+            return replace(batch, outcomes=batch.outcomes[1:])
+        else:
+            target = directory / "extra.png" if damage == "extra" else output
+            size = (1, 1) if damage == "dimensions" else (2, 2)
+            with Image.new("RGB" if damage == "mode" else "L", size) as image:
+                image.save(target)
+        return batch
+
+    monkeypatch.setattr(runner, "run_parallel", broken)
+    directory = tmp_path / "run"
+    result = runner.run_experiment(
+        make_manifest(tmp_path / "input"), directory, TransformConfig(2, 2), TINY
+    )
+    assert result.status == "failed"
+    assert len(result.records) == 2
+    failure = result.records[-1]
+    assert failure.error_code == "output_verification_failure"
+    parity = failure.parity
+    assert parity is not None
+    assert parity.pixels_sha256 is None
+    assert parity.verified == (3 if damage == "extra" else 2)
+    assert parity.unexpected_output == (damage == "extra")
+    assert [(issue.index, issue.code) for issue in parity.issues] == (
+        [] if expected is None else [(0, expected)]
+    )
+    assert tuple((directory / "batches" / failure.step.run_id).glob("*.png"))
+    assert read_experiment(directory / "runs.json") == result
+    assert all(row.speedup is None for row in summarize(result, require_complete=False))
+
+
+def test_failed_reference_keeps_partial_image_coverage(tmp_path: Path) -> None:
+    result = runner.run_experiment(
+        make_manifest(tmp_path / "input", corrupt=True),
+        tmp_path / "run",
+        TransformConfig(2, 2),
+        TINY,
+    )
+    assert result.status == "failed"
+    (record,) = result.records
+    assert record.step.workers == 0
+    assert record.error_code == "image_failure"
+    assert record.parity is not None
+    assert record.parity.verified == 3
+    assert [(issue.index, issue.code) for issue in record.parity.issues] == [
+        (3, "image_failure")
+    ]
+    assert read_experiment(tmp_path / "run/runs.json") == result
+
+
+def test_cancel_after_reference_does_not_start_a_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop = Event()
+    pool = Mock(side_effect=AssertionError("no worker pool should start"))
+    monkeypatch.setattr(runner, "run_parallel", pool)
+
+    def cancel(record: RunRecord) -> None:
+        assert record.step.workers == 0
+        assert record.parity is not None
+        stop.set()
+
+    result = runner.run_experiment(
+        make_manifest(tmp_path / "input"),
+        tmp_path / "run",
+        TransformConfig(2, 2),
+        TINY,
+        cancelled=stop.is_set,
+        on_record=cancel,
+    )
+    assert result.status == "interrupted"
+    assert len(result.records) == 1
+    pool.assert_not_called()
+    assert read_experiment(tmp_path / "run/runs.json") == result
+
+
+def test_v3_api_persists_request_reference_and_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "run_parallel", Mock(side_effect=_pool))
+    manifest = make_manifest(tmp_path / "input")
+    settings = Settings({"tiny": manifest.root}, tmp_path / "history")
+    payload: dict[str, object] = {
+        **BODY,
+        "worker_counts": [1],
+        "include_sequential": True,
+    }
+    with local_client(create_app(settings)) as client:
+        accepted = client.post("/api/jobs", json=payload)
+        assert accepted.status_code == 202, accepted.text
+        assert accepted.json()["total_batches"] == 4
+        job = terminal(client, accepted.json()["id"])
+        assert job.state == "COMPLETED"
+        metrics = client.get(f"/api/jobs/{job.id}/metrics").json()
+        assert metrics["schema_version"] == 3
+        assert metrics["speedup_baseline"] == "sequential"
+        assert metrics["experiment"]["config"]["include_sequential"] is True
+        assert metrics["experiment"]["records"][0]["parity"]["verified"] == 3
+    with local_client(create_app(settings)) as client:
+        detail = client.get(f"/api/benchmarks/{job.id}").json()
+        assert detail["job"]["request"]["include_sequential"] is True
+        assert detail["result"] == metrics
+
+
+def test_old_metrics_wire_shape_excludes_v3_fields() -> None:
+    metrics = Metrics.from_experiment(example_experiment())
+    payload = json.loads(metrics.model_dump_json())
+    assert "speedup_baseline" not in payload
+    assert all("parity" not in record for record in payload["experiment"]["records"])
+    assert Metrics.model_validate_json(json.dumps(payload)) == metrics
+    assert "experiment" not in metrics.model_dump(exclude={"experiment"})
+    assert (
+        "records"
+        not in metrics.model_dump(exclude={"experiment": {"records"}})["experiment"]
+    )

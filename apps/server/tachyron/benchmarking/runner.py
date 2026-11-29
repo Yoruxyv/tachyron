@@ -1,7 +1,6 @@
 # Copyright (c) 2026 Hans Valerie
 """Exclusive, reproducible orchestration over the existing bounded spawn runner."""
 
-import hashlib
 import logging
 import sys
 from collections.abc import Callable
@@ -20,12 +19,16 @@ from tachyron.benchmarking.exports import (
     record_document,
 )
 from tachyron.benchmarking.models import (
+    COMPARISON_MODE,
+    COMPARISON_TIMING_POLICY,
+    TIMING_POLICY,
     BenchmarkConfig,
     BenchmarkError,
     BenchmarkSchedule,
     Context,
     CustomBenchmarkConfig,
     Experiment,
+    ParityBenchmarkConfig,
     RunRecord,
     Telemetry,
     finite,
@@ -33,6 +36,7 @@ from tachyron.benchmarking.models import (
 )
 from tachyron.benchmarking.monitoring import Sampler
 from tachyron.benchmarking.ownership import experiment_lock
+from tachyron.benchmarking.parity import verify_outputs
 from tachyron.benchmarking.provenance import capture_environment
 from tachyron.benchmarking.stats import throughput
 from tachyron.processing import (
@@ -40,9 +44,10 @@ from tachyron.processing import (
     DatasetManifest,
     TransformConfig,
     prepare_run,
+    run_sequential,
 )
 from tachyron.processing.dataset import reject_link
-from tachyron.processing.processor import publish_bytes
+from tachyron.processing.processor import output_filename, publish_bytes
 from tachyron.workers import run_parallel
 
 logger = logging.getLogger(__name__)
@@ -84,9 +89,7 @@ def _finish_sampler(
 
 def _remove_successful_images(batch: BatchResult) -> None:
     for outcome in batch.outcomes:
-        expected = (
-            hashlib.sha256(outcome.relative_path.encode("utf-8")).hexdigest() + ".png"
-        )
+        expected = output_filename(outcome.relative_path)
         if outcome.output_name != expected:
             raise BenchmarkError(
                 "Completed output does not match the owned filename mapping"
@@ -96,11 +99,11 @@ def _remove_successful_images(batch: BatchResult) -> None:
         path.unlink()
 
 
-def _save_record(directory: Path, record: RunRecord) -> None:
+def _save_record(directory: Path, record: RunRecord, *, include_parity: bool) -> None:
     publish_bytes(
         directory / "records",
         f"{record.step.run_id}.json",
-        encode_document(record_document(record)),
+        encode_document(record_document(record, include_parity=include_parity)),
     )
 
 
@@ -113,7 +116,7 @@ def run_experiment(
     cancelled: Callable[[], bool] | None = None,
     on_record: Callable[[RunRecord], None] | None = None,
 ) -> Experiment:
-    """Run one controlled pool-scaling experiment and retain raw evidence.
+    """Run one controlled comparison and retain raw evidence.
 
     Args:
         manifest: Fixed ordered workload and existing resource limits.
@@ -139,6 +142,7 @@ def run_experiment(
             admit_custom(manifest, transform, config, cancelled)
             batch_runner = partial(run_parallel, custom_comparison=True)
         directory = prepare_run(manifest, output_dir, transform)
+        verify = isinstance(config, ParityBenchmarkConfig)
         context = Context(
             manifest.sha256,
             len(manifest.entries),
@@ -148,6 +152,8 @@ def run_experiment(
             capture_environment(),
             config.tiny,
             config.sampling_interval,
+            execution_mode=COMPARISON_MODE if verify else "process_pool",
+            timing_policy=COMPARISON_TIMING_POLICY if verify else TIMING_POLICY,
         )
         identifier = str(uuid4())
         plan = make_plan(config, identifier)
@@ -170,6 +176,7 @@ def run_experiment(
         )
         records: list[RunRecord] = []
         interrupted = False
+        reference: tuple[str | None, ...] | None = None
         for step in plan:
             if cancelled is not None and cancelled():
                 interrupted = True
@@ -199,14 +206,12 @@ def run_experiment(
                     record = replace(record, started_at=_stamp())
                     start = perf_counter()
                     # Preserve the runtime guard if a pool violates its return contract.
+                    batch_dir = directory / "batches" / step.run_id
                     batch = cast(
                         "BatchResult | None",
-                        batch_runner(
-                            manifest,
-                            directory / "batches" / step.run_id,
-                            transform,
-                            step.workers,
-                        ),
+                        batch_runner(manifest, batch_dir, transform, step.workers)
+                        if step.workers
+                        else run_sequential(manifest, batch_dir, transform),
                     )
                 finally:
                     stop = perf_counter() if start is not None else 0.0
@@ -231,8 +236,17 @@ def run_experiment(
                     )
                 code = "provenance_changed"
                 _check_environment(context)
+                failure = "image_failure" if batch.failed else None
+                if verify:
+                    code = "output_verification_failure"
+                    parity, reference = verify_outputs(
+                        manifest, batch, transform, reference
+                    )
+                    record = replace(record, parity=parity)
+                    if failure is None and parity.pixels_sha256 is None:
+                        failure = "output_verification_failure"
                 code = "cleanup_failure"
-                if batch.failed == 0:
+                if failure is None:
                     _remove_successful_images(batch)
             except BaseException as error:
                 status = (
@@ -244,7 +258,7 @@ def run_experiment(
                     identifier, context, config, plan, tuple(records), status
                 )
                 try:
-                    _save_record(directory, record)
+                    _save_record(directory, record, include_parity=verify)
                     publish_exports(failed, directory)
                 except (OSError, BenchmarkError):
                     logger.warning(
@@ -253,14 +267,14 @@ def run_experiment(
                 raise
             record = replace(
                 record,
-                status="failed" if batch.failed else "success",
-                error_code="image_failure" if batch.failed else None,
+                status="failed" if failure else "success",
+                error_code=failure,
             )
             records.append(record)
-            _save_record(directory, record)
+            _save_record(directory, record, include_parity=verify)
             if on_record is not None:
                 on_record(record)
-            if batch.failed:
+            if failure:
                 break
         status = "failed"
         if interrupted:

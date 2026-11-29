@@ -46,6 +46,27 @@ describe('Chart.js lifecycle and presentation', () => {
     expect(Reflect.apply(callback, undefined, [0.0005, 0, []])).toBe('0.0005s');
     expect(Reflect.apply(callback, undefined, [52.5, 0, []])).toBe('53s');
   });
+  it('rounds comparison tick labels without rounding the plotted values', () => {
+    lifecycle.configurations.length = 0;
+    render(
+      <Charts
+        summaries={summaries}
+        selected={4}
+        select={vi.fn()}
+        sequentialBaseline
+      />,
+    );
+    const callback =
+      lifecycle.configurations[0]?.options?.scales?.y?.ticks?.callback;
+    if (typeof callback !== 'function')
+      throw new Error('Expected elapsed tick formatter');
+    expect(
+      Reflect.apply(callback, undefined, [1.2000000000000002, 0, []]),
+    ).toBe('1.2s');
+    expect(Reflect.apply(callback, undefined, [0.00005, 0, []])).toBe(
+      '0.00005s',
+    );
+  });
   it('owns six instances, adds only the theoretical speedup series, and destroys replacements', () => {
     lifecycle.configurations.length = 0;
     lifecycle.destroy.mockClear();

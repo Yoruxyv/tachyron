@@ -14,6 +14,7 @@ export interface RunRequest {
   sampling_interval: number;
   tiny: boolean;
   worker_counts?: readonly number[];
+  include_sequential?: boolean;
 }
 export interface Dataset {
   display_name?: string | null;
@@ -64,13 +65,24 @@ export interface WorkerSummary {
   cpu_runs_available: number;
   memory_runs_available: number;
 }
+export interface VerificationRecord {
+  workers: number;
+  repetition: number;
+  parity: {
+    verified: number;
+    issues: readonly { index: number; code: string }[];
+    unexpected_output: boolean;
+  } | null;
+}
 export interface Metrics {
-  schema_version: 1 | 2;
+  schema_version: 1 | 2 | 3;
+  speedup_baseline?: 'sequential';
   context_id: string;
   summaries: WorkerSummary[];
   experiment: {
     experiment_id?: string;
     status: string;
+    verification?: VerificationRecord[];
     context: {
       tiny: boolean;
       environment: {
