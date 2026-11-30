@@ -42,7 +42,10 @@ frontend. The app assumes a trusted local operator. [API request boundary](api.m
 1. Open **Experiments**. Choose a registered dataset or select **Import folder**.
    The import review lists selected paths and allows explicit exclusions of valid
    files. Remove unsupported entries from the folder before starting an upload.
-   Wait for server validation and registration to finish. [Folder import limits and recovery](dataset-imports.md)
+   Wait for server validation and registration to finish. After a browser reload,
+   verify the dataset picker before starting another workload. Registered imports
+   remain available even if the picker shows a different dataset.
+   [Folder import limits and recovery](dataset-imports.md)
 2. Choose an execution mode. Set output dimensions for Benchmark, Manual, or Adaptive.
    - **Benchmark** repeats the same dataset and transform across 1, 2, 4 and 8
      workers by default. **Benchmark settings → Custom worker counts** accepts
@@ -80,18 +83,22 @@ run records and provenance.
 **View all worker results** opens a saved comparison at
 `#compare/workers?experiment=<saved-job-id>`. The page shows all configurations
 with measured rounds, one selectable chart, a measured table, and the source
-record. The elapsed-time summary chart pins the measured one-worker pool and the
-selected count, then fills up to four slots by unrounded elapsed mean. Equal
+record. The elapsed-time summary chart pins the measured baseline and the selected
+count, then fills up to four slots by unrounded elapsed mean. Equal
 means are disclosed. The inspection selector changes the displayed evidence.
 It leaves the execution schedule intact.
 
-| Metric                 | How to read it                                                                                              |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Elapsed time           | Mean measured batch wall time in seconds, including pool startup and shutdown.                              |
-| Throughput             | Mean of per-run completed images per second.                                                                |
-| CPU                    | Observed process-tree percentage of one logical core. Values can exceed 100%.                               |
-| RSS                    | Sampled process-tree resident memory. It can miss short peaks and count shared pages more than once.        |
-| Speedup and efficiency | Ratios use the measured one-worker pool. When baseline evidence is unavailable, the ratios are unavailable. |
+| Metric                 | How to read it                                                                                       |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| Elapsed time           | Mean measured batch wall time in seconds, including pool startup and shutdown.                       |
+| Throughput             | Mean of per-run completed images per second.                                                         |
+| CPU                    | Observed process-tree percentage of one logical core. Values can exceed 100%.                        |
+| RSS                    | Sampled process-tree resident memory. It can miss short peaks and count shared pages more than once. |
+| Speedup and efficiency | Ratios use the version's measured baseline. Missing baseline evidence leaves the ratios unavailable. |
+
+V1 and v2 use the one-worker process pool as the baseline. V3 uses direct
+sequential execution and leaves efficiency unavailable for the sequential row.
+Compare and All Worker Results identify the baseline for the saved result.
 
 Warm-ups are excluded from benchmark statistics. Use repetition count, sample
 standard deviation, range and resource coverage to interpret variability.

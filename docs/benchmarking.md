@@ -10,10 +10,11 @@ performance evidence. More workers need not be faster.
 Benchmark v1 and v2 use **one worker in a process pool** as their baseline
 when that count is present. [Sequential comparison v3](#sequential-comparison-v3)
 uses direct sequential execution as its baseline.
-`time.perf_counter()` brackets each complete `run_parallel()` call, including
-validation, output directory creation, pool startup, reads, decoding, orientation,
-compositing, resizing, grayscale conversion, PNG writes, per-batch report writing,
-pool shutdown and worker temporary-file cleanup. Discovery, experiment planning,
+`time.perf_counter()` brackets each complete processing call, using `run_parallel()` for a pool or
+`run_sequential()` for direct execution. Both include validation, output directory
+creation, reads, decoding, orientation, compositing, resizing, grayscale conversion,
+PNG writes, and per-batch report writing. Pool timing also includes startup, shutdown
+and worker temporary-file cleanup. Discovery, experiment planning,
 provenance, monitor setup/teardown, benchmark export and image retention cleanup
 are outside the timed boundary. Sampling itself overlaps execution and adds
 overhead; the parent process CPU measurement includes that overhead.
@@ -173,10 +174,13 @@ operations still follow the worker runner's wait-and-drain limitation.
 For a complete compatible experiment, each worker summary contains measured count,
 mean, median, minimum, maximum, sample standard deviation (`ddof=1`, null for a
 single observation), and arithmetic mean of per-run throughput. Each throughput
-is successful images divided by its elapsed seconds. Speedup is mean one-worker
-elapsed / mean selected-worker elapsed. Efficiency is speedup / workers × 100%.
-The successful baseline is exactly 1.0× and 100%. Invalid/nonfinite durations and
-undefined ratios remain unavailable or fail validation; they are never clamped.
+is successful images divided by its elapsed seconds. Speedup divides the mean
+baseline duration by the mean configuration duration. A complete v1 or v2 baseline
+is the one-worker pool and has 1.0× speedup and 100% efficiency. The complete v3
+baseline is direct sequential execution and has 1.0× speedup with efficiency
+unavailable. For pools, efficiency is speedup divided by the requested worker
+count, expressed as a percentage. Invalid/nonfinite durations and undefined
+ratios remain unavailable or fail validation.
 
 Exports carry a schema version, experiment/run IDs, fixed context digest, manifest
 digest/count/bytes, transform and resource policy, timing/CPU/cache policies,
