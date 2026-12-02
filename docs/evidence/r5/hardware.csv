@@ -1,0 +1,6 @@
+device,cpu_model,cpu_identifier,physical_cores,logical_cpus,affinity_visible_cpus,total_ram_mib,available_ram_at_capture_mib,os,os_build,architecture,cpu_model_source,other_hardware_source
+Device A,,"AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD",8,16,16,16202.66796875,4360.390625,Windows 11,,AMD64,,runs.json
+Device B,13th Gen Intel(R) Core(TM) i5-13420H,"Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",8,12,12,7895.8671875,1981.2265625,Windows 11,26200,AMD64,host.json,runs.json
+Device C,12th Gen Intel(R) Core(TM) i7-12700H,"Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",14,20,20,16004.54296875,2616.1875,Windows 11,26300,AMD64,host.json,runs.json
+Device D,,"Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",14,14,14,32465.859375,13723.55078125,Windows 11,,AMD64,,runs.json
+Device E,,"Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",14,20,20,16003.18359375,1744.3984375,Windows 11,,AMD64,,runs.json

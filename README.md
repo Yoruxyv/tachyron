@@ -110,7 +110,8 @@ all 640 repeated inputs.
   capacity. [Adaptive policy and reuse](docs/adaptive-execution.md)
 - **Benchmarks are host-dependent.** Wall time includes pool startup, image I/O,
   and shutdown. CPU and memory are sampled, and storage and competing workloads
-  affect results. [How to interpret results](docs/benchmarking.md)
+  affect results. [How to interpret results](docs/benchmarking.md) ·
+  [Results from five Windows devices](docs/evidence/r5/README.md)
 - **Worker observations are bounded.** The monitor shows activity it received.
   If events are missing, use receipts for acknowledged outcomes.
   [Telemetry and recovery](docs/operational-telemetry.md)

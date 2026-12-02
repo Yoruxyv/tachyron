@@ -1,0 +1,47 @@
+{
+  "git_commit": "ce877d68e0e07f73184234c423f6d30191075750",
+  "git_dirty": false,
+  "source_sha256": "572f8bdeefbeab3224a1ccba2125473e134cb0607fddc770943fa7f4f643fbd0",
+  "python": "3.13.9",
+  "pillow": "13.0.0",
+  "psutil": "7.2.2",
+  "tachyron": "0.1.0",
+  "schema_version": 3,
+  "speedup_baseline": "sequential",
+  "configuration": {
+    "worker_counts": [1, 2, 4, 8],
+    "repetitions": 5,
+    "seed": 2026,
+    "sampling_interval": 0.1,
+    "tiny": false,
+    "include_sequential": true
+  },
+  "workload_and_policies": {
+    "manifest_sha256": "149885b3e171945677095e5615c128d27a9207390c6311e622cf284324190b22",
+    "input_count": 96,
+    "input_bytes": 46436155,
+    "transform": {
+      "width": 128,
+      "height": 128,
+      "output_format": "PNG"
+    },
+    "limits": {
+      "max_files": 1000,
+      "max_file_bytes": 33554432,
+      "max_total_bytes": 536870912,
+      "max_pixels": 16777216,
+      "max_output_pixels": 268435456,
+      "max_dimension": 16384,
+      "max_entries": 10000,
+      "max_depth": 32
+    },
+    "tiny": false,
+    "sampling_interval": 0.1,
+    "pipeline": "resize-grayscale-v1",
+    "execution_mode": "sequential_and_process_pool",
+    "timing_policy": "sequential-pool-batch-e2e-v1",
+    "cpu_policy": "observed-tree-logical-core-percent-v1",
+    "cache_policy": "uncontrolled-os-cache-one-warmup"
+  },
+  "decoded_pixels_sha256": "1252f467490f5f96b1863e0d197b3af5b73d2626abdbc384ebd02eb418736849"
+}
