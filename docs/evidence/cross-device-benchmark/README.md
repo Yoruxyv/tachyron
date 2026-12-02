@@ -1,4 +1,4 @@
-# Tachyron R5 cross-device validation
+# Cross-device benchmark results
 
 **Report date · 2 December 2026**
 

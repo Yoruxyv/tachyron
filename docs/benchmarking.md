@@ -306,9 +306,9 @@ measurement availability in the exported records. For a real workload,
 use all measured repetitions, preserve the complete raw data, and report
 the dataset, output configuration, measurement policy and environment.
 
-The [R5 cross-device validation report](evidence/r5/README.md) applies this
-method to one fixed v3 workload on five Windows devices. It includes the
-anonymized per-batch observations, recorded output parity and limitations.
+The [cross-device benchmark results](evidence/cross-device-benchmark/README.md)
+apply this method to one fixed v3 workload on five Windows devices. The report
+includes anonymized per-batch observations, recorded output parity and limitations.
 
 For end-to-end time including discovery and optional calibration, time a
 single operational run separately. [Local receipts](local-execution.md#receipt-ownership-and-compatibility)

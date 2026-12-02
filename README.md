@@ -75,6 +75,10 @@ The local execution CLI accepts up to 10,000 files, subject to resource limits.
 
 ## See real runs
 
+[Cross-device benchmark results](docs/evidence/cross-device-benchmark/README.md)
+compare direct sequential execution with 1, 2, 4, and 8 workers on five Windows
+devices, with hardware specs and decoded-output parity checks.
+
 <details>
 <summary>Live Worker Monitor during a Manual run</summary>
 
@@ -110,8 +114,7 @@ all 640 repeated inputs.
   capacity. [Adaptive policy and reuse](docs/adaptive-execution.md)
 - **Benchmarks are host-dependent.** Wall time includes pool startup, image I/O,
   and shutdown. CPU and memory are sampled, and storage and competing workloads
-  affect results. [How to interpret results](docs/benchmarking.md) ·
-  [Results from five Windows devices](docs/evidence/r5/README.md)
+  affect results. [How to interpret results](docs/benchmarking.md)
 - **Worker observations are bounded.** The monitor shows activity it received.
   If events are missing, use receipts for acknowledged outcomes.
   [Telemetry and recovery](docs/operational-telemetry.md)
