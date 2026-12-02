@@ -6,12 +6,14 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import psutil
 import pytest
 
 from tachyron import benchmark_cli
+from tachyron.benchmarking import capacity, runner
 from tachyron.benchmarking.exports import publish_exports
 from tests.benchmark_helpers import example_experiment, make_manifest
 
@@ -76,6 +78,47 @@ def test_benchmark_cli_validates_before_discovery_and_sanitizes_errors(
     assert not (tmp_path / "experiment").exists()
 
 
+def test_benchmark_cli_reports_capacity_refusal_before_opening_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = make_manifest(tmp_path / "input")
+    output = tmp_path / "experiment"
+    monkeypatch.setattr(
+        capacity,
+        "observe_resources",
+        Mock(return_value=SimpleNamespace(candidates=(1,))),
+    )
+    pool = Mock(
+        side_effect=AssertionError("capacity refusal must precede pool startup")
+    )
+    monkeypatch.setattr(runner, "run_parallel", pool)
+
+    assert (
+        benchmark_cli.main(
+            [
+                "run",
+                str(manifest.root),
+                "--output",
+                str(output),
+                "--tiny",
+                "--worker-counts",
+                "1",
+                "2",
+                "--include-sequential",
+            ]
+        )
+        == 2
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert (
+        captured.err
+        == "error: worker_capacity_unavailable: requested comparison exceeds observed host capacity\n"
+    )
+    assert not output.exists()
+    pool.assert_not_called()
+
+
 @pytest.mark.spawn
 def test_guarded_benchmark_cli_real_run_and_compare_without_http(
     tmp_path: Path,
@@ -123,14 +166,24 @@ def test_guarded_benchmark_cli_real_run_and_compare_without_http(
     assert json.loads(compared.stdout)["summaries"] == response["summaries"]
 
 
-def test_benchmark_cli_sanitizes_denied_process_identity(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "failure",
+    [
+        psutil.AccessDenied(123, name="private process detail"),
+        OSError("private process detail"),
+    ],
+)
+def test_benchmark_cli_sanitizes_unrelated_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
 ) -> None:
     manifest = make_manifest(tmp_path / "input")
     monkeypatch.setattr(
         benchmark_cli,
         "run_experiment",
-        Mock(side_effect=psutil.AccessDenied(123, name="private process detail")),
+        Mock(side_effect=failure),
     )
     assert (
         benchmark_cli.main(
@@ -146,5 +199,6 @@ def test_benchmark_cli_sanitizes_denied_process_identity(
     )
     captured = capsys.readouterr()
     assert not captured.out
+    assert "benchmark setup, execution, comparison or export failed" in captured.err
     assert "private process detail" not in captured.err
     assert str(tmp_path) not in captured.err

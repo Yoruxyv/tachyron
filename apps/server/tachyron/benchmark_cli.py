@@ -18,6 +18,7 @@ from tachyron.benchmarking.exports import (
 from tachyron.benchmarking.models import (
     DEFAULT_CONFIG,
     WORKERS,
+    BenchmarkCapacityError,
     BenchmarkConfig,
     BenchmarkSchedule,
     CustomBenchmarkConfig,
@@ -179,6 +180,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             "error: benchmark interrupted; retained evidence is incomplete\n"
         )
         return 130
+    except BenchmarkCapacityError:
+        sys.stderr.write(
+            "error: worker_capacity_unavailable: requested comparison exceeds observed host capacity\n"
+        )
+        return 2
     except (ValueError, WorkerExecutionError, OSError, psutil.Error):
         sys.stderr.write(
             "error: benchmark setup, execution, comparison or export failed; retained evidence may be incomplete\n"

@@ -9,9 +9,7 @@ from pathlib import Path
 from typing import BinaryIO, Protocol
 
 import psutil
-from pydantic import ValidationError
 from python_multipart import MultipartParser
-from python_multipart.exceptions import MultipartParseError
 from python_multipart.multipart import parse_options_header
 
 from tachyron.benchmarking.models import BenchmarkError
@@ -316,22 +314,15 @@ def run(
             send(
                 connection, {"kind": "failure", "code": "workload_busy", "status": 409}
             )
-        except (
-            MultipartParseError,
-            ValidationError,
-            UnicodeError,
-            json.JSONDecodeError,
-            KeyError,
-            ValueError,
-        ):
-            send(
-                connection,
-                {"kind": "failure", "code": "invalid_multipart", "status": 400},
-            )
         except (OSError, ProcessingError):
             send(
                 connection,
                 {"kind": "failure", "code": "import_io_error", "status": 503},
+            )
+        except (KeyError, ValueError):
+            send(
+                connection,
+                {"kind": "failure", "code": "invalid_multipart", "status": 400},
             )
         finally:
             if upload is not None:

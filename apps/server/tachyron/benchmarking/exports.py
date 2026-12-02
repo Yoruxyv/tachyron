@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import math
+from contextlib import suppress
 from dataclasses import asdict, fields
 from pathlib import Path
 from typing import cast
@@ -239,11 +240,11 @@ def _integer(value: object) -> int:
 
 
 def _number(value: object) -> float:
-    if not finite(value):
-        raise BenchmarkError("Expected a finite nonnegative number")
-    return cast(
-        "float", value
-    )  # Preserve JSON integer/float identity after finite() validation.
+    with suppress(OverflowError):
+        if finite(value):
+            # Preserve JSON integer/float identity for historical receipt digests.
+            return cast("float", value)
+    raise BenchmarkError("Expected a finite nonnegative number")
 
 
 def _boolean(value: object) -> bool:

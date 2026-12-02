@@ -365,6 +365,45 @@ def test_inspection_rejects_corrupt_or_contradictory_evidence(
         inspect_adaptive(output)
 
 
+@pytest.mark.parametrize(
+    "invalid_seconds",
+    [True, float("inf"), 10**309],
+    ids=["bool", "infinite", "overflow"],
+)
+def test_invalid_adaptive_timing_preserves_inspection_and_reuse_errors(
+    tmp_path: Path,
+    controlled: Clock,
+    capsys: pytest.CaptureFixture[str],
+    invalid_seconds: bool | float | int,
+) -> None:
+    manifest = make_manifest(tmp_path / "input")
+    source = tmp_path / "source"
+    run_adaptive(manifest.root, source, TransformConfig(2, 2))
+    assert inspect_adaptive(source)["state"] == "COMPLETED"
+    timing = source / "timing.json"
+    document = cast("dict[str, object]", json.loads(timing.read_bytes()))
+    document["through_result_publication_seconds"] = invalid_seconds
+    timing.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(ProcessingError, match="invalid or unavailable") as inspected:
+        inspect_adaptive(source)
+    assert inspected.value.code == "invalid_path"
+    output = tmp_path / "reused"
+    with pytest.raises(
+        reuse.CalibrationReuseError, match="linked execution evidence"
+    ) as reused:
+        run_reusing_calibration(manifest.root, output, source)
+    assert reused.value.code == "calibration_invalid"
+    assert not output.exists()
+    assert cli.main(["inspect-adaptive", str(source)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert (
+        captured.err
+        == "error: invalid_path: Adaptive receipts are invalid or unavailable\n"
+    )
+
+
 def test_final_publication_failure_remains_unconfirmed(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

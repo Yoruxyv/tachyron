@@ -11,9 +11,10 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from python_multipart.exceptions import MultipartParseError
 
 from tachyron.api import create_app
-from tachyron.imports import service
+from tachyron.imports import service, worker
 from tachyron.imports.models import (
     CHUNK,
     FRAME_BYTES,
@@ -25,7 +26,7 @@ from tachyron.imports.models import (
 from tachyron.imports.service import Session
 from tachyron.imports.storage import Catalog
 from tachyron.imports.worker import Channel, Upload, send
-from tachyron.processing import build_manifest
+from tachyron.processing import ProcessingError, build_manifest
 from tests.test_dataset_imports import payload, png, settings
 
 
@@ -82,6 +83,50 @@ def test_broken_parent_pipe_aborts_helper_progress() -> None:
     channel.send_bytes.side_effect = BrokenPipeError
     with pytest.raises(BrokenPipeError):
         send(channel, {"kind": "validated", "count": 1})
+
+
+@pytest.mark.parametrize(
+    ("failure", "stage", "code", "status"),
+    [
+        (
+            ProcessingError("invalid_path", "private path"),
+            "managed_root",
+            "import_io_error",
+            503,
+        ),
+        (OSError("private path"), "managed_root", "import_io_error", 503),
+        (
+            ValueError("private parser detail"),
+            "MultipartParser",
+            "invalid_multipart",
+            400,
+        ),
+        (
+            MultipartParseError("private parser detail"),
+            "MultipartParser",
+            "invalid_multipart",
+            400,
+        ),
+    ],
+)
+def test_worker_classifies_staging_and_parser_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    stage: str,
+    code: str,
+    status: int,
+) -> None:
+    channel = Mock(spec=Channel)
+    channel.recv_bytes.return_value = b"go"
+    monkeypatch.setattr(worker, stage, Mock(side_effect=failure))
+
+    worker.run(channel, tmp_path / "staging", "nonce", "digest", "test", ImportLimits())
+
+    sent: bytes = channel.send_bytes.call_args.args[0]
+    assert json.loads(sent) == {"kind": "failure", "code": code, "status": status}
+    channel.send_bytes.assert_called_once()
+    channel.close.assert_called_once()
 
 
 @pytest.mark.parametrize("chunk_size", [1, 2, 7, 64, CHUNK])
