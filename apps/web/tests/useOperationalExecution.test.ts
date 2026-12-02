@@ -103,6 +103,28 @@ describe('operational submission ownership', () => {
     },
   );
 
+  it('allows a new submission after the API refuses admission before reserving a run', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ detail: 'coordinator_unavailable' }, { status: 503 }),
+      )
+      .mockResolvedValueOnce(Response.json(operation(), { status: 202 }));
+    vi.stubGlobal('fetch', fetch);
+    const first = renderHook(useOperationalExecution);
+    await act(async () => first.result.current.start(manual));
+    expect(first.result.current.error).toContain('could not accept');
+    expect(first.result.current.uncertain).toBeFalsy();
+    expect(first.result.current.runId).toBeNull();
+    expect(sessionStorage.getItem('tachyron.operation.v1')).toBeNull();
+    first.unmount();
+
+    const second = renderHook(useOperationalExecution);
+    await act(async () => second.result.current.start(manual));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(second.result.current.runId).toBe(runId);
+  });
+
   it('preserves uncertainty when the page unloads while submission is pending', async () => {
     const post = vi
       .spyOn(api, 'startOperation')

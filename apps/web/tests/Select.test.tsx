@@ -99,3 +99,58 @@ it('renders one placeholder and rejects unavailable choices and disabled interac
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   expect(change).not.toHaveBeenCalled();
 });
+
+it('keeps the active option by value when reordered and chooses a fallback when removed', async () => {
+  const user = userEvent.setup();
+  const change = vi.fn();
+  const props = { label: 'Dataset', value: 'a', onChange: change };
+  const { rerender } = render(<Select {...props} options={options} />);
+  const trigger = screen.getByRole('combobox');
+  await user.tab();
+  await user.keyboard('{End}');
+  const alpha = { value: 'a', label: 'Alpha' };
+  const delta = { value: 'd', label: 'Delta' };
+  rerender(<Select {...props} options={[delta, alpha]} />);
+  expect(trigger).toHaveAttribute(
+    'aria-activedescendant',
+    screen.getByRole('option', { name: 'Delta' }).id,
+  );
+  rerender(<Select {...props} options={[alpha]} />);
+  expect(trigger).toHaveAttribute(
+    'aria-activedescendant',
+    screen.getByRole('option', { name: 'Alpha' }).id,
+  );
+  await user.keyboard('{Enter}');
+  expect(change).toHaveBeenCalledExactlyOnceWith('a');
+  expect(trigger).toHaveFocus();
+});
+
+it('omits the active descendant when no enabled option remains and resumes navigation when options return', async () => {
+  const user = userEvent.setup();
+  const change = vi.fn();
+  const props = { label: 'Dataset', value: 'a', onChange: change };
+  const { rerender } = render(<Select {...props} options={options} />);
+  const trigger = screen.getByRole('combobox');
+  await user.tab();
+  await user.keyboard('{End}');
+  rerender(
+    <Select
+      {...props}
+      options={[{ value: 'd', label: 'Delta', disabled: true }]}
+    />,
+  );
+  expect(trigger).not.toHaveAttribute('aria-activedescendant');
+  await user.keyboard('{Enter}');
+  expect(change).not.toHaveBeenCalled();
+  rerender(<Select {...props} options={[]} />);
+  expect(trigger).not.toHaveAttribute('aria-activedescendant');
+  rerender(<Select {...props} options={[{ value: 'c', label: 'Charlie' }]} />);
+  const charlie = screen.getByRole('option', { name: 'Charlie' });
+  expect(trigger).toHaveAttribute('aria-activedescendant', charlie.id);
+  await user.keyboard('{Escape}');
+  expect(trigger).not.toHaveAttribute('aria-activedescendant');
+  expect(trigger).toHaveFocus();
+  await user.click(trigger);
+  await user.click(screen.getByRole('option', { name: 'Charlie' }));
+  expect(change).toHaveBeenCalledExactlyOnceWith('c');
+});

@@ -253,6 +253,8 @@ export type OperationProgress = ReturnType<typeof progress>;
 export const isOperationTerminal = (state: OperationSnapshot['state']) =>
   state !== 'QUEUED' && state !== 'RUNNING';
 
+export const operationAdmissionUnavailable = 'coordinator_unavailable';
+
 /** Admit one operation. A missing acceptance response leaves admission uncertain. */
 export function startOperation(body: OperationRequest, signal: AbortSignal) {
   return request(
@@ -279,6 +281,7 @@ export function startOperation(body: OperationRequest, signal: AbortSignal) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     },
+    operationAdmissionUnavailable,
   );
 }
 

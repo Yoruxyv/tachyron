@@ -13,13 +13,12 @@ interface Recovery {
   submission: Submission | null;
 }
 const storageKey = 'tachyron.active.v1';
-function recover(): Recovery {
+const emptyRecovery: Recovery = { id: null, submission: null };
+
+function decodeRecovery(stored: string | null): Recovery {
   try {
-    const value: unknown = JSON.parse(
-      sessionStorage.getItem(storageKey) ?? 'null',
-    );
-    if (typeof value !== 'object' || value === null)
-      return { id: null, submission: null };
+    const value: unknown = JSON.parse(stored ?? 'null');
+    if (typeof value !== 'object' || value === null) return emptyRecovery;
     if (
       'id' in value &&
       typeof value.id === 'string' &&
@@ -37,10 +36,19 @@ function recover(): Recovery {
         submission: { key: value.key, request: parseRequest(value.request) },
       };
   } catch {
-    /* Missing or unavailable session storage cannot fabricate a job. */
+    /* Malformed storage data cannot fabricate a job. */
   }
-  return { id: null, submission: null };
+  return emptyRecovery;
 }
+
+function recover(): Recovery {
+  try {
+    return decodeRecovery(sessionStorage.getItem(storageKey));
+  } catch {
+    return emptyRecovery;
+  }
+}
+
 const message = (error: unknown) =>
   error instanceof ApiError
     ? error.message
@@ -101,14 +109,28 @@ export function useJob() {
 
   useEffect(() => {
     if (!id || !polling) return;
+    const requestedId = id;
     const controller = new AbortController();
     const deadline = Date.now() + 30 * 60 * 1000;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
+
+    function releaseMissingJob() {
+      try {
+        const saved = decodeRecovery(sessionStorage.getItem(storageKey));
+        if (saved.id === requestedId) sessionStorage.removeItem(storageKey);
+      } catch {
+        setStorageWarning('Session recovery is unavailable.');
+      }
+      setPolling(false);
+      setId(null);
+      setJob(null);
+    }
+
     async function poll() {
       let wait = 1000;
       try {
-        const current = await getJob(id ?? '', controller.signal);
+        const current = await getJob(requestedId, controller.signal);
         if (controller.signal.aborted) return;
         setJob((previous) => latestSnapshot(previous, current));
         setVerifiedAt(performance.now());
@@ -124,9 +146,7 @@ export function useJob() {
         failures += 1;
         setError(message(failure));
         if (failure instanceof ApiError && failure.status === 404) {
-          setPolling(false);
-          setId(null);
-          setJob(null);
+          releaseMissingJob();
           return;
         }
         if (failures >= 5) {

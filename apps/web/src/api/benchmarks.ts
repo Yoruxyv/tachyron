@@ -26,14 +26,33 @@ const messages: Record<number, string> = {
   429: 'The benchmark queue is full. Wait before submitting again.',
   503: 'Benchmark storage or coordination is unavailable. Try again shortly.',
 };
+
+async function readUnavailableCode(response: Response, expected?: string) {
+  if (response.status !== 503 || response.redirected || !expected) return '';
+  try {
+    const body: unknown = await response.json();
+    if (
+      typeof body === 'object' &&
+      body !== null &&
+      'detail' in body &&
+      body.detail === expected
+    )
+      return expected;
+  } catch {
+    /* A missing or unreadable error body conveys no admission outcome. */
+  }
+  return '';
+}
+
 /**
  * Request same-origin JSON with owner cancellation and a ten-second timeout.
- * Error bodies never reach the UI. Retry-After accepts seconds or a date and is
- * bounded to 1–60 seconds; callers own retry scheduling.
+ * Only a caller's allowlisted code can be retained from an error body.
+ * Retry-After accepts seconds or a date and is bounded to 1–60 seconds.
  * @param url API route, with caller-controlled identifiers encoded.
  * @param parse Decoder for fields consumed by the dashboard.
  * @param signal Owner cancellation, including unmount and selection changes.
  * @param init HTTP method, body, and headers.
+ * @param unavailableCode Exact 503 detail with a known meaning for this request.
  * @returns Validated application data.
  * @throws {ApiError} Transport, HTTP, JSON, or response validation fails.
  * @throws {Error} Caller cancellation propagates without becoming a transport error.
@@ -43,6 +62,7 @@ export async function request<T>(
   parse: (body: unknown) => T,
   signal: AbortSignal,
   init: RequestInit = {},
+  unavailableCode?: string,
 ): Promise<T> {
   let response: Response;
   try {
@@ -70,6 +90,7 @@ export async function request<T>(
       messages[response.status] ?? 'The API request failed. Try again.',
       response.status,
       Number.isFinite(delay) ? Math.max(1000, Math.min(delay, 60000)) : 1000,
+      await readUnavailableCode(response, unavailableCode),
     );
   }
   try {

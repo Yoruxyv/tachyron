@@ -37,7 +37,7 @@ export default function Select({
   const triggerId = id ?? generated;
   const listId = triggerId + '-listbox';
   const [open, setOpen] = useState(false);
-  const [highlight, setHighlight] = useState(-1);
+  const [highlightedValue, setHighlightedValue] = useState<string | null>(null);
   const [placement, setPlacement] = useState({
     above: false,
     end: false,
@@ -51,16 +51,29 @@ export default function Select({
   const enabled = options.flatMap((option, index) =>
     option.disabled ? [] : [index],
   );
+  const fallback =
+    enabled.find((index) => options[index]?.value === value) ??
+    enabled[0] ??
+    -1;
+  const highlightedIndex =
+    highlightedValue === null
+      ? undefined
+      : enabled.find((index) => options[index]?.value === highlightedValue);
+  const highlight = highlightedIndex ?? (open ? fallback : -1);
+  const activeValue = options[highlight]?.value ?? null;
+
+  // Commit the fallback when the old highlight disappears or becomes disabled.
+  if (open && highlightedValue !== activeValue)
+    setHighlightedValue(activeValue);
+
+  function highlightOption(index: number) {
+    setHighlightedValue(options[index]?.value ?? null);
+  }
 
   function show(index?: number) {
     if (disabled) return;
     search.current = '';
-    const selectedIndex = options.findIndex(
-      (option) => option.value === value && !option.disabled,
-    );
-    setHighlight(
-      index ?? (selectedIndex >= 0 ? selectedIndex : (enabled[0] ?? -1)),
-    );
+    highlightOption(index ?? fallback);
     setOpen(true);
   }
   function choose(index: number) {
@@ -76,7 +89,7 @@ export default function Select({
       return;
     }
     const index = enabled.indexOf(highlight);
-    setHighlight(
+    highlightOption(
       enabled[(index + direction + enabled.length) % enabled.length] ?? -1,
     );
     search.current = '';
@@ -98,7 +111,7 @@ export default function Select({
       );
     }
     if (next !== undefined) {
-      setHighlight(next);
+      highlightOption(next);
       setOpen(true);
     }
   }
@@ -271,7 +284,7 @@ export default function Select({
               tabIndex={-1}
               onMouseDown={(event) => event.preventDefault()}
               onMouseMove={() => {
-                if (!option.disabled) setHighlight(index);
+                if (!option.disabled) setHighlightedValue(option.value);
               }}
               onClick={() => choose(index)}
               onKeyDown={(event) => {

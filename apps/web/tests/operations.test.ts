@@ -36,6 +36,40 @@ describe('C2 dashboard writes', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['{"detail":"history_unavailable"}', 503],
+    ['<html>Proxy error</html>', 503],
+    ['{"detail":{"code":"coordinator_unavailable"}}', 503],
+    ['{"detail":"coordinator_unavailable"}', 502],
+  ])(
+    'keeps unrecognized admission errors opaque (%s, %i)',
+    async (body, status) => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn<typeof globalThis.fetch>()
+          .mockResolvedValue(new Response(body, { status })),
+      );
+      await expect(
+        startOperation(input, new AbortController().signal),
+      ).rejects.toMatchObject({ status, code: '' });
+    },
+  );
+
+  it('does not classify a status check as an admission refusal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(
+          Response.json({ detail: 'coordinator_unavailable' }, { status: 503 }),
+        ),
+    );
+    await expect(
+      getOperation(runId, null, new AbortController().signal),
+    ).rejects.toMatchObject({ status: 503, code: '' });
+  });
+
   it('verifies the acknowledged source before trusting a reuse submission', async () => {
     const body = {
       dataset_id: 'browser-test',

@@ -4,6 +4,7 @@ import { ApiError } from '@/api/benchmarks';
 import {
   isOperationTerminal,
   isRunId,
+  operationAdmissionUnavailable,
   startOperation,
   type OperationMode,
   type OperationRequest,
@@ -82,6 +83,10 @@ function rejection(error: unknown) {
       return 'The server denied this request. Check your connection to the local API.';
     case 429:
       return 'The server is limiting requests. Wait before starting again.';
+    case 503:
+      return error.code === operationAdmissionUnavailable
+        ? 'The server could not accept this run. Try again when the local API is ready.'
+        : null;
     default:
       return null;
   }

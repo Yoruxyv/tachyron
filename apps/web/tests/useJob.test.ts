@@ -244,13 +244,20 @@ describe('job lifecycle ownership', () => {
       'tachyron.active.v1',
       JSON.stringify({ id: job().id }),
     );
-    vi.spyOn(api, 'getJob').mockRejectedValue(new api.ApiError('Missing', 404));
+    const poll = vi
+      .spyOn(api, 'getJob')
+      .mockRejectedValue(new api.ApiError('Missing', 404));
     vi.spyOn(api, 'startJob').mockResolvedValue(job('COMPLETED'));
-    const { result } = renderHook(useJob);
+    const first = renderHook(useJob);
     await act(async () => {
       await Promise.resolve();
     });
+    expect(first.result.current.recovering).toBe(false);
+    expect(sessionStorage.getItem('tachyron.active.v1')).toBeNull();
+    first.unmount();
+    const { result } = renderHook(useJob);
     expect(result.current.recovering).toBe(false);
+    expect(poll).toHaveBeenCalledTimes(1);
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('Storage denied');
     });
@@ -261,5 +268,51 @@ describe('job lifecycle ownership', () => {
       'Session recovery is unavailable',
     );
     expect(result.current.job?.state).toBe('COMPLETED');
+  });
+
+  it.each([
+    { id: '10926f59-1b85-43a1-9b3a-88295140f91a' },
+    { key: 'another-submission', request },
+  ])(
+    'preserves newer recovery data when an older poll returns 404 (%j)',
+    async (newer) => {
+      const key = 'tachyron.active.v1';
+      sessionStorage.setItem(key, JSON.stringify({ id: job().id }));
+      let rejectPoll: (error: Error) => void = () => {};
+      vi.spyOn(api, 'getJob').mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectPoll = reject;
+          }),
+      );
+      const { result } = renderHook(useJob);
+      expect(result.current.recovering).toBe(true);
+      sessionStorage.setItem(key, JSON.stringify(newer));
+      await act(async () => {
+        rejectPoll(new api.ApiError('Missing', 404));
+      });
+      expect(result.current.recovering).toBe(false);
+      expect(sessionStorage.getItem(key)).toBe(JSON.stringify(newer));
+    },
+  );
+
+  it('reports a storage error while clearing a missing ID and stops polling', async () => {
+    sessionStorage.setItem(
+      'tachyron.active.v1',
+      JSON.stringify({ id: job().id }),
+    );
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('Storage denied');
+    });
+    vi.spyOn(api, 'getJob').mockRejectedValue(new api.ApiError('Missing', 404));
+    const { result } = renderHook(useJob);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.recovering).toBe(false);
+    expect(result.current.polling).toBe(false);
+    expect(result.current.storageWarning).toBe(
+      'Session recovery is unavailable.',
+    );
   });
 });
