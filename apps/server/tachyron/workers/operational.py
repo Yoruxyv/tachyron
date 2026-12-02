@@ -271,7 +271,9 @@ def run_accounted(
                 pool = ProcessPoolExecutor(
                     max_workers=workers,
                     mp_context=multiprocessing.get_context("spawn"),
-                    initializer=lifetime.enter_context(worker_initializer(initialize)),
+                    initializer=lifetime.enter_context(
+                        worker_initializer(initialize, workers)
+                    ),
                 )
                 check_startup_support(pool)
             started_dispatch = True

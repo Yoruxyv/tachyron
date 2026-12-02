@@ -151,11 +151,13 @@ blocked filesystem operation can delay it indefinitely. Forced controller
 termination can leave a run without a terminal receipt. An incomplete directory
 cannot establish completion.
 
-On Windows, each pool has a private Job Object. Workers enroll before taking
-tasks, and their ordinary child processes inherit that membership. Closing the
-last job handle terminates the enrolled tree, including when the controller is
-forcibly terminated. A host that blocks job enrollment fails the worker
-initializer. [Windows Job Objects](https://learn.microsoft.com/windows/win32/procthread/job-objects)
+On Windows, the controller owns a private Job Object for each worker. Workers
+enroll before taking tasks, and their ordinary child processes inherit that
+membership. Independent jobs let workers enroll even when they already belong
+to different compatible Windows job hierarchies. Closing the last handle to a
+worker's job terminates its enrolled tree, including on forced controller exit.
+A host that blocks job enrollment fails the worker initializer. [Windows Job
+Objects](https://learn.microsoft.com/windows/win32/procthread/job-objects)
 
 On POSIX, each worker creates a private process group and watches the spawn
 controller's liveness sentinel. When that sentinel signals controller exit, the

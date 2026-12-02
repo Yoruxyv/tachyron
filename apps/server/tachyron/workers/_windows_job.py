@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Hans Valerie
-"""Non-inherited Windows job handles for one worker pool at a time."""
+"""Non-inherited Windows job handles for individual workers."""
 
 import ctypes
 import sys

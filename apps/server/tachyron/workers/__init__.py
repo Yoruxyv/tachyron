@@ -104,7 +104,7 @@ def _execute(
         try:
             with defer_startup_interrupt():
                 initialize = lifetime.enter_context(
-                    worker_initializer(_initialize_worker)
+                    worker_initializer(_initialize_worker, workers)
                 )
                 pool = ProcessPoolExecutor(
                     max_workers=workers,

@@ -4,6 +4,7 @@
 import json
 import multiprocessing
 import os
+import sys
 from collections.abc import Callable
 from functools import partial
 from multiprocessing.process import BaseProcess
@@ -26,6 +27,11 @@ from tachyron.processing import (
 )
 from tachyron.workers import operational
 from tachyron.workers._lifetime import worker_initializer
+
+if sys.platform == "win32":
+    from multiprocessing.synchronize import Semaphore
+
+    from tachyron.workers._windows_job import join_worker_job, worker_job
 
 
 def _process_with_descendant(
@@ -181,7 +187,7 @@ def _delay_enrollment(
 
 def _start_unenrolled_worker(ready: Event, release: Event) -> None:
     context = multiprocessing.get_context("spawn")
-    with worker_initializer(partial(sleep, 25)) as initialize:
+    with worker_initializer(partial(sleep, 25), 1) as initialize:
         worker = context.Process(
             target=_delay_enrollment, args=(ready, release, initialize)
         )
@@ -219,3 +225,40 @@ def test_worker_exits_if_controller_dies_before_enrollment() -> None:
             if _live(worker):
                 worker.kill()
         _wait_for_exit(owned)
+
+
+if sys.platform == "win32":
+
+    def _hold_enrolled(ready: Semaphore) -> None:
+        ready.release()
+        sleep(30)
+
+    def _initialize_in_job(parent_job: str, initialize: Callable[[], None]) -> None:
+        join_worker_job(parent_job)
+        initialize()
+
+    @pytest.mark.spawn
+    def test_windows_workers_can_enroll_from_different_job_hierarchies() -> None:
+        context = multiprocessing.get_context("spawn")
+        ready = context.Semaphore(0)
+        children: list[BaseProcess] = []
+        with worker_job() as first, worker_job() as second:
+            try:
+                with worker_initializer(
+                    partial(_hold_enrolled, ready), 2
+                ) as initialize:
+                    for parent_job in (first, second):
+                        child = context.Process(
+                            target=_initialize_in_job, args=(parent_job, initialize)
+                        )
+                        children.append(child)
+                        child.start()
+                        assert ready.acquire(timeout=10)
+                    assert all(child.is_alive() for child in children)
+                # Closing the worker jobs must kill both while the parent jobs stay open.
+                for child in children:
+                    child.join(8)
+                    assert not child.is_alive()
+            finally:
+                for child in children:
+                    _stop_probe(child)
