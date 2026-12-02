@@ -185,7 +185,7 @@ def _measure(
     return result, perf_counter() - start, resources
 
 
-def _trials(
+def _measure_candidate_block(
     manifest: DatasetManifest,
     entries: tuple[ManifestEntry, ...],
     directory: Path,
@@ -196,6 +196,7 @@ def _trials(
     pixels: int,
     previous: tuple[Trial, ...] = (),
 ) -> tuple[tuple[Trial, ...], str | None, str | None]:
+    """Measure one worker count and retain evidence through its first stop."""
     schedule = candidate_schedule((candidate,), policy)
     trials: list[Trial] = list(previous)
     for workers, size, repetition in schedule:
@@ -283,7 +284,7 @@ def _progressive_trials(
         if costs and perf_counter() + max(costs) > control.deadline:
             return trials, "trial_time_budget", None
         start = perf_counter()
-        trials, reason, unconfirmed = _trials(
+        trials, reason, unconfirmed = _measure_candidate_block(
             manifest,
             entries,
             directory,
@@ -323,6 +324,38 @@ def _progressive_trials(
     return trials, None, None
 
 
+def _trial_admission_reason(
+    directory: Path,
+    config: TransformConfig,
+    policy: CalibrationPolicy,
+    control: _Control,
+    resources: Resources,
+    sample_stop: str | None,
+) -> str | None:
+    """Resolve sampling, worker and disk constraints before measuring trials."""
+    if policy.fallback_workers not in resources.candidates and not control.cancelled():
+        return "fallback_resource_limit"
+    if len(resources.candidates) < 2:
+        return sample_stop or "single_feasible_candidate"
+    if sample_stop is not None:
+        return sample_stop
+    required = (
+        2
+        * config.width
+        * config.height
+        * policy.sample_files
+        * policy.repetitions
+        * len(resources.candidates)
+        * 2
+        + 64 * 1024**2
+    )
+    return (
+        "calibration_disk_budget"
+        if shutil.disk_usage(directory).free < required
+        else None
+    )
+
+
 def _calibrate(
     manifest: DatasetManifest,
     directory: Path,
@@ -331,6 +364,7 @@ def _calibrate(
     control: _Control,
     setup_seconds: float,
 ) -> Calibration:
+    """Profile the workload, measure admitted samples and retain the decision evidence."""
     start = perf_counter()
     budget = trial_image_budget(len(manifest.entries), policy)
     minimum_images = (
@@ -359,33 +393,18 @@ def _calibrate(
     trials: tuple[Trial, ...] = ()
     unconfirmed_trial = None
     trial_seconds = 0.0
-    if policy.fallback_workers not in resources.candidates and not control.cancelled():
-        reason = "fallback_resource_limit"
-    elif len(resources.candidates) < 2:
-        reason = reason or "single_feasible_candidate"
+    reason = _trial_admission_reason(
+        directory, config, policy, control, resources, reason
+    )
     if reason is None:
-        required = (
-            2
-            * config.width
-            * config.height
-            * policy.sample_files
-            * policy.repetitions
-            * len(resources.candidates)
-            * 2
-            + 64 * 1024**2
+        trial_start = perf_counter()
+        trials, reason, unconfirmed_trial = _progressive_trials(
+            manifest, entries, directory, config, policy, control, resources, pixels
         )
-        if shutil.disk_usage(directory).free < required:
-            reason = "calibration_disk_budget"
-        else:
-            trial_start = perf_counter()
-            trials, reason, unconfirmed_trial = _progressive_trials(
-                manifest, entries, directory, config, policy, control, resources, pixels
-            )
-            trial_seconds = perf_counter() - trial_start
+        trial_seconds = perf_counter() - trial_start
     elapsed = perf_counter() - start
-    selection = (
-        Selection("INCONCLUSIVE", policy.fallback_workers, reason or "cancelled")
-        if reason
+    if (
+        reason
         not in {
             None,
             "trial_work_budget",
@@ -394,7 +413,12 @@ def _calibrate(
             "calibration_stopped",
         }
         or control.requested
-        else select_supported_workers(
+    ):
+        selection = Selection(
+            "INCONCLUSIVE", policy.fallback_workers, reason or "cancelled"
+        )
+    else:
+        selection = select_supported_workers(
             trials,
             len(manifest.entries),
             resources.candidates,
@@ -402,7 +426,6 @@ def _calibrate(
             elapsed,
             setup_seconds,
         )
-    )
     fatal = (
         reason
         if reason
@@ -538,7 +561,7 @@ def _interrupted_calibration(
     )
 
 
-def _measure_final(
+def _measure_full_workload(
     manifest: DatasetManifest,
     directory: Path,
     config: TransformConfig,
@@ -605,6 +628,39 @@ def _run_adaptive_manifest(
         },
     }
     publish_bytes(directory, "adaptive-admission.json", encode(admission))
+    evidence = _run_calibration_and_execution(
+        manifest, directory, config, policy, cancelled=cancelled, start=start, live=live
+    )
+    return _publish_adaptive_result(
+        directory, calibration_id, manifest.sha256, evidence, start
+    )
+
+
+@dataclass(frozen=True)
+class _AdaptiveEvidence:
+    """Calibration and workload observations consumed by terminal publication."""
+
+    state: ExecutionState
+    calibration: Calibration
+    execution: ExecutionResult | None
+    resources_before_execution: Resources | None
+    setup_seconds: float
+    execution_seconds: float
+    execution_resources: Telemetry | None
+
+
+def _run_calibration_and_execution(
+    manifest: DatasetManifest,
+    directory: Path,
+    config: TransformConfig,
+    policy: CalibrationPolicy,
+    *,
+    cancelled: Callable[[], bool] | None,
+    start: float,
+    live: LiveTelemetry | None,
+) -> _AdaptiveEvidence:
+    """Own the two execution phases and reconcile interruptions before publication."""
+    limits = manifest.limits
     execution = None
     execution_seconds = 0.0
     full_resources = None
@@ -639,7 +695,7 @@ def _run_adaptive_manifest(
         calibration = _revalidate_selection(
             calibration, full_resources, policy, control
         )
-        execution, execution_seconds, execution_resources = _measure_final(
+        execution, execution_seconds, execution_resources = _measure_full_workload(
             manifest,
             directory,
             config,
@@ -658,7 +714,7 @@ def _run_adaptive_manifest(
             setup_seconds,
         )
         if not (directory / "execution").exists():
-            execution, execution_seconds, execution_resources = _measure_final(
+            execution, execution_seconds, execution_resources = _measure_full_workload(
                 manifest,
                 directory,
                 config,
@@ -681,20 +737,40 @@ def _run_adaptive_manifest(
         control.requested or (execution and execution.cancel_requested)
     ):
         live.request_cancel()
+    return _AdaptiveEvidence(
+        state,
+        calibration,
+        execution,
+        full_resources,
+        setup_seconds,
+        execution_seconds,
+        execution_resources,
+    )
+
+
+def _publish_adaptive_result(
+    directory: Path,
+    calibration_id: str,
+    manifest_sha256: str,
+    evidence: _AdaptiveEvidence,
+    start: float,
+) -> AdaptiveResult:
+    """Commit the primary receipt, then its hash-linked publication timing."""
+    execution = evidence.execution
     report: dict[str, object] = {
         "schema_version": 1,
         "mode": ADAPTIVE_MODE,
         "calibration_id": calibration_id,
-        "manifest_sha256": manifest.sha256,
-        "state": state,
-        "calibration": asdict(calibration),
-        "resources_before_execution": asdict(full_resources)
-        if full_resources
+        "manifest_sha256": manifest_sha256,
+        "state": evidence.state,
+        "calibration": asdict(evidence.calibration),
+        "resources_before_execution": asdict(evidence.resources_before_execution)
+        if evidence.resources_before_execution
         else None,
-        "setup_seconds": setup_seconds,
-        "execution_seconds": execution_seconds,
-        "execution_resources": asdict(execution_resources)
-        if execution_resources
+        "setup_seconds": evidence.setup_seconds,
+        "execution_seconds": evidence.execution_seconds,
+        "execution_resources": asdict(evidence.execution_resources)
+        if evidence.execution_resources
         else None,
         "elapsed_before_publication_seconds": perf_counter() - start,
         "execution_id": execution.execution_id if execution else None,
@@ -710,5 +786,9 @@ def _run_adaptive_manifest(
     }
     publish_bytes(directory, "timing.json", encode(timing))
     return AdaptiveResult(
-        calibration_id, state, calibration, execution, perf_counter() - start
+        calibration_id,
+        evidence.state,
+        evidence.calibration,
+        execution,
+        perf_counter() - start,
     )

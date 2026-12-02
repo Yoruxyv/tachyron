@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Hans Valerie
 """Operational integration with synthetic clocks, plus separate real spawn coverage."""
 
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -404,23 +405,100 @@ def test_invalid_adaptive_timing_preserves_inspection_and_reuse_errors(
     )
 
 
-def test_final_publication_failure_remains_unconfirmed(
+def test_adaptive_publication_retains_distinct_timing_boundaries(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    costs = {"adaptive-admission.json": 1, "adaptive.json": 2, "timing.json": 4}
+    written: list[str] = []
+    publish = adaptive.publish_bytes
+
+    def time_publication(directory: Path, name: str, data: bytes) -> None:
+        publish(directory, name, data)
+        written.append(name)
+        controlled.now += costs[name]
+
+    monkeypatch.setattr(adaptive, "publish_bytes", time_publication)
+    root = make_manifest(tmp_path / "input").root
+    output = tmp_path / "output"
+    result = run_adaptive(root, output, TransformConfig(2, 2))
+    assert written == ["adaptive-admission.json", "adaptive.json", "timing.json"]
+    report = inspect_adaptive(output)
+    assert report["state"] == result.state == "COMPLETED"
+    assert report["setup_seconds"] == 1
+    assert report["elapsed_before_publication_seconds"] == pytest.approx(1.35)
+    timing = cast("dict[str, object]", report["timing"])
+    assert (
+        timing["report_sha256"]
+        == hashlib.sha256((output / "adaptive.json").read_bytes()).hexdigest()
+    )
+    assert timing["through_result_publication_seconds"] == pytest.approx(3.35)
+    assert result.total_seconds == pytest.approx(7.35)
+
+
+@pytest.mark.parametrize("missing", ["adaptive.json", "timing.json"])
+def test_final_publication_failure_remains_unconfirmed(
+    tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
     manifest = make_manifest(tmp_path / "input")
     publish = adaptive.publish_bytes
 
-    def fail_footer(directory: Path, name: str, data: bytes) -> None:
-        if name == "timing.json":
+    def fail_publication(directory: Path, name: str, data: bytes) -> None:
+        if name == missing:
             raise OSError("private storage failure")
         publish(directory, name, data)
 
-    monkeypatch.setattr(adaptive, "publish_bytes", fail_footer)
+    monkeypatch.setattr(adaptive, "publish_bytes", fail_publication)
     with pytest.raises(OSError, match="private storage"):
         run_adaptive(manifest.root, tmp_path / "output", TransformConfig(2, 2))
     loaded = inspect_adaptive(tmp_path / "output")
     assert loaded["state"] == "UNCONFIRMED"
-    assert loaded["recorded_state"] == "COMPLETED"
+    if missing == "timing.json":
+        assert loaded["recorded_state"] == "COMPLETED"
+        assert loaded["timing"] is None
+    else:
+        assert "recorded_state" not in loaded
+
+
+@pytest.mark.parametrize("execution_started", [False, True])
+def test_interrupt_at_final_execution_boundary_preserves_partial_evidence(
+    tmp_path: Path,
+    controlled: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+    execution_started: bool,
+) -> None:
+    root = make_manifest(tmp_path / "input").root
+    output = tmp_path / "output"
+    measure = adaptive._measure
+    calls = 0
+
+    def interrupt_once(
+        manifest: DatasetManifest,
+        directory: Path,
+        config: TransformConfig,
+        workers: int,
+        stop: Callable[[], bool],
+    ) -> tuple[ExecutionResult, float, Telemetry]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            if execution_started:
+                directory.mkdir()
+            raise KeyboardInterrupt
+        assert stop()
+        return measure(manifest, directory, config, workers, stop)
+
+    monkeypatch.setattr(adaptive, "_measure", interrupt_once)
+    result = run_adaptive(root, output, TransformConfig(2, 2))
+    assert inspect_adaptive(output)["state"] == result.state
+    if execution_started:
+        assert calls == 1
+        assert result.state == "UNCONFIRMED"
+        assert result.execution is None
+    else:
+        assert calls == 2
+        assert result.state == "CANCELLED"
+        assert result.execution is not None
+        assert result.execution.counts["not_started"] == 3
 
 
 def test_unconfirmed_trial_preserves_prior_measurements_and_stops(
