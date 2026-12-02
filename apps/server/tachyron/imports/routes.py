@@ -3,7 +3,6 @@
 
 import asyncio
 import re
-import sqlite3
 from collections.abc import AsyncIterator
 from dataclasses import asdict
 from functools import partial
@@ -15,9 +14,10 @@ from fastapi import APIRouter, Header, Request, Response
 from python_multipart.multipart import parse_options_header
 from starlette.requests import ClientDisconnect
 
-from tachyron._owned_thread import owned_thread, raise_cancellation
+from tachyron._owned_thread import owned_thread
 from tachyron.imports.models import METADATA_BYTES, DatasetImportError, Operation
 from tachyron.imports.service import Session
+from tachyron.jobs.coordinator import Coordinator
 from tachyron.jobs.routes import Manager
 
 router = APIRouter(prefix="/api/dataset-imports")
@@ -45,7 +45,9 @@ async def upload(
     """Receive one exact workload; disconnect before EOF fails, after EOF continues."""
     identifier, boundary = upload_identity(request, idempotency_key, metadata_digest)
     response.headers["Location"] = f"/api/dataset-imports/{identifier}"
-    previous = manager.catalog.replay(identifier, metadata_digest)
+    previous = await owned_thread(
+        partial(manager.catalog.replay, identifier, metadata_digest)
+    )
     if previous is not None:
         return previous
     return await receive_import(
@@ -86,6 +88,7 @@ async def receive_import(
 ) -> Operation:
     """Keep one request's owner through allocation, terminal transition and cleanup."""
     session: Session | None = None
+    failure: DatasetImportError | None = None
     cancellation: asyncio.CancelledError | None = None
 
     def allocate() -> Session | Operation:
@@ -94,12 +97,6 @@ async def receive_import(
         if isinstance(owner, Session):
             session = owner
         return owner
-
-    def close(owner: Session) -> None:
-        try:
-            owner.close()
-        finally:
-            manager.release_import(owner)
 
     try:
         owner = await owned_thread(allocate)
@@ -120,28 +117,52 @@ async def receive_import(
             else "upload_timeout",
             408,
         )
-        if session is not None:
-            manager.catalog.finish(identifier, failure.code)
         raise failure from error
     except DatasetImportError as error:
-        if session is not None:
-            manager.catalog.finish(identifier, error.code, error.index)
+        failure = error
         raise
     except (EOFError, OSError, ValueError) as error:
-        if session is not None:
-            manager.catalog.finish(identifier, "worker_unavailable")
-        raise DatasetImportError("worker_unavailable", 503) from error
+        failure = DatasetImportError("worker_unavailable", 503)
+        raise failure from error
     except asyncio.CancelledError as interrupted:
         cancellation = interrupted
-        if session is not None:
-            try:
-                manager.catalog.finish(identifier, "server_interrupted")
-            except (sqlite3.Error, OSError, ValueError) as failure:
-                raise_cancellation(interrupted, failure)
+        failure = DatasetImportError("server_interrupted")
         raise
     finally:
         if session is not None:
-            await owned_thread(partial(close, session), cancellation=cancellation)
+            await finish_import(manager, session, failure, cancellation)
+
+
+async def finish_import(
+    manager: Coordinator,
+    session: Session,
+    failure: DatasetImportError | None,
+    cancellation: asyncio.CancelledError | None,
+) -> None:
+    """Settle the receipt before stopping the helper and releasing admission."""
+
+    def close() -> None:
+        try:
+            session.close()
+        finally:
+            manager.release_import(session)
+
+    try:
+        if failure is not None:
+            await owned_thread(
+                partial(
+                    session.catalog.finish,
+                    session.identifier,
+                    failure.code,
+                    failure.index,
+                ),
+                cancellation=cancellation,
+            )
+    except asyncio.CancelledError as interrupted:
+        cancellation = interrupted
+        raise
+    finally:
+        await owned_thread(close, cancellation=cancellation)
 
 
 @router.get("/{operation_id}")

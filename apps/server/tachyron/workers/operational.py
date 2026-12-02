@@ -4,7 +4,13 @@
 import hashlib
 import multiprocessing
 from collections.abc import Callable
-from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    CancelledError,
+    Future,
+    ProcessPoolExecutor,
+    wait,
+)
 from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import partial
@@ -40,6 +46,10 @@ class PoolAccounting:
     not_started: frozenset[int]
     cancel_requested: bool
     error_code: str | None
+
+
+class _PoolExchangeError(WorkerExecutionError):
+    """Submission or waiting failed before the controller could collect results."""
 
 
 class _Collection:
@@ -87,13 +97,14 @@ class _Collection:
             self.config,
             self.manifest.limits,
         )
-        if self.telemetry is None:
-            return pool.submit(process_image, *inputs)
         try:
+            if self.telemetry is None:
+                return pool.submit(process_image, *inputs)
             future = pool.submit(execute_observed_task, process_image, index, *inputs)
-        except (OSError, RuntimeError, ValueError):
-            self.telemetry.task("submission_unknown", index)
-            raise
+        except (OSError, RuntimeError, ValueError) as error:
+            if self.telemetry is not None:
+                self.telemetry.task("submission_unknown", index)
+            raise _PoolExchangeError("Worker submission is unconfirmed") from error
         self.telemetry.task("task_submitted", index)
         return future
 
@@ -108,39 +119,46 @@ class _Collection:
 
     def collect(self) -> None:
         """Acknowledge results without inferring task startup from submission."""
-        done, _ = wait(self.pending, timeout=0.1, return_when=FIRST_COMPLETED)
+        try:
+            done, _ = wait(self.pending, timeout=0.1, return_when=FIRST_COMPLETED)
+        except (OSError, RuntimeError, ValueError) as error:
+            raise _PoolExchangeError("Worker result wait failed") from error
         if self.telemetry is not None:
             self.telemetry.drain()
         for future in sorted(done, key=self.pending.__getitem__):
             index = self.pending.pop(future)
             try:
-                failure = future.exception()
-                if failure is not None:
-                    raise WorkerExecutionError("Worker task failed") from failure
-                received = future.result()
-                observation = (
-                    received if isinstance(received, ObservedOutcome) else None
-                )
-                outcome = (
-                    received.outcome
-                    if isinstance(received, ObservedOutcome)
-                    else received
-                )
-                expected = self.manifest.entries[index].relative_path
-                name = hashlib.sha256(expected.encode()).hexdigest() + ".png"
-                if (
-                    not isinstance(outcome, ImageOutcome)
-                    or outcome.relative_path != expected
-                    or (outcome.output_name is None) == (outcome.error_code is None)
-                    or (outcome.output_name is not None and outcome.output_name != name)
-                ):
-                    raise WorkerExecutionError("Worker outcome identity is invalid")
-            except BaseException as error:
-                if isinstance(error, KeyboardInterrupt):
-                    raise
+                outcome, observation = self._receive(future, index)
+            except WorkerExecutionError:
                 self.error_code = self.error_code or "worker_failure"
                 continue
             self._acknowledge(index, outcome, observation)
+
+    def _receive(
+        self, future: Future[ImageOutcome | ObservedOutcome], index: int
+    ) -> tuple[ImageOutcome, ObservedOutcome | None]:
+        """Read and validate one reply before it can enter the controller's ledger."""
+        try:
+            failure = future.exception()
+        except CancelledError as error:
+            raise WorkerExecutionError("Worker result was unavailable") from error
+        if failure is not None:
+            raise WorkerExecutionError("Worker task failed") from failure
+        received = future.result()
+        observation = received if isinstance(received, ObservedOutcome) else None
+        outcome = (
+            received.outcome if isinstance(received, ObservedOutcome) else received
+        )
+        expected = self.manifest.entries[index].relative_path
+        name = hashlib.sha256(expected.encode()).hexdigest() + ".png"
+        if (
+            not isinstance(outcome, ImageOutcome)
+            or outcome.relative_path != expected
+            or (outcome.output_name is None) == (outcome.error_code is None)
+            or (outcome.output_name is not None and outcome.output_name != name)
+        ):
+            raise WorkerExecutionError("Worker outcome identity is invalid")
+        return outcome, observation
 
     def _acknowledge(
         self, index: int, outcome: ImageOutcome, observation: ObservedOutcome | None
@@ -189,7 +207,7 @@ class _Collection:
                     break
             except KeyboardInterrupt:
                 self.request_cancel()
-            except (OSError, RuntimeError, ValueError):
+            except _PoolExchangeError:
                 self.error_code = self.error_code or "worker_failure"
                 self.cancel_pending()
                 break
@@ -230,7 +248,7 @@ def run_accounted(
         Running tasks drain on cancellation; submitted work is not observed startup.
 
     Raises:
-        WorkerExecutionError: Shutdown failed; no terminal execution is confirmed.
+        WorkerExecutionError: Controller or shutdown failed; terminal execution is unconfirmed.
     """
     if type(workers) is not int or workers not in (1, 2, 4, 8):
         raise ValueError("Worker count must be 1, 2, 4 or 8")
@@ -260,7 +278,13 @@ def run_accounted(
             state.execute(pool, 2 * workers, cancelled)
         except KeyboardInterrupt:
             state.request_cancel()
-        except (OSError, RuntimeError, ValueError):
+        except Exception as error:
+            if started_dispatch:
+                raise WorkerExecutionError(
+                    "Operational controller failed; inspect partial receipts"
+                ) from error
+            if not isinstance(error, (OSError, RuntimeError, ValueError)):
+                raise
             state.error_code = state.error_code or "worker_failure"
         finally:
             processes = (

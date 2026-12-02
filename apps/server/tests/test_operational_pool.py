@@ -3,6 +3,7 @@
 
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 from threading import Event
 from typing import Literal
@@ -168,15 +169,17 @@ def test_shutdown_failure_prevents_terminal_receipt(
 ) -> None:
     manifest = make_manifest(tmp_path / "inputs")
     pool = ControlledPool()
+    failure = OSError("private shutdown failure")
     monkeypatch.setattr(operational, "ProcessPoolExecutor", Mock(return_value=pool))
     monkeypatch.setattr(operational, "wait", pool.complete)
     monkeypatch.setattr(
         operational,
         "_shutdown_pool",
-        Mock(side_effect=OSError("private shutdown failure")),
+        Mock(side_effect=failure),
     )
-    with pytest.raises(WorkerExecutionError, match="unconfirmed"):
+    with pytest.raises(WorkerExecutionError, match="unconfirmed") as caught:
         run_local(manifest.root, tmp_path / "output", TransformConfig(2, 2), 1)
+    assert caught.value.__cause__ is failure
     assert not (tmp_path / "output" / "execution.json").exists()
     assert inspect_execution(tmp_path / "output").state == "UNCONFIRMED"
 
@@ -256,6 +259,82 @@ def test_collection_failure_drains_but_does_not_infer_acknowledgements(
     assert len(list((tmp_path / "output").glob("*.png"))) == 2
     assert pool.closed
     assert inspect_execution(tmp_path / "output") == result
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [OSError("child failed"), BrokenProcessPool(), KeyboardInterrupt(), None],
+    ids=["child-error", "broken-pool", "child-interrupt", "invalid-outcome"],
+)
+def test_child_failure_keeps_received_results_and_unknown_dispatched_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException | None
+) -> None:
+    manifest = make_manifest(tmp_path / "inputs")
+    pool = ControlledPool()
+    monkeypatch.setattr(operational, "ProcessPoolExecutor", Mock(return_value=pool))
+
+    def complete(
+        pending: Iterable[Future[ImageOutcome]],
+        *,
+        timeout: float,
+        return_when: Literal["FIRST_COMPLETED"],
+    ) -> tuple[set[Future[ImageOutcome]], set[Future[ImageOutcome]]]:
+        first, second, third = pending
+        if failure is None:
+            first.set_result(ImageOutcome("unmatched.png", error_code="invalid_image"))
+        else:
+            first.set_exception(failure)
+        second.set_result(pool.calls[second]())
+        return {first, second}, {third}
+
+    monkeypatch.setattr(operational, "wait", complete)
+    output = tmp_path / "output"
+    result = run_local(manifest.root, output, TransformConfig(2, 2), 2)
+    assert result.error_code == "worker_failure"
+    assert not result.cancel_requested
+    assert [item.state for item in result.items] == [
+        "UNKNOWN",
+        "SUCCEEDED",
+        "NOT_STARTED",
+    ]
+    assert pool.closed
+    assert inspect_execution(output) == result
+
+
+def test_parent_collection_failure_keeps_cause_and_partial_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = make_manifest(tmp_path / "inputs")
+    pool = ControlledPool()
+    failure = RuntimeError("parent future access failed")
+    completed = 0
+    monkeypatch.setattr(operational, "ProcessPoolExecutor", Mock(return_value=pool))
+
+    def complete(
+        pending: Iterable[Future[ImageOutcome]],
+        *,
+        timeout: float,
+        return_when: Literal["FIRST_COMPLETED"],
+    ) -> tuple[set[Future[ImageOutcome]], set[Future[ImageOutcome]]]:
+        nonlocal completed
+        done, remaining = pool.complete(
+            pending, timeout=timeout, return_when=return_when
+        )
+        completed += 1
+        if completed == 2:
+            monkeypatch.setattr(next(iter(done)), "result", Mock(side_effect=failure))
+        return done, remaining
+
+    monkeypatch.setattr(operational, "wait", complete)
+    output = tmp_path / "output"
+    with pytest.raises(WorkerExecutionError, match="controller") as caught:
+        run_local(manifest.root, output, TransformConfig(2, 2), 2)
+    assert caught.value.__cause__ is failure
+    assert pool.closed
+    assert not (output / "execution.json").exists()
+    receipt = inspect_execution(output)
+    assert receipt.state == "UNCONFIRMED"
+    assert [item.state for item in receipt.items] == ["SUCCEEDED", "UNKNOWN", "UNKNOWN"]
 
 
 @pytest.mark.parametrize(

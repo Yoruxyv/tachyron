@@ -222,6 +222,95 @@ def request_scope(manager: Coordinator, headers: dict[str, str]) -> Scope:
     }
 
 
+@pytest.mark.parametrize("blocked", ["replay", "finish"])
+def test_blocked_catalog_does_not_block_asgi_or_release_import_early(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    configuration = settings(tmp_path)
+    manager = Coordinator(configuration)
+    manager.start()
+    _, headers, identifier = payload({"a.png": png()})
+    digest = headers["X-Tachyron-Metadata-SHA256"]
+    entered, release = Event(), Event()
+    replay, finish = Catalog.replay, Catalog.finish
+
+    def hold_replay(catalog: Catalog, key: str, value: str) -> Operation | None:
+        with catalog.transaction():
+            entered.set()
+            assert release.wait(5), "event loop did not resume during replay"
+            return replay(catalog, key, value)
+
+    def hold_finish(
+        catalog: Catalog, key: str, code: str, index: int | None = None
+    ) -> Operation | None:
+        with catalog.transaction():
+            entered.set()
+            assert release.wait(5), "event loop did not resume during finalization"
+            return finish(catalog, key, code, index)
+
+    if blocked == "replay":
+        manager.catalog.create(identifier, digest)
+        manager.catalog.finish(identifier, "upload_interrupted")
+        monkeypatch.setattr(Catalog, "replay", hold_replay)
+    else:
+        monkeypatch.setattr(Catalog, "finish", hold_finish)
+
+    async def connected() -> None:
+        app = create_app(configuration)
+        responses: list[Message] = []
+
+        async def disconnected() -> Message:
+            assert blocked == "finish", "an idempotent replay must not read the body"
+            return {"type": "http.disconnect"}
+
+        async def capture(message: Message) -> None:
+            responses.append(message)
+
+        task = asyncio.create_task(
+            app(request_scope(manager, headers), disconnected, capture)
+        )
+        try:
+            assert await asyncio.to_thread(entered.wait, 10)
+            health = request_scope(manager, {})
+            health.update(method="GET", path="/health", raw_path=b"/health")
+            await app(health, disconnected, capture)
+            assert [
+                message["status"]
+                for message in responses
+                if message["type"] == "http.response.start"
+            ] == [200]
+            assert not task.done()
+            if blocked == "finish":
+                task.cancel("cancel during receipt write")
+                await asyncio.sleep(0)
+                assert manager.import_session is not None
+                assert not task.done()
+        finally:
+            release.set()
+        if blocked == "finish":
+            with pytest.raises(
+                asyncio.CancelledError, match="cancel during receipt write"
+            ):
+                await task
+        else:
+            await task
+            assert [
+                message["status"]
+                for message in responses
+                if message["type"] == "http.response.start"
+            ] == [200, 200]
+
+    try:
+        asyncio.run(connected())
+        assert manager.import_session is None
+        receipt = manager.catalog.get(identifier)
+        assert receipt.state == "FAILED"
+        assert receipt.error_code == "upload_interrupted"
+        assert replay(manager.catalog, identifier, digest) == receipt
+    finally:
+        manager.close()
+
+
 @pytest.mark.parametrize(
     ("published", "receipt_fails"), [(False, False), (True, False), (False, True)]
 )
@@ -250,8 +339,11 @@ def test_asgi_cancellation_survives_import_cleanup_failure(
 
     if receipt_fails:
 
-        def fail_finish(_catalog: Catalog, _identifier: str, code: str) -> None:
+        def fail_finish(
+            _catalog: Catalog, _identifier: str, code: str, index: int | None = None
+        ) -> None:
             assert code == "server_interrupted"
+            assert index is None
             raise receipt_failure
 
         monkeypatch.setattr(Catalog, "finish", fail_finish)
