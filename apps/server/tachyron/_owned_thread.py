@@ -38,12 +38,11 @@ async def owned_thread(
             # Waiting for completion does not cancel the thread or deliver its error.
             await asyncio.wait((completion,))
         except asyncio.CancelledError as interrupted:
-            if cancellation is None:
-                cancellation = interrupted
+            cancellation = interrupted if cancellation is None else cancellation
+
     if cancellation is None:
         return completion.result()
-    if not completion.cancelled():
-        failure = completion.exception()
-        if failure is not None:
-            raise_cancellation(cancellation, failure)
-    raise cancellation
+    failure = None if completion.cancelled() else completion.exception()
+    if failure is None:
+        raise cancellation
+    raise_cancellation(cancellation, failure)
