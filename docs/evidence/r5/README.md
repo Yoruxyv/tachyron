@@ -30,15 +30,17 @@ All devices reported Windows 11 on x86-64. The core counts, affinity, RAM and ge
 
 ## 3. Performance and resource use
 
+The device labels in the figures match the hardware in this table. CPU families are shown where an exact model was unavailable. See the [full device specifications](#2-device-specifications) for the original CPU identifiers, affinity and Windows build information.
+
 Fastest means the lowest observed average batch time among the five tested configurations. The last column shows the percent change in mean time when going from four to eight workers. Negative values indicate a reduction.
 
-| Device   | Fastest observed count | Mean ± SD (s) | Throughput (images/s) | Sequential-relative speedup | 4 → 8 worker time change |
-| -------- | ---------------------: | ------------: | --------------------: | --------------------------: | -----------------------: |
-| Device A |                      8 | 1.121 ± 0.040 |                  85.7 |                       2.86× |                   -13.9% |
-| Device B |                      8 | 0.799 ± 0.033 |                 120.3 |                       2.31× |                    -3.8% |
-| Device C |                      8 | 0.606 ± 0.022 |                 158.5 |                       3.98× |                   -16.3% |
-| Device D |                      4 | 0.969 ± 0.078 |                  99.5 |                       1.61× |                   +48.8% |
-| Device E |                      4 | 1.711 ± 1.099 |                  68.2 |                       2.54× |                   +35.1% |
+| Device   | CPU                       | Cores / threads | RAM (GiB) | Fastest observed count | Mean ± SD (s) | Throughput (images/s) | Sequential-relative speedup | 4 → 8 worker time change |
+| -------- | ------------------------- | --------------: | --------: | ---------------------: | ------------: | --------------------: | --------------------------: | -----------------------: |
+| Device A | AMD Family 25, Model 68   |          8 / 16 |     15.82 |                      8 | 1.121 ± 0.040 |                  85.7 |                       2.86× |                   -13.9% |
+| Device B | Intel Core i5-13420H      |          8 / 12 |      7.71 |                      8 | 0.799 ± 0.033 |                 120.3 |                       2.31× |                    -3.8% |
+| Device C | Intel Core i7-12700H      |         14 / 20 |     15.63 |                      8 | 0.606 ± 0.022 |                 158.5 |                       3.98× |                   -16.3% |
+| Device D | Intel Family 6, Model 198 |         14 / 14 |     31.70 |                      4 | 0.969 ± 0.078 |                  99.5 |                       1.61× |                   +48.8% |
+| Device E | Intel Family 6, Model 183 |         14 / 20 |     15.63 |                      4 | 1.711 ± 1.099 |                  68.2 |                       2.54× |                   +35.1% |
 
 ![Per-device batch times with five observations and mean plus or minus sample standard deviation](figures/01-batch-time-variability.png)
 
