@@ -742,6 +742,35 @@ def test_reuse_preserves_evidence_and_rechecks_current_boundaries(
         run_reusing_calibration(root, rejected, source)
     admission.write_bytes(original)
 
+    for relative, field, key, value, cause in (
+        (
+            "execution/admission.json",
+            "environment",
+            "python_version",
+            "0.0.0",
+            "Execution runtime contradicts the calibration",
+        ),
+        (
+            "trial-000/admission.json",
+            "config",
+            "width",
+            6,
+            "Execution transform or identity contradicts the calibration",
+        ),
+    ):
+        linked = source / relative
+        original = linked.read_bytes()
+        receipt = json.loads(original)
+        receipt[field][key] = value
+        linked.write_text(json.dumps(receipt), encoding="utf-8")
+        assert inspect_adaptive(source)["state"] == "COMPLETED"
+        with pytest.raises(reuse.CalibrationReuseError) as rejected_link:
+            run_reusing_calibration(root, rejected, source)
+        assert rejected_link.value.code == "calibration_invalid"
+        assert str(rejected_link.value.__cause__) == cause
+        assert not rejected.exists()
+        linked.write_bytes(original)
+
     timing_path = source / "timing.json"
     original = timing_path.read_bytes()
     timing_path.write_text("{}", encoding="utf-8")

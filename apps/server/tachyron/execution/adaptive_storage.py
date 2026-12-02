@@ -2,12 +2,18 @@
 """Fail-closed inspection of adaptive policy and its linked operational evidence."""
 
 import hashlib
-from dataclasses import asdict, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Literal, cast
 from uuid import UUID
 
-from tachyron.benchmarking.exports import _environment, _exact, _number, _telemetry
+from tachyron.benchmarking.evidence import (
+    _environment,
+    _exact,
+    _number,
+    parse_telemetry,
+)
+from tachyron.benchmarking.models import Environment
 from tachyron.execution.calibration import (
     ADAPTIVE_MODE,
     METHOD,
@@ -28,6 +34,7 @@ from tachyron.execution.calibration import (
 from tachyron.execution.resources import Resources
 from tachyron.execution.sampling import ImageProfile, sample_manifest
 from tachyron.execution.storage import (
+    EXECUTION_ADMISSION_FILENAME,
     _array,
     _integer,
     _manifest,
@@ -38,6 +45,10 @@ from tachyron.execution.storage import (
 )
 from tachyron.processing import DatasetManifest, ProcessingError, TransformConfig
 from tachyron.processing.dataset import dataset_root
+
+ADAPTIVE_ADMISSION_FILENAME = "adaptive-admission.json"
+ADAPTIVE_REPORT_FILENAME = "adaptive.json"
+ADAPTIVE_TIMING_FILENAME = "timing.json"
 
 _MEASURED_SELECTION_REASONS = frozenset(
     {
@@ -88,6 +99,33 @@ _SELECTORS = {
     "adaptive-calibration-v4": select_supported_workers,
     ADAPTIVE_MODE: select_supported_workers,
 }
+
+
+@dataclass(frozen=True)
+class CalibrationEvidence:
+    """Decoded evidence behind the worker decision in the primary report."""
+
+    resources: Resources
+    selection: Selection
+    trials: tuple[Trial, ...]
+
+
+@dataclass(frozen=True)
+class AdaptiveReceipt:
+    """Validated receipt with its public inspection document and reuse evidence."""
+
+    calibration_id: str
+    mode: str
+    manifest_sha256: str
+    config: TransformConfig
+    document: dict[str, object]
+    calibration: CalibrationEvidence | None = None
+    execution_id: str | None = None
+    report_sha256: str | None = None
+
+    @property
+    def completed(self) -> bool:
+        return self.document["state"] == "COMPLETED"
 
 
 def _optional_number(value: object) -> float | None:
@@ -248,7 +286,7 @@ def _trials(
                 actual.state,
                 actual.error_code,
                 seconds,
-                _telemetry(item["resources"]),
+                parse_telemetry(item["resources"]),
                 feasible,
                 budget,
             )
@@ -393,12 +431,12 @@ def _progressive_evidence(
         raise ValueError("Invalid pre-calibration work-budget bypass")
 
 
-def _execution_evidence(
+def _verify_full_execution(
     directory: Path,
     data: dict[str, object],
     manifest: DatasetManifest,
     selection: Selection,
-) -> None:
+) -> str | None:
     """Validate the full execution link separately from calibration evidence."""
     state = data["state"]
     full_resources = (
@@ -407,7 +445,7 @@ def _execution_evidence(
         else _resources(data["resources_before_execution"])
     )
     if data["execution_resources"] is not None:
-        _telemetry(data["execution_resources"])
+        parse_telemetry(data["execution_resources"])
     if data["execution_id"] is not None:
         actual = inspect_execution(directory / "execution")
         if (
@@ -424,19 +462,21 @@ def _execution_evidence(
             )
         ):
             raise ValueError("Full execution contradicts adaptive receipt")
-    elif state not in {"FAILED", "UNCONFIRMED"}:
+        return actual.execution_id
+    if state not in {"FAILED", "UNCONFIRMED"}:
         raise ValueError("Missing full execution evidence")
+    return None
 
 
-def _report(
+def _read_adaptive_report(
     directory: Path,
     admission: dict[str, object],
     manifest: DatasetManifest,
     policy: CalibrationPolicy,
-) -> dict[str, object]:
-    progressive = admission["mode"] != "adaptive-calibration-v2"
+) -> tuple[dict[str, object], CalibrationEvidence, str | None]:
+    mode = _string(admission["mode"])
     data = _exact(
-        _read(directory, "adaptive.json"),
+        _read(directory, ADAPTIVE_REPORT_FILENAME),
         {
             "schema_version",
             "mode",
@@ -454,7 +494,7 @@ def _report(
     )
     if (
         _integer(data["schema_version"]) != 1
-        or data["mode"] != admission["mode"]
+        or data["mode"] != mode
         or data["calibration_id"] != admission["calibration_id"]
         or data["manifest_sha256"] != manifest.sha256
     ):
@@ -470,9 +510,7 @@ def _report(
             "elapsed_before_publication_seconds",
         )
     )
-    calibration = _exact(
-        data["calibration"], _CALIBRATION_FIELDS[_string(admission["mode"])]
-    )
+    calibration = _exact(data["calibration"], _CALIBRATION_FIELDS[mode])
     seconds = _number(calibration["seconds"])
     _profiles(calibration, manifest)
     if calibration["error_code"] not in {
@@ -495,10 +533,27 @@ def _report(
         or elapsed + 1e-6 < setup + seconds + execution_seconds
     ):
         raise ValueError("Invalid adaptive accounting")
+    evidence = _validate_calibration_decision(
+        directory, calibration, manifest, policy, mode, seconds, setup
+    )
+    execution_id = _verify_full_execution(directory, data, manifest, evidence.selection)
+    return data, evidence, execution_id
+
+
+def _validate_calibration_decision(
+    directory: Path,
+    calibration: dict[str, object],
+    manifest: DatasetManifest,
+    policy: CalibrationPolicy,
+    mode: str,
+    seconds: float,
+    setup: float,
+) -> CalibrationEvidence:
+    """Reconstruct the decision from the linked trials under its recorded policy."""
     resources = _resources(calibration["resources"])
     selection = _selection(calibration["selection"])
     trials = _trials(directory, calibration, manifest, policy)
-    if progressive:
+    if mode != "adaptive-calibration-v2":
         _progressive_evidence(
             calibration,
             manifest,
@@ -507,7 +562,7 @@ def _report(
             trials,
             seconds,
             selection,
-            _string(admission["mode"]),
+            mode,
         )
     unconfirmed = calibration["unconfirmed_trial"]
     if unconfirmed is not None and (
@@ -518,7 +573,7 @@ def _report(
     if sum(trial.seconds for trial in trials) > seconds + 1e-6:
         raise ValueError("Trial costs exceed calibration duration")
     if selection.reason in _MEASURED_SELECTION_REASONS:
-        selector = _SELECTORS[_string(admission["mode"])]
+        selector = _SELECTORS[mode]
         expected = selector(
             trials, len(manifest.entries), resources.candidates, policy, seconds, setup
         )
@@ -529,16 +584,43 @@ def _report(
         or selection.workers != policy.fallback_workers
     ):
         raise ValueError("Unmeasured policy cannot be selected")
-    _execution_evidence(directory, data, manifest, selection)
-    return data
+    return CalibrationEvidence(resources, selection, trials)
 
 
-def _inspect_adaptive(directory: Path) -> tuple[dict[str, object], dict[str, object]]:
-    """Return the same validated admission and report to both inspection and reuse."""
+def _timing_footer(
+    directory: Path, identifier: str, data: dict[str, object]
+) -> dict[str, object] | None:
+    path = directory / ADAPTIVE_TIMING_FILENAME
+    if not path.exists() and not path.is_symlink():
+        return None
+    timing = _exact(
+        _read(directory, ADAPTIVE_TIMING_FILENAME, 4096),
+        {
+            "schema_version",
+            "mode",
+            "calibration_id",
+            "report_sha256",
+            "through_result_publication_seconds",
+        },
+    )
+    if (
+        _integer(timing["schema_version"]) != 1
+        or timing["mode"] != "adaptive-timing-v1"
+        or timing["calibration_id"] != identifier
+        or timing["report_sha256"] != hashlib.sha256(encode(data)).hexdigest()
+        or _number(timing["through_result_publication_seconds"])
+        < _number(data["elapsed_before_publication_seconds"])
+    ):
+        raise ValueError("Invalid adaptive publication timing")
+    return timing
+
+
+def read_adaptive_receipt(directory: Path) -> AdaptiveReceipt:
+    """Validate the admission, primary report and ordered completion footer."""
     try:
         directory = dataset_root(directory)
         admission = _exact(
-            _read(directory, "adaptive-admission.json"),
+            _read(directory, ADAPTIVE_ADMISSION_FILENAME),
             {
                 "schema_version",
                 "mode",
@@ -557,61 +639,54 @@ def _inspect_adaptive(directory: Path) -> tuple[dict[str, object], dict[str, obj
             or str(UUID(identifier)) != identifier
         ):
             raise ValueError("Invalid adaptive admission")
-        progressive = admission["mode"] != "adaptive-calibration-v2"
+        mode = _string(admission["mode"])
+        progressive = mode != "adaptive-calibration-v2"
         manifest, policy = (
             _manifest(admission),
             _policy(admission["policy"], progressive=progressive),
         )
-        if admission["method"] != _METHODS[_string(admission["mode"])]:
+        if admission["method"] != _METHODS[mode]:
             raise ValueError("Unsupported calibration methodology")
-        config = _exact(admission["config"], {"width", "height", "output_format"})
-        if config["output_format"] != "PNG":
+        config_data = _exact(admission["config"], {"width", "height", "output_format"})
+        if config_data["output_format"] != "PNG":
             raise ValueError("Invalid image configuration")
-        manifest.limits.check_output(
-            TransformConfig(_integer(config["width"]), _integer(config["height"])),
-            len(manifest.entries),
+        config = TransformConfig(
+            _integer(config_data["width"]), _integer(config_data["height"])
         )
-        if (
-            not (directory / "adaptive.json").exists()
-            and not (directory / "adaptive.json").is_symlink()
-        ):
-            return admission, {
-                "mode": admission["mode"],
-                "calibration_id": identifier,
-                "state": "UNCONFIRMED",
-                "manifest_sha256": manifest.sha256,
-            }
-        data = _report(directory, admission, manifest, policy)
-        if (
-            not (directory / "timing.json").exists()
-            and not (directory / "timing.json").is_symlink()
-        ):
-            return admission, {
-                **data,
-                "recorded_state": data["state"],
-                "state": "UNCONFIRMED",
-                "timing": None,
-            }
-        timing = _exact(
-            _read(directory, "timing.json", 4096),
-            {
-                "schema_version",
-                "mode",
-                "calibration_id",
-                "report_sha256",
-                "through_result_publication_seconds",
-            },
+        manifest.limits.check_output(config, len(manifest.entries))
+        path = directory / ADAPTIVE_REPORT_FILENAME
+        if not path.exists() and not path.is_symlink():
+            return AdaptiveReceipt(
+                identifier,
+                mode,
+                manifest.sha256,
+                config,
+                {
+                    "mode": mode,
+                    "calibration_id": identifier,
+                    "state": "UNCONFIRMED",
+                    "manifest_sha256": manifest.sha256,
+                },
+            )
+        data, calibration, execution_id = _read_adaptive_report(
+            directory, admission, manifest, policy
         )
-        if (
-            _integer(timing["schema_version"]) != 1
-            or timing["mode"] != "adaptive-timing-v1"
-            or timing["calibration_id"] != identifier
-            or timing["report_sha256"] != hashlib.sha256(encode(data)).hexdigest()
-            or _number(timing["through_result_publication_seconds"])
-            < _number(data["elapsed_before_publication_seconds"])
-        ):
-            raise ValueError("Invalid adaptive publication timing")
-        return admission, {**data, "timing": timing}
+        timing = _timing_footer(directory, identifier, data)
+        document = data.copy()
+        if timing is None:
+            document["recorded_state"] = data["state"]
+            document["state"] = "UNCONFIRMED"
+        document["timing"] = timing
+        return AdaptiveReceipt(
+            identifier,
+            mode,
+            manifest.sha256,
+            config,
+            document,
+            calibration,
+            execution_id,
+            report_sha256=None if timing is None else _string(timing["report_sha256"]),
+        )
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         raise ProcessingError(
             "invalid_path", "Adaptive receipts are invalid or unavailable"
@@ -624,4 +699,49 @@ def inspect_adaptive(directory: Path) -> dict[str, object]:
     Returns persisted timing through primary-result publication. The final timing
     footer itself is excluded; returned/CLI total_seconds includes that footer.
     """
-    return _inspect_adaptive(directory)[1]
+    return read_adaptive_receipt(directory).document
+
+
+def calibration_runtime(environment: Environment) -> Environment:
+    """Compare calibration environments without volatile memory or Git metadata."""
+    return replace(
+        environment, available_memory_mib=None, git_commit=None, git_dirty=None
+    )
+
+
+def _read_execution_context(
+    directory: Path,
+    execution_id: str,
+    config: TransformConfig,
+    environment: Environment,
+) -> dict[str, object]:
+    admission = _read(directory, EXECUTION_ADMISSION_FILENAME)
+    observed = _environment(admission["environment"])
+    if calibration_runtime(observed) != calibration_runtime(environment):
+        raise ValueError("Execution runtime contradicts the calibration")
+    if admission["execution_id"] != execution_id or admission["config"] != asdict(
+        config
+    ):
+        raise ValueError("Execution transform or identity contradicts the calibration")
+    return admission
+
+
+def verify_reuse_links(
+    directory: Path,
+    execution_id: str,
+    config: TransformConfig,
+    calibration: CalibrationEvidence,
+) -> str:
+    """Require matching transform and runtime for reuse; return its source timestamp."""
+    environment = calibration.resources.environment
+    actual = _read_execution_context(
+        directory / "execution", execution_id, config, environment
+    )
+    for trial in calibration.trials:
+        _read_execution_context(
+            directory / f"trial-{trial.index:03d}",
+            trial.execution_id,
+            config,
+            environment,
+        )
+    return _string(actual["created_at"])

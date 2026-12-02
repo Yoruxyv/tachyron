@@ -23,7 +23,11 @@ from tachyron.execution.models import (
     validate_limits,
     validate_names,
 )
-from tachyron.execution.storage import encode, publish_outcome
+from tachyron.execution.storage import (
+    EXECUTION_ADMISSION_FILENAME,
+    encode,
+    publish_outcome,
+)
 from tachyron.processing import (
     DatasetManifest,
     ImageOutcome,
@@ -186,7 +190,7 @@ def _run_manifest(
         },
         "environment": asdict(capture_environment()),
     }
-    publish_bytes(directory, "admission.json", encode(admission))
+    publish_bytes(directory, EXECUTION_ADMISSION_FILENAME, encode(admission))
     if calibration_reuse is not None:
         publish_bytes(
             directory,

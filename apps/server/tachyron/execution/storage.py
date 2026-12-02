@@ -36,6 +36,8 @@ from tachyron.processing.dataset import (
 from tachyron.processing.models import ErrorCode
 from tachyron.processing.processor import publish_bytes
 
+EXECUTION_ADMISSION_FILENAME = "admission.json"
+
 
 def encode(value: object) -> bytes:
     """Serialize the separate operational contract, rejecting nonfinite values."""
@@ -301,7 +303,7 @@ def inspect_execution(directory: Path) -> ExecutionResult:
     """
     try:
         directory = dataset_root(directory)
-        admission = _read(directory, "admission.json")
+        admission = _read(directory, EXECUTION_ADMISSION_FILENAME)
         manifest = _admission(admission)
         identifier = _string(admission["execution_id"])
         terminal = directory / "execution.json"

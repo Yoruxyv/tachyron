@@ -15,6 +15,11 @@ from uuid import uuid4
 from tachyron.benchmarking.models import Telemetry
 from tachyron.benchmarking.monitoring import Sampler
 from tachyron.benchmarking.ownership import experiment_lock
+from tachyron.execution.adaptive_storage import (
+    ADAPTIVE_ADMISSION_FILENAME,
+    ADAPTIVE_REPORT_FILENAME,
+    ADAPTIVE_TIMING_FILENAME,
+)
 from tachyron.execution.calibration import (
     ADAPTIVE_MODE,
     DEFAULT_CALIBRATION_POLICY,
@@ -627,7 +632,7 @@ def _run_adaptive_manifest(
             "entries": [asdict(entry) for entry in manifest.entries],
         },
     }
-    publish_bytes(directory, "adaptive-admission.json", encode(admission))
+    publish_bytes(directory, ADAPTIVE_ADMISSION_FILENAME, encode(admission))
     evidence = _run_calibration_and_execution(
         manifest, directory, config, policy, cancelled=cancelled, start=start, live=live
     )
@@ -776,7 +781,7 @@ def _publish_adaptive_result(
         "execution_id": execution.execution_id if execution else None,
     }
     encoded = encode(report)
-    publish_bytes(directory, "adaptive.json", encoded)
+    publish_bytes(directory, ADAPTIVE_REPORT_FILENAME, encoded)
     timing: dict[str, object] = {
         "schema_version": 1,
         "mode": "adaptive-timing-v1",
@@ -784,7 +789,7 @@ def _publish_adaptive_result(
         "report_sha256": hashlib.sha256(encoded).hexdigest(),
         "through_result_publication_seconds": perf_counter() - start,
     }
-    publish_bytes(directory, "timing.json", encode(timing))
+    publish_bytes(directory, ADAPTIVE_TIMING_FILENAME, encode(timing))
     return AdaptiveResult(
         calibration_id,
         evidence.state,
