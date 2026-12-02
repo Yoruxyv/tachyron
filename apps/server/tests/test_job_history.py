@@ -424,47 +424,82 @@ sys.exit(2)
         assert client.get(f"/api/benchmarks/{recovered['id']}").json()["result"] is None
 
 
-def test_lifespan_cancellation_waits_for_shutdown_owner(
+@pytest.mark.parametrize("cancellation", ["none", "shutdown", "body", "loop-shutdown"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_lifespan_waits_for_shutdown_owner(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    cancellation: str,
+    fails: bool,
 ) -> None:
     settings = Settings(data_dir=tmp_path / "history")
-    entered, release = Event(), Event()
+    entered, release, closed = Event(), Event(), Event()
     original = Coordinator.close
+    failure = OSError("shutdown failed") if fails else None
 
     def slow_close(manager: Coordinator) -> None:
         entered.set()
         if not release.wait(10):
             raise RuntimeError("test release timed out")
         original(manager)
+        closed.set()
+        if failure is not None:
+            raise failure
 
-    monkeypatch.setattr(Coordinator, "close", slow_close)
     app = create_app(settings)
 
     async def exercise() -> None:
-        ready = asyncio.Event()
+        ready, exit_requested = asyncio.Event(), asyncio.Event()
 
         async def own_lifespan() -> None:
             async with app.router.lifespan_context(app):
                 ready.set()
-                await asyncio.Event().wait()
+                await exit_requested.wait()
 
         task = asyncio.create_task(own_lifespan())
-        await ready.wait()
-        task.cancel()
         try:
-            assert await asyncio.to_thread(entered.wait, 5)
-            task.cancel()
-            await asyncio.sleep(0)
+            await asyncio.wait_for(ready.wait(), 5)
+            if cancellation == "body":
+                task.cancel("lifespan cancelled")
+            else:
+                exit_requested.set()
+            assert await asyncio.to_thread(entered.wait, 10)
+            if cancellation == "loop-shutdown":
+                current = asyncio.current_task()
+                for pending in asyncio.all_tasks():
+                    if pending is not current:
+                        pending.cancel("lifespan cancelled")
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+            elif cancellation != "none":
+                task.cancel("lifespan cancelled")
+                await asyncio.sleep(0)
+                task.cancel("cancel again")
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
             assert not task.done()
         finally:
             release.set()
-        with pytest.raises(asyncio.CancelledError):
+        if cancellation != "none":
+            with pytest.raises(
+                asyncio.CancelledError, match="lifespan cancelled"
+            ) as raised:
+                await task
+            assert raised.value.__cause__ is failure
+            assert task.cancelled()
+        elif failure is not None:
+            with pytest.raises(OSError, match="shutdown failed") as raised:
+                await task
+            assert raised.value is failure
+        else:
             await task
+        assert closed.is_set()
 
-    asyncio.run(exercise())
-    store = HistoryStore(settings.data_dir / "history.sqlite3")
-    store.close()
+    with monkeypatch.context() as patch:
+        patch.setattr(Coordinator, "close", slow_close)
+        asyncio.run(exercise())
+    with local_client(create_app(settings)) as client:
+        assert client.get("/health").json() == {"status": "ok"}
 
 
 @pytest.mark.parametrize(

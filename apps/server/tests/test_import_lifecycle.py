@@ -2,6 +2,7 @@
 """Import ownership at startup, cancellation, shutdown, and publication boundaries."""
 
 import asyncio
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Event
@@ -86,28 +87,36 @@ def test_cancel_between_receipt_commit_and_session_attachment(
         assert manager.catalog.get(identifier).state == "CANCELLED"
 
 
-def test_repeated_asgi_cancellation_never_abandons_mutating_thread() -> None:
+@pytest.mark.parametrize("fails", [False, True])
+def test_repeated_asgi_cancellation_never_abandons_mutating_thread(
+    fails: bool,
+) -> None:
     entered, release, completed = Event(), Event(), Event()
+    failure = OSError("mutation failed") if fails else None
 
     def mutation() -> None:
         entered.set()
         assert release.wait(5)
         completed.set()
+        if failure is not None:
+            raise failure
 
     async def interrupted() -> None:
         task = asyncio.create_task(owned_thread(mutation))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
-            task.cancel()
+            task.cancel("request cancelled")
             await asyncio.sleep(0)
             task.cancel()
             await asyncio.sleep(0)
             assert not task.done()
         finally:
             release.set()
-        with pytest.raises(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError, match="request cancelled") as raised:
             await task
         assert completed.is_set()
+        assert task.cancelled()
+        assert raised.value.__cause__ is failure
 
     asyncio.run(interrupted())
 
@@ -211,6 +220,106 @@ def request_scope(manager: Coordinator, headers: dict[str, str]) -> Scope:
         "server": ("127.0.0.1", 80),
         "client": ("127.0.0.1", 1234),
     }
+
+
+@pytest.mark.parametrize(
+    ("published", "receipt_fails"), [(False, False), (True, False), (False, True)]
+)
+def test_asgi_cancellation_survives_import_cleanup_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    published: bool,
+    receipt_fails: bool,
+) -> None:
+    configuration = settings(tmp_path)
+    manager = Coordinator(configuration)
+    manager.start()
+    body, headers, identifier = payload({"a.png": png()})
+    entered, release = Event(), Event()
+    failure = OSError("import cleanup failed")
+    receipt_failure = sqlite3.OperationalError("interruption receipt write failed")
+    original = Session.close
+
+    def close(session: Session) -> None:
+        entered.set()
+        assert release.wait(10)
+        original(session)
+        raise failure
+
+    monkeypatch.setattr(Session, "close", close)
+
+    if receipt_fails:
+
+        def fail_finish(_catalog: Catalog, _identifier: str, code: str) -> None:
+            assert code == "server_interrupted"
+            raise receipt_failure
+
+        monkeypatch.setattr(Catalog, "finish", fail_finish)
+
+    async def connected() -> None:
+        stalled = asyncio.Event()
+
+        async def receive() -> Message:
+            if published:
+                return {"type": "http.request", "body": body, "more_body": False}
+            stalled.set()
+            await asyncio.Event().wait()
+            raise AssertionError("test receive unexpectedly resumed")
+
+        async def send(_message: Message) -> None:
+            pytest.fail("cancelled upload sent a response")
+
+        task = asyncio.create_task(
+            create_app(configuration)(request_scope(manager, headers), receive, send)
+        )
+        try:
+            if not published:
+                await asyncio.wait_for(stalled.wait(), 10)
+                task.cancel("upload cancelled")
+            assert await asyncio.to_thread(entered.wait, 10)
+            session = manager.import_session
+            assert session is not None
+            assert session.process is not None
+            if published:
+                task.cancel("upload cancelled")
+            await asyncio.sleep(0)
+            assert not task.done()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError, match="upload cancelled") as raised:
+            await task
+        cause = raised.value.__cause__
+        if receipt_fails:
+            failures = pytest.RaisesGroup(
+                pytest.RaisesExc(
+                    sqlite3.OperationalError,
+                    check=lambda error: error is receipt_failure,
+                ),
+                pytest.RaisesExc(OSError, check=lambda error: error is failure),
+            )
+            assert failures.matches(cause), failures.fail_reason
+        else:
+            assert cause is failure
+        assert task.cancelled()
+        assert session.process is None
+        assert manager.import_session is None
+
+    try:
+        asyncio.run(connected())
+        receipt = manager.catalog.get(identifier)
+        if receipt_fails:
+            assert receipt.state == "RECEIVING"
+        else:
+            assert receipt.state == ("READY" if published else "FAILED")
+        assert receipt.error_code == (
+            None if published or receipt_fails else "server_interrupted"
+        )
+        assert (
+            manager.catalog.replay(identifier, headers["X-Tachyron-Metadata-SHA256"])
+            == receipt
+        )
+    finally:
+        manager.close()
 
 
 @pytest.mark.parametrize("failure", ["partial", "after-eof", "lost-response"])

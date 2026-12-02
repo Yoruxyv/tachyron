@@ -3,23 +3,24 @@
 
 import asyncio
 import re
-from collections.abc import AsyncIterator, Callable
+import sqlite3
+from collections.abc import AsyncIterator
 from dataclasses import asdict
+from functools import partial
 from time import monotonic
-from typing import Annotated, ParamSpec, TypeVar
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Header, Request, Response
 from python_multipart.multipart import parse_options_header
 from starlette.requests import ClientDisconnect
 
+from tachyron._owned_thread import owned_thread, raise_cancellation
 from tachyron.imports.models import METADATA_BYTES, DatasetImportError, Operation
 from tachyron.imports.service import Session
 from tachyron.jobs.routes import Manager
 
 router = APIRouter(prefix="/api/dataset-imports")
-P = ParamSpec("P")
-T = TypeVar("T")
 
 
 @router.get("/policy")
@@ -31,23 +32,6 @@ def policy(manager: Manager) -> dict[str, object]:
         "metadata_bytes": METADATA_BYTES,
         "formats": ["PNG", "JPEG"],
     }
-
-
-async def owned_thread(
-    function: Callable[P, T], *args: P.args, **kwargs: P.kwargs
-) -> T:
-    """Do not abandon a mutating thread when its ASGI owner is cancelled."""
-    task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
-    interrupted = False
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            interrupted = True
-    result = task.result()
-    if interrupted:
-        raise asyncio.CancelledError
-    return result
 
 
 @router.post("")
@@ -102,6 +86,7 @@ async def receive_import(
 ) -> Operation:
     """Keep one request's owner through allocation, terminal transition and cleanup."""
     session: Session | None = None
+    cancellation: asyncio.CancelledError | None = None
 
     def allocate() -> Session | Operation:
         nonlocal session
@@ -109,6 +94,12 @@ async def receive_import(
         if isinstance(owner, Session):
             session = owner
         return owner
+
+    def close(owner: Session) -> None:
+        try:
+            owner.close()
+        finally:
+            manager.release_import(owner)
 
     try:
         owner = await owned_thread(allocate)
@@ -119,7 +110,7 @@ async def receive_import(
         await receive_body(request, session)
         # No disconnect listener after EOF: lost response must not roll back a commit.
         document = await owned_thread(session.validate)
-        result = await owned_thread(session.publish, document)
+        result = await owned_thread(partial(session.publish, document))
         response.status_code = 201
         return result
     except (ClientDisconnect, TimeoutError) as error:
@@ -140,16 +131,17 @@ async def receive_import(
         if session is not None:
             manager.catalog.finish(identifier, "worker_unavailable")
         raise DatasetImportError("worker_unavailable", 503) from error
-    except asyncio.CancelledError:
+    except asyncio.CancelledError as interrupted:
+        cancellation = interrupted
         if session is not None:
-            manager.catalog.finish(identifier, "server_interrupted")
+            try:
+                manager.catalog.finish(identifier, "server_interrupted")
+            except (sqlite3.Error, OSError, ValueError) as failure:
+                raise_cancellation(interrupted, failure)
         raise
     finally:
         if session is not None:
-            try:
-                await owned_thread(session.close)
-            finally:
-                manager.release_import(session)
+            await owned_thread(partial(close, session), cancellation=cancellation)
 
 
 @router.get("/{operation_id}")
@@ -220,4 +212,4 @@ async def receive_body(request: Request, session: Session) -> None:
         total += len(data)
         if total > limit.max_body_bytes:
             raise DatasetImportError("upload_limit_exceeded", 413)
-        await owned_thread(session.feed, data)
+        await owned_thread(partial(session.feed, data))

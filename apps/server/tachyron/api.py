@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
+from tachyron._owned_thread import owned_thread
 from tachyron.imports.models import DatasetImportError
 from tachyron.imports.routes import router as import_router
 from tachyron.jobs.coordinator import AdmissionError, Coordinator
@@ -85,15 +86,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         # Startup discovery finishes before serving; no cancellable partial owner.
         manager.start()
+        cancellation = None
         try:
             yield {"coordinator": manager}
+        except asyncio.CancelledError as interrupted:
+            cancellation = interrupted
+            raise
         finally:
-            shutdown = asyncio.create_task(asyncio.to_thread(manager.close))
-            try:
-                await asyncio.shield(shutdown)
-            except asyncio.CancelledError:
-                await shutdown
-                raise
+            await owned_thread(manager.close, cancellation=cancellation)
 
     application = FastAPI(title="Tachyron", version="0.1.0", lifespan=lifespan)
     application.add_api_route("/health", health, methods=["GET"])
