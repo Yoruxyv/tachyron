@@ -3,6 +3,8 @@
 These instructions apply repository-wide. Read the applicable
 [backend](apps/server/AGENTS.md) or [frontend](apps/web/AGENTS.md) instructions for
 domain ownership, language rules, and testing requirements. The
+[architecture map](docs/architecture.md) describes current runtime ownership.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup and the PR workflow. The
 [quality guide](docs/quality.md) documents the checked-in tools and commands.
 Suggested future architecture and tests do not expand the user's approved scope.
 Report conflicts between instructions, configuration, and implementation before

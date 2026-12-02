@@ -1,5 +1,9 @@
 # Contributor quality guide
 
+For setup and the PR workflow, start with [CONTRIBUTING.md](../CONTRIBUTING.md).
+Use the [architecture map](architecture.md) to find the code and tests for a
+particular runtime boundary.
+
 ## Tool ownership
 
 The repository uses `apps/server/` and `apps/web/`; there is one Python project and
@@ -129,6 +133,8 @@ lychee --cache --max-cache-age 1d README.md 'docs/**/*.md'
 The first command checks local files and anchors without HTTP requests. CI uses
 this mode for pull requests. It deliberately has no cache, so a newly broken local
 link cannot be hidden by an earlier result.
+Pass `CONTRIBUTING.md` and any edited `AGENTS.md` paths as additional inputs
+when changing those guides.
 
 The second checks external HTTP links too, with a one-day response cache, two
 retries, twenty-second request timeout, and bounded concurrency. The separate

@@ -4,7 +4,9 @@ These instructions apply to every file under `apps/server/`. Follow any reposito
 
 ## Mission and boundaries
 
-Tachyron is a **single-host parallel image-processing benchmark**, developed as an academically defensible simulation of worker-based distributed processing. It is **not** a multi-node, fault-tolerant cluster. Build an accurate, reproducible benchmark of image workloads executed with configurable worker counts (initially 1, 2, 4, and 8), exposed through a CLI and optionally FastAPI. Support the dashboard, but keep all authoritative benchmarking logic on the backend.
+Tachyron is a single-host image-processing and benchmarking tool. The CLI and
+optional FastAPI service share the backend. Keep image correctness,
+worker admission, and authoritative measurement logic in the backend.
 
 The product's central question is whether, when, and why adding workers improves throughput and execution time relative to resource usage. An attractive API is never a substitute for trustworthy measurements.
 
@@ -20,26 +22,27 @@ The product's central question is whether, when, and why adding workers improves
 
 ## Architecture and responsibilities
 
-- `tachyron/processing/`: pure or tightly scoped image transformations, file validation, output lifecycle. Pillow belongs here.
-- `tachyron/workers/`: process-pool lifecycle and task submission. Worker callables must be top-level and picklable, compatible with Windows `spawn`.
-- `tachyron/benchmarking/`: experiment orchestration, fixed workload manifests, timing, repeat runs, statistics, and provenance.
-- `tachyron/monitoring/`: process-tree CPU/memory sampling, sample metadata, and overhead boundaries.
-- `tachyron/persistence/`: durable run history and SQLite schema evolution, if storage is introduced.
-- `tachyron/api/`: FastAPI request/response contracts and validation; do not replicate benchmark logic here.
-- `tachyron/cli.py`: CLI entry point calling the same benchmark core as the API.
+- `tachyron/processing/` owns manifests, image validation, Pillow transformations, and output publication.
+- `tachyron/workers/` owns bounded process pools and worker observations. Keep worker callables top-level and picklable for `spawn`.
+- `tachyron/benchmarking/` owns experiments, parity, exports, and statistics. Process-tree CPU and memory sampling lives in `benchmarking/monitoring.py`.
+- `tachyron/execution/` owns Manual, Adaptive, and Reuse execution and the associated receipts, telemetry, and diagnostics.
+- `tachyron/imports/` owns the upload protocol, helper supervision, and managed dataset catalog.
+- `tachyron/api.py` owns FastAPI startup, shutdown, and error mapping. `jobs/` handles workload admission and HTTP jobs. `persistence.py` owns SQLite benchmark history.
+- `tachyron/cli.py`, `benchmark_cli.py`, and `execution/cli.py` translate their respective console contracts and call the backend core.
 
-This is a **suggested responsibility map**, not a directive to generate empty packages. Adapt to the actual repository and document departures.
+See the [architecture map](../../docs/architecture.md) for runtime flows and
+ownership boundaries.
 
 Keep dependencies directed inward: routes and CLI orchestrate services; services use focused interfaces; processing code does not import FastAPI, SQLite, or frontend concerns. Prefer direct dependencies over unnecessary dependency-injection layers. Never construct a process pool at module import time.
 
 ## Python quality: strict by default
 
 - Target Python **3.11+**; the configured Ruff target is `py311`.
-- Use `uv` and checked-in `uv.lock` once initialized. Keep dependency sets minimal and locked.
+- Use `uv` and the checked-in `apps/server/uv.lock`. Keep dependency sets minimal and locked.
 - Treat the repository-root `ruff.toml` as the **single source of truth** for Ruff. Adopt the supplied strict policy: `required-version = ">=0.16.3,<0.17"`, `cache-dir = ".cache/ruff"`, `extend-exclude = [".cache"]`, `line-length = 88`, `target-version = "py311"`, `preview = true`, `explicit-preview-rules = true`, and broad ignore **only** `E501`.
 - Preserve the requested Ruff rule groups: `A, ARG, ASYNC, B, BLE, C4, C90, CPY001, DTZ, E, F, G, I, LOG, N, PERF, PGH, PIE, PLC, PLE, PLW, PTH, PT, RET, RSE, RUF, RUF069, S, SIM, T10, T20, TRY004, TRY201, TRY203, TRY400, TRY401, UP, W`.
-- Preserve copyright author `Hans Valerie`, McCabe `max-complexity = 15`, spaces, automatic line endings, and double quotes. Adjust first-party import names to **actual Tachyron packages**, not Semantix modules.
-- Never copy Semantix-only per-file ignores. Tests may need narrowly reviewed `S101`, `ARG001`, `ARG002`, or `ARG005` exceptions. Prefer a code fix over suppression; justify each additional exception.
+- Preserve copyright author `Hans Valerie`, McCabe `max-complexity = 15`, spaces, automatic line endings, and double quotes. The configured first-party imports are `tachyron` and `tests`.
+- Preserve the existing test-only `S101`, `ARG001`, `ARG002`, and `ARG005` exceptions. Prefer a code fix over suppression and justify each additional exception.
 - Use complete type annotations for public functions, return values, collections, and domain contracts. Prefer small immutable dataclasses / typed models where helpful.
 - Follow **Google-style docstrings** for nontrivial public modules, functions, and classes; document `Args`, `Returns`, `Raises` when relevant. Do not add meaningless boilerplate to obvious one-line helpers.
 - Log operational events with `logging`, not `print` in backend service code. Print is acceptable for purposeful CLI output, subject to reviewed lint policy.
@@ -47,11 +50,12 @@ Keep dependencies directed inward: routes and CLI orchestrate services; services
 
 ### Pyright
 
-Use one active `pyrightconfig.json` (root or backend) as the type-checking SSOT, with the real source directories in `include`/`extraPaths`. Preserve `typeCheckingMode: "standard"` and set all the following to `"error"`:
+Use the repository-root `pyrightconfig.json` and its configured backend virtual
+environment. Preserve `typeCheckingMode: "standard"` and the following error-level diagnostics:
 
 `reportDeprecated`, `reportUnreachable`, `reportMissingTypeArgument`, `reportMissingParameterType`, `reportUnknownParameterType`, `reportUnknownArgumentType`, `reportUnknownMemberType`, `reportUnknownVariableType`, `reportImplicitOverride`, `reportUnnecessaryTypeIgnoreComment`.
 
-Use Tachyron's actual `apps/server` paths; do not copy unrelated `packages/cache` or `packages/client` assumptions. Avoid blanket `type: ignore`, `Any`, or file exclusions to bypass typing. Narrow casts/ignores require a technical explanation.
+Avoid blanket `type: ignore`, `Any`, or file exclusions to bypass typing. Narrow casts or ignores require a technical explanation.
 
 ## Benchmark correctness: non-negotiable
 
@@ -60,7 +64,7 @@ Use Tachyron's actual `apps/server` paths; do not copy unrelated `packages/cache
 - Execute **one warm-up** plus **five measured repetitions** per worker setting unless a documented experiment explicitly overrides this. Record every repetition; calculate aggregates from raw runs, never from rounded or invented values.
 - Measure wall-clock elapsed time with `time.perf_counter()`. Define the timing boundaries and include consistent input decode/output writes across worker counts.
 - Compute processing throughput as **successfully processed images / elapsed seconds**. Explicitly report failures and incomplete work; do not mark a partial run as equivalent to a successful run.
-- Compute speedup `T_1 / T_p` and efficiency `(T_1 / T_p) / p`, using consistent run aggregates for the same workload. An ideal line is theoretical, not observed data.
+- Compute speedup from mean baseline time divided by mean configuration time. The baseline is a one-worker pool in v1/v2 and direct sequential execution in v3. Pool efficiency divides speedup by the requested worker count and expresses it as a percentage. Sequential efficiency is unavailable. Preserve unavailable ratios and theoretical ideal labels.
 - CPU and RAM sampling must state **which processes** are included (ideally parent + worker descendants), sampling interval, normalization/denominator, aggregation method, and peak interpretation. A child-process exit must not silently corrupt measurements. Account for sampler cost.
 - Differentiate processing throughput (images/s) from HTTP API throughput (requests/s); they are never interchangeable.
 - Do not change algorithms, output fidelity, concurrency, or cache conditions between comparison runs. Where OS caches, disk I/O, heat, or CPU contention may affect results, disclose limitations rather than claiming proof of causation.
@@ -88,20 +92,14 @@ Add or update tests with each behavior change. At minimum cover:
 - job lifecycle, `202` semantics, status polling, incomplete-metrics responses, overload and persistence;
 - concurrency and regression edge cases with deterministic, lightweight fixtures.
 
-Use `pytest` and FastAPI test clients where appropriate. Keep tests independent of paid providers, network connectivity, and large private datasets. CI must run on Linux; include a Windows job for multiprocessing/spawn-sensitive behavior once the worker layer exists.
-
-When configured, run from the appropriate directory:
-
-```powershell
-uv sync --locked --extra dev
-uv run --locked ruff check ../..
-uv run --locked ruff format --check ../..
-uv run --locked pytest
-```
-
-Run Pyright using the chosen config location, e.g. `uv run --locked pyright -p ../../pyrightconfig.json` from `apps/server/` if that is the checked-in layout; verify the command rather than assuming it. Report any skipped or unavailable checks explicitly. CI must enforce the same commands; do not turn required gates into `continue-on-error`.
-
-Lychee link checking and frontend E2E are repository-level gates and should not be duplicated as backend-only jobs unless needed. k6 is a separate performance suite; do not require flaky timing thresholds in normal unit-test CI.
+Use `pytest` and FastAPI test clients where appropriate. Keep tests independent
+of paid providers, network connectivity, and large private datasets. The
+backend CI matrix runs ordinary tests, `spawn` tests, and installed-package
+checks on Linux and Windows. Use the
+[root commands](../../docs/quality.md#local-commands) for local validation and
+report skipped or unavailable checks explicitly. Keep every required CI gate.
+Use the repository-level Lychee and frontend E2E checks for their respective
+contracts. Keep performance measurements separate from unit-test timing gates.
 
 ## Definition of a completed change
 

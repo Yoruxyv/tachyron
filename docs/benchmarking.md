@@ -31,10 +31,11 @@ deviation. It changes no image correctness checks or worker policies.
 The runner neither flushes OS caches nor claims cold-cache measurements. Warm-ups,
 interleaving and a fixed manifest cannot remove cache, disk, thermal, background
 load, affinity or scheduler effects. Use an otherwise idle machine. A cooperative
-OS file lock permits one benchmark invocation per OS account and local temporary
-directory. This coordinates Tachyron benchmark commands, not other programs,
-accounts, or the separate processing CLI. OS locks release on process exit; the
-lock file is retained to avoid inode replacement races.
+OS file lock coordinates participating benchmark, operational, and import work
+within the same OS account and local temporary directory. The standalone
+processing CLI and unrelated programs run independently. The OS releases the
+lock on process exit. The retained lock file gives every participant the same
+file identity to lock.
 
 ## Custom worker comparisons
 

@@ -5,8 +5,8 @@
 separate `local-execution-v1` contract. The separate
 [adaptive workflow](adaptive-execution.md) adds bounded worker calibration.
 Fixed-worker runs can opt into [worker telemetry](#worker-telemetry).
-The [operational API](operational-telemetry.md) supports manual and adaptive
-runs against registered datasets.
+The [operational API](operational-telemetry.md) supports Manual, Adaptive, and
+Reuse runs against registered datasets.
 
 ## Run and inspect
 

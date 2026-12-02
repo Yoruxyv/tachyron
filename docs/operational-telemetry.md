@@ -145,8 +145,10 @@ you already have its ID.
 If a submission loses its response, the dashboard pauses further operational
 submissions. The operation may already be running. Check the server, attach if
 you have the run ID, and explicitly choose **Allow a new submission** before
-starting another operation. Admission remains subject to the existing server
-resource and workload limits.
+starting another operation. The exact `503 coordinator_unavailable` response
+from `POST /api/operations` confirms refusal before a run was reserved. Generic
+503 responses remain uncertain. Admission remains subject to server resource
+and workload limits.
 
 The monitor polls about every 800 ms while a run is active and keeps one request
 in flight. It marks delayed or failed reads as stale and retries transient
@@ -193,8 +195,9 @@ Live snapshots are process-lifetime data. After eviction or a server restart,
 operator-owned receipts under the configured data directory remain inspectable
 with `tachyron-execute inspect` or `inspect-adaptive`. The server stores operational
 results in `operations/<run_id>`. The local operator controls disk retention.
-To investigate missing or failed work, inspect the run directory for Manual mode,
-or the adaptive report and its `execution/` directory for Adaptive mode.
+To investigate missing or failed work, inspect the run directory for Manual or
+Reuse mode. For Adaptive mode, inspect the adaptive report and its `execution/`
+directory when the full run started.
 [Receipt outcomes](local-execution.md#outcomes-and-interruption)
 
 For a local adaptive run, opt in with

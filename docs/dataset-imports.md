@@ -59,20 +59,20 @@ a 404 observed while the POST outcome is unknown is not proof of non-admission.
 
 ## Dedicated worker message boundary
 
-The preparation helper is a dedicated module Worker created from the static
-`prepare.worker.ts` URL in `useDatasetImport`. Its Worker reference stays inside
-the hook; no window message listener forwards data to it and no port is shared
-with another window. Loading that script in another Worker creates a separate
-instance. The [HTML Worker specification](https://html.spec.whatwg.org/multipage/workers.html#dedicated-workers-and-the-dedicatedworkerglobalscope-interface)
+The hook owns one import attempt and passes its abort signal to `prepareImport`.
+That helper creates a dedicated module Worker from the static `prepare.worker.ts`
+URL and keeps the Worker handle local. Loading the script in another Worker
+creates a separate instance. The [HTML Worker specification](https://html.spec.whatwg.org/multipage/workers.html#dedicated-workers-and-the-dedicatedworkerglobalscope-interface)
 defines a private channel between the creating Worker object and its global scope.
 Dedicated worker messages use that channel. Their Origin and source fields use
 the [MessageEvent defaults](https://html.spec.whatwg.org/multipage/comms.html#messageevent).
 
-The hook starts preparation after review and confirmation. It checks the reply
-generation and shape, bounds metadata in UTF-8 bytes, and sends the selected
-File objects. The worker hashes and describes files. The page owns the upload.
-The API independently validates metadata, digests, paths, image bytes and resource
-limits. Preserve this private channel if changing worker creation or messaging.
+The helper validates the message shape and detaches and terminates the Worker
+on completion, failure, or abort. The hook checks cancellation and bounds
+metadata in UTF-8 bytes before recording the operation ID and uploading the
+selected `File` objects. The API independently validates metadata, digests,
+paths, image bytes, and resource limits. Preserve the one-shot handoff and
+private channel when changing worker creation or messaging.
 
 ## Protocol
 

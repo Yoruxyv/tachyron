@@ -10,7 +10,7 @@ export const preparationFailed =
 
 export class PreparationError extends Error {}
 
-/** Own the hashing worker until it produces one result or its import is aborted. */
+/** Release the hashing worker before settling the one-shot handoff to upload. */
 export function prepareImport(
   input: Preparation,
   signal: AbortSignal,
@@ -23,6 +23,7 @@ export function prepareImport(
     });
     let active = true;
     function close() {
+      // A queued callback can still hold a reference to a detached handler.
       active = false;
       signal.removeEventListener('abort', abort);
       worker.onmessage = null;

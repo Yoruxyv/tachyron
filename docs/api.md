@@ -173,9 +173,11 @@ can lose the in-flight batch's counts; `server_interrupted` explicitly marks thi
 uncertainty. Successful metrics require a fully completed experiment. Failed or
 cancelled history may contain raw evidence. The v1 incomplete summaries retain
 null statistics. Custom history can include successful measured rounds with no
-scaling ratios. Absent evidence is null. Speedup uses the existing ratio of means against the one-worker
-pool, and efficiency is expressed as a percentage. Actual worker utilization stays
-null where the existing sampler cannot establish it.
+scaling ratios. Absent evidence is null. Speedup divides mean baseline time by
+mean configuration time. V1 and v2 use the one-worker pool when its baseline
+is complete, and v3 uses direct sequential execution. Pool efficiency is a
+percentage. Direct sequential efficiency is null. Actual worker utilization
+stays null where the sampler cannot establish it.
 
 ## Storage, restart and autoreload
 
@@ -232,5 +234,6 @@ sequence. Operational snapshots are bounded and expire. Inspect persisted
 operational receipts after eviction or restart.
 [Polling and cancellation](operational-telemetry.md)
 
-For backend and integration checks, use the
-[contributor quality guide](quality.md#local-commands).
+For ownership across the HTTP and execution layers, see the
+[architecture map](architecture.md). Use the [quality guide](quality.md#local-commands)
+for backend and integration checks.

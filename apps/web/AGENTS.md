@@ -20,15 +20,19 @@ The frontend is a client of backend truth. It may format, visualize, filter, and
 
 ## Stack and boundaries
 
-Preferred frontend stack is **React + TypeScript + Vite**, with Chart.js for visualization. Tailwind CSS v4 may be used if configured and justified; the original academic concept was HTML/CSS/JavaScript, so do not add a broad UI framework just for appearance. Follow the actual initialized project rather than assuming a dependency exists.
+The dashboard uses React, TypeScript, Vite, Tailwind CSS v4, and Chart.js.
+Keep changes within the existing stack unless a new dependency is justified.
 
-Suggested ownership (create directories only when actually needed):
+- `src/app/` composes the workspace and its feature owners.
+- `src/api/` owns the typed HTTP client and runtime response decoders.
+- `src/features/` owns benchmark, history, dataset, operation, and diagnostic UI lifecycles.
+- `src/components/` holds shared controls and navigation primitives.
+- `src/index.css` is the shared stylesheet and Tailwind entry point.
+- `tests/` covers frontend logic and components. `e2e/` covers browser workflows.
 
-- `src/api/`: typed HTTP client, request/response parsing, error mapping, and cancellation.
-- `src/features/benchmarks/`: benchmark setup, jobs, progress, comparisons, and history.
-- `src/components/`: genuinely reusable presentational controls and accessible primitives.
-- `src/index.css`: shared styles and Tailwind entry point if Tailwind v4 is in use.
-- `tests/`: unit/component tests; `e2e/`: Playwright browser workflows.
+See the [architecture map](../../docs/architecture.md) for the backend and
+frontend handoff and the [dashboard guide](../../docs/dashboard.md#frontend-development)
+for browser tooling.
 
 Use a consistent `@/` alias for genuinely cross-feature imports; near-relative imports are fine. Do not import from private backend Python modules or duplicate server algorithms in the browser. Keep network logic out of chart components. Prefer feature-local state until there is a demonstrated need for global state.
 
@@ -36,12 +40,12 @@ Use a consistent `@/` alias for genuinely cross-feature imports; near-relative i
 
 - Enable strict TypeScript checks (`strict: true`) with project-appropriate tsconfigs. Prefer typed API contracts, discriminated unions, `unknown` with validation, and exhaustive state handling.
 - **No explicit `any`** or unjustified type assertions. Do not ignore rejected Promises or silently suppress errors.
-- Treat `eslint.config.js` and `tsconfig*.json` as the sources of truth; use the supplied flat-config blueprint adapted to installed package versions, not a handwaved approximation.
+- Treat `eslint.config.js` and `tsconfig.json` as the sources of truth and preserve the configured guarantees.
 - Preserve `@eslint/js`, `@typescript-eslint/eslint-plugin` and parser with type-aware project service; React, React Hooks, React Refresh, jsx-a11y, SonarJS, and `globals`.
 - Preserve strict rules covering duplicate imports, nested ternaries, `prefer-object-has-own`, explicit `any`, unnecessary assertions, floating Promises, consistent type-only imports, unused variables, and deep parent-relative imports.
 - Prefer the `@/` alias when an import would traverse **two or more** `../` segments, matching the provided lint convention.
 - Keep SonarJS cognitive complexity at **warning threshold 15** and preserve requested React/accessibility warnings unless a documented compatibility issue requires a narrow change.
-- When using Tailwind CSS v4, configure `eslint-plugin-better-tailwindcss` against the actual stylesheet entry point and enable canonical class enforcement. Do not enable Tailwind-specific rules against a nonexistent setup.
+- Keep the configured Tailwind class checks pointed at `src/index.css`.
 - Keep the ESLint project service aware of Vite/Vitest/Playwright config files and tests. Adapt exact package/rule names to the versions actually installed; report any unavoidable rule substitution.
 - No blanket ESLint disables, `@ts-ignore`, `eslint-disable` at file scope, or lowered CI thresholds without review. Local narrowly scoped exceptions require a comment and explanation.
 
@@ -83,7 +87,7 @@ Use **Vitest + React Testing Library** for unit/component behavior and **Playwri
 
 Do not assert exact wall-clock benchmark timings in ordinary unit or E2E CI. Avoid brittle screenshot-only tests; screenshots may supplement functional and accessibility assertions. For real performance testing use a separate reproducible experiment suite.
 
-Once package scripts exist, run from `apps/web/`:
+Run from `apps/web/` after following the [contributor setup](../../CONTRIBUTING.md#set-up-a-development-checkout):
 
 ```powershell
 npm ci
@@ -94,8 +98,10 @@ npm run build
 npm run test:e2e
 ```
 
-Verify the scripts before claiming they exist. CI should run lint, typecheck, unit tests, production build, and Playwright E2E when the corresponding project milestones are implemented. Run Lychee link checking as a repository-wide documentation CI gate, pin its action/tool version, and document exclusions for intentionally non-public or temporary links. Do not mark mandatory workflows as `continue-on-error`.
+The [quality guide](../../docs/quality.md#workflows) documents the hosted lint,
+typing, coverage, build, browser, and documentation gates. Preserve their
+enforcement and existing link-check scope.
 
 ## Documentation and change completion
 
-Keep the frontend README/setup instructions and API-contract usage updated. Record UX decisions that materially affect reproducibility or interpretation, especially units, missing values, aggregation, and limitations. At the end of each phase, report modified files, architectural decisions, complete checks performed with actual results, user-visible changes, open risks, and follow-up items. Do not continue into the next phase without authorization when the user wants phased execution.
+Keep the [dashboard guide](../../docs/dashboard.md) and affected API references updated. Record UX decisions that materially affect reproducibility or interpretation, especially units, missing values, aggregation, and limitations. At the end of each phase, report modified files, architectural decisions, complete checks performed with actual results, user-visible changes, open risks, and follow-up items. Do not continue into the next phase without authorization when the user wants phased execution.

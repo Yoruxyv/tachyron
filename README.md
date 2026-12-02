@@ -120,7 +120,9 @@ all 640 repeated inputs.
 
 ## Contribute
 
-Use the [contributor guide](docs/quality.md) for development setup and tests.
+Use [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, tests, and the PR
+workflow. The [architecture map](docs/architecture.md) traces runtime ownership
+and links to the implementation guides.
 For issues, include your platform, exact command, and a shareable workload or
 sanitized receipt.
 

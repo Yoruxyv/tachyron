@@ -72,6 +72,7 @@ function restore(): string {
     return '';
   }
 }
+/** Own one import attempt through preparation, upload, and receipt recovery. */
 export function useDatasetImport(onReady: (dataset: Dataset) => void) {
   const [files, setFiles] = useState<ReviewFile[]>([]);
   const [open, setOpen] = useState(false);
@@ -382,6 +383,7 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
     id: string,
     signal: AbortSignal,
   ) {
+    // A status poll can confirm the outcome while the upload's own lookup is in flight.
     const outcomeKnown = () =>
       observed.current !== null && importTerminal(observed.current);
     if (signal.aborted || outcomeKnown()) return;
