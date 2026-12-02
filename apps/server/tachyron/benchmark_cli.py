@@ -104,10 +104,10 @@ def _arguments(argv: Sequence[str] | None) -> Arguments:
 
 def _run(arguments: Arguments) -> Experiment:
     repetitions = arguments.repetitions
+    if repetitions is None:
+        repetitions = 1 if arguments.tiny else DEFAULT_CONFIG.repetitions
     config = BenchmarkConfig(
-        repetitions=repetitions
-        if repetitions is not None
-        else (1 if arguments.tiny else DEFAULT_CONFIG.repetitions),
+        repetitions=repetitions,
         seed=arguments.seed,
         sampling_interval=arguments.sampling_interval,
         tiny=arguments.tiny,

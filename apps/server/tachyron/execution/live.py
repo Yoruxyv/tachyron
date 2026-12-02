@@ -18,6 +18,7 @@ State = Literal["QUEUED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "UNCONF
 Phase = Literal["queued", "preparing", "calibration", "execution"]
 Coverage = Literal["best_effort", "best_effort_with_gaps", "unavailable"]
 TERMINAL = ("COMPLETED", "FAILED", "CANCELLED", "UNCONFIRMED")
+_NO_ADMITTED_POOL = "No telemetry pool is admitted"
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,7 +276,7 @@ class LiveTelemetry:
         with self._lock:
             pool = self._pool
             if pool is None:
-                raise RuntimeError("No telemetry pool is admitted")
+                raise RuntimeError(_NO_ADMITTED_POOL)
             pool.observe(event)
             self._append(
                 {
@@ -289,7 +290,7 @@ class LiveTelemetry:
         """Count a published image receipt independently of worker delivery."""
         with self._lock:
             if self._pool is None:
-                raise RuntimeError("No telemetry pool is admitted")
+                raise RuntimeError(_NO_ADMITTED_POOL)
             self._pool.progress.acknowledge(outcome)
 
     def finish_pool(self, result: ExecutionResult | None) -> None:
@@ -297,7 +298,7 @@ class LiveTelemetry:
         with self._lock:
             pool = self._pool
             if pool is None:
-                raise RuntimeError("No telemetry pool is admitted")
+                raise RuntimeError(_NO_ADMITTED_POOL)
             channel = self._channel
             if channel is not None:
                 self._dropped += channel.dropped.value

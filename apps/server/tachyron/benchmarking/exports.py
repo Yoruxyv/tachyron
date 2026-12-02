@@ -12,13 +12,13 @@ from typing import cast
 
 from tachyron.benchmarking.evidence import (
     _boolean,
-    _environment,
     _exact,
     _integer,
     _list,
     _number,
     _object,
     _string,
+    parse_environment,
     parse_telemetry,
 )
 from tachyron.benchmarking.models import (
@@ -234,7 +234,7 @@ def _context(value: object) -> Context:
         _integer(data["input_bytes"]),
         TransformConfig(_integer(transform["width"]), _integer(transform["height"])),
         ResourceLimits(**{key: _integer(value) for key, value in limits.items()}),
-        _environment(data["environment"]),
+        parse_environment(data["environment"]),
         _boolean(data["tiny"]),
         _number(data["sampling_interval"]),
         pipeline=_string(data["pipeline"]),

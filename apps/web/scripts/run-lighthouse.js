@@ -80,6 +80,29 @@ async function stopApi(child) {
   ]);
 }
 
+/** @param {import('node:net').Server | import('node:http').Server} server Owned TCP or HTTP server. */
+function closeServer(server) {
+  return new Promise((done, reject) => {
+    if ('closeAllConnections' in server) server.closeAllConnections();
+    server.close((error) => (error ? reject(error) : done(undefined)));
+  });
+}
+
+/** @param {number} port Loopback port to probe, or zero for an available port. */
+async function probePort(port) {
+  const probe = createServer();
+  probe.listen(port, '127.0.0.1');
+  try {
+    await once(probe, 'listening');
+    const address = probe.address();
+    if (address === null || typeof address === 'string')
+      throw new Error('Cannot determine the audit port.');
+    return address.port;
+  } finally {
+    if (probe.listening) await closeServer(probe);
+  }
+}
+
 /**
  * Audit the shipped production build against an empty, real, isolated API.
  *
@@ -110,8 +133,8 @@ export async function runAudits() {
     'lighthouse-reports',
     new Date().toISOString().replaceAll(':', '-').replace('.', '-'),
   );
-  let status = 1;
-  let cleanupFailed = false;
+  let status;
+  let cleanupFailed;
   try {
     mkdirSync(directory, { recursive: true });
     await execute(
@@ -130,13 +153,7 @@ export async function runAudits() {
     await build({ root: frontendDirectory });
     controller.signal.throwIfAborted();
     // Refuse to use an unrelated service that happens to occupy the audit port.
-    const portProbe = await import('node:net');
-    const probe = portProbe.createServer();
-    probe.listen(8001, '127.0.0.1');
-    await once(probe, 'listening');
-    await new Promise((done, reject) =>
-      probe.close((error) => (error ? reject(error) : done(undefined))),
-    );
+    await probePort(8001);
     api = spawn(
       'uv',
       [
@@ -165,16 +182,7 @@ export async function runAudits() {
         proxy: { '/api': apiUrl, '/health': apiUrl },
       },
     });
-    const debugServer = createServer();
-    debugServer.listen(0, '127.0.0.1');
-    await once(debugServer, 'listening');
-    const address = debugServer.address();
-    if (address === null || typeof address === 'string')
-      throw new Error('Cannot reserve a browser debugging port.');
-    const chromePort = address.port;
-    await new Promise((done, reject) =>
-      debugServer.close((error) => (error ? reject(error) : done(undefined))),
-    );
+    const chromePort = await probePort(0);
     chrome = await chromium.launch({
       headless: true,
       args: [`--remote-debugging-port=${chromePort}`],
@@ -204,11 +212,12 @@ export async function runAudits() {
         console.log(
           `Lighthouse ${profile} ${run}/${LIGHTHOUSE_BUDGET.runCount}`,
         );
+        const reportPath = resolve(directory, `${profile}-${run}.json`);
         const args = [
           resolve(frontendDirectory, 'node_modules/lighthouse/cli/index.js'),
           previewUrl,
           '--output=json',
-          `--output-path=${resolve(directory, `${profile}-${run}.json`)}`,
+          `--output-path=${reportPath}`,
           `--port=${chromePort}`,
           '--only-categories=performance,accessibility,best-practices,seo',
           '--max-wait-for-load=45000',
@@ -232,15 +241,7 @@ export async function runAudits() {
     const httpServer = server?.httpServer;
     const cleanup = await Promise.allSettled([
       Promise.resolve().then(() => chrome?.close()),
-      httpServer
-        ? new Promise((done, reject) => {
-            if ('closeAllConnections' in httpServer)
-              httpServer.closeAllConnections();
-            httpServer.close((error) =>
-              error ? reject(error) : done(undefined),
-            );
-          })
-        : undefined,
+      httpServer ? closeServer(httpServer) : undefined,
       api ? stopApi(api) : undefined,
     ]);
     for (const result of cleanup)

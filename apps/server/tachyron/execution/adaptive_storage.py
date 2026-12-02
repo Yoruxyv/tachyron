@@ -8,9 +8,9 @@ from typing import Literal, cast
 from uuid import UUID
 
 from tachyron.benchmarking.evidence import (
-    _environment,
     _exact,
     _number,
+    parse_environment,
     parse_telemetry,
 )
 from tachyron.benchmarking.models import Environment
@@ -151,7 +151,7 @@ def _resources(value: object) -> Resources:
     }:
         raise ValueError("Invalid platform constraint observation")
     result = Resources(
-        _environment(data["environment"]),
+        parse_environment(data["environment"]),
         _optional_number(data["cpu_quota_cores"]),
         _optional_number(data["cgroup_memory_headroom_mib"]),
         status,
@@ -716,7 +716,7 @@ def _read_execution_context(
     environment: Environment,
 ) -> dict[str, object]:
     admission = _read(directory, EXECUTION_ADMISSION_FILENAME)
-    observed = _environment(admission["environment"])
+    observed = parse_environment(admission["environment"])
     if calibration_runtime(observed) != calibration_runtime(environment):
         raise ValueError("Execution runtime contradicts the calibration")
     if admission["execution_id"] != execution_id or admission["config"] != asdict(

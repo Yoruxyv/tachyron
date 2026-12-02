@@ -73,6 +73,24 @@ with the matching V8 coverage provider. Coverage includes all application source
 including the browser bootstrap, and produces text, HTML, and LCOV under the ignored
 `apps/web/coverage/` directory. There is no arbitrary percentage gate.
 
+## VS Code interpreter
+
+Open the repository root as the workspace. After the backend `uv sync` above,
+use **Python: Select Interpreter** to select
+`apps/server/.venv/Scripts/python.exe` on Windows or
+`apps/server/.venv/bin/python` on Linux and macOS. If that environment lives at
+a new path after moving the checkout, enter the current path explicitly.
+Confirm the interpreter and package location from the repository root:
+
+```powershell
+uv run --locked --project apps/server python -c "import sys, tachyron; print(sys.executable); print(tachyron.__file__)"
+```
+
+The selected interpreter should match the executable printed by `uv`. If editor
+diagnostics persist, compare them with the configured Pyright command above.
+The checked-in `pythonVersion` sets the supported language baseline independently
+of the interpreter used for local development.
+
 ## Repository text
 
 `scripts/check_repository.py` is a read-only standard-library check. Git selects
@@ -126,6 +144,11 @@ The backend test matrix covers regular CPython 3.11, 3.12, 3.13 and 3.14 on
 dev extra, runs the complete backend suite in separate ordinary/spawn steps,
 and builds both wheel and source distribution. Lint and typing run once at the
 3.11 language baseline; they are not duplicated across all eight jobs.
+
+The backend job timeout covers setup, both test steps, and package checks. It is
+20 minutes on Windows and 10 minutes on Ubuntu. When a lane fails, inspect its
+job annotations and the elapsed time of each step. A failed test or package
+probe needs its own investigation even when other lanes finish faster.
 
 Each distribution is installed into its own temporary environment outside the
 checkout, with runtime versions constrained by an export of the unchanged lock.

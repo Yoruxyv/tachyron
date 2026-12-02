@@ -323,11 +323,9 @@ def inspect_execution(directory: Path) -> ExecutionResult:
                 ):
                     raise ValueError("Invalid acknowledgement owner")
                 outcome = _outcome(record["outcome"], entry.relative_path)
-            state: ItemState = (
-                "UNKNOWN"
-                if outcome is None
-                else ("SUCCEEDED" if outcome.success else "FAILED")
-            )
+            state: ItemState = "UNKNOWN"
+            if outcome is not None:
+                state = "SUCCEEDED" if outcome.success else "FAILED"
             items.append(ItemResult(entry.relative_path, state, outcome))
         return ExecutionResult(
             identifier,
