@@ -13,10 +13,8 @@ export default function FolderReview({
   readonly disabled: boolean;
 }) {
   const { files, name } = importer;
-  const unsupported = files.filter((entry) => entry.unsupported);
-  const included = files.filter((entry) => entry.included);
-  const bytes = included.reduce((total, entry) => total + entry.file.size, 0);
-  const problems = included.filter((entry) => entry.problem);
+  const { unsupported, included, bytes, problems, overLimit } =
+    importer.selection;
   const excluded = files.length - included.length;
   const fileNoun = included.length === 1 ? 'file' : 'files';
   const confirmed = useRef<HTMLInputElement>(null);
@@ -43,10 +41,6 @@ export default function FolderReview({
         </p>
       </section>
     );
-  const overLimit =
-    !importer.policy ||
-    included.length > importer.policy.max_files ||
-    bytes > importer.policy.max_total_bytes;
   return (
     <>
       <label>

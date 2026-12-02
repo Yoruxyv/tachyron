@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Dataset } from '@/api/contracts';
 import { ApiError } from '@/api/benchmarks';
@@ -12,6 +12,12 @@ import {
   type ImportOperation,
   type ImportPolicy,
 } from '@/api/datasetImports';
+import {
+  PreparationError,
+  preparationFailed,
+  prepareImport,
+  type Preparation,
+} from '../prepareImport';
 import { reviewFile, type ReviewFile } from '../reviewFile';
 
 export type { ReviewFile } from '../reviewFile';
@@ -23,6 +29,39 @@ export interface ImportFeedback {
   readonly announce?: boolean;
 }
 const key = 'tachyron.import.v1';
+const preAdmissionErrors = new Set([
+  'import_busy',
+  'workload_busy',
+  'catalog_capacity',
+  'dataset_id_conflict',
+  'coordinator_unavailable',
+  'request_forbidden',
+  'invalid_host',
+  'invalid_request',
+  'invalid_multipart',
+]);
+
+interface ImportAttempt {
+  readonly id: string;
+  readonly controller: AbortController;
+  phase: 'preparing' | 'uploading';
+}
+
+function reviewSelection(files: ReviewFile[], policy: ImportPolicy | null) {
+  const included = files.filter((entry) => entry.included);
+  const bytes = included.reduce((total, entry) => total + entry.file.size, 0);
+  return {
+    included,
+    bytes,
+    unsupported: files.filter((entry) => entry.unsupported),
+    problems: included.filter((entry) => entry.problem),
+    overLimit:
+      !policy ||
+      included.length > policy.max_files ||
+      bytes > policy.max_total_bytes,
+  };
+}
+
 function restore(): string {
   try {
     const value = sessionStorage.getItem(key) ?? '';
@@ -46,19 +85,25 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
   const [operation, setOperation] = useState<ImportOperation | null>(null);
   const [identifier, setIdentifier] = useState(restore);
   const [polling, setPolling] = useState(Boolean(identifier));
-  const [preparing, setPreparing] = useState(false);
+  const [phase, setPhase] = useState<ImportAttempt['phase'] | null>(null);
   const [prepared, setPrepared] = useState(0);
-  const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const [revision, setRevision] = useState(0);
-  const worker = useRef<Worker | null>(null);
-  const action = useRef<AbortController | null>(null);
+  const attempt = useRef<ImportAttempt | null>(null);
   const generation = useRef(0);
   const delivered = useRef('');
   const observed = useRef<ImportOperation | null>(null);
   const ready = useRef(onReady);
+  const selection = useMemo(
+    () => reviewSelection(files, policy),
+    [files, policy],
+  );
+  const hasUnfinishedOperation = Boolean(
+    identifier && (!operation || !importTerminal(operation)),
+  );
+  const busy = reviewing || phase !== null || hasUnfinishedOperation;
   useEffect(() => {
     ready.current = onReady;
   }, [onReady]);
@@ -156,19 +201,14 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
   useEffect(
     () => () => {
       generation.current += 1;
-      worker.current?.terminate();
-      action.current?.abort();
+      attempt.current?.controller.abort();
+      attempt.current = null;
     },
     [],
   );
 
   async function choose(selected: File[]) {
-    if (
-      preparing ||
-      uploading ||
-      (identifier && (!operation || !importTerminal(operation)))
-    )
-      return;
+    if (attempt.current || phase !== null || hasUnfinishedOperation) return;
     const current = ++generation.current;
     setSelectionRevision((value) => value + 1);
     setOpen(true);
@@ -226,165 +266,140 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
   }
 
   function start() {
-    if (!policy || reviewing || preparing || uploading || identifier) return;
-    const selected = files.filter((entry) => entry.included);
-    const bytes = selected.reduce((total, entry) => total + entry.file.size, 0);
+    if (!policy || reviewing || phase || identifier || attempt.current) return;
+    const { included, overLimit, unsupported, problems } = selection;
     if (
-      !selected.length ||
-      selected.length > policy.max_files ||
-      bytes > policy.max_total_bytes ||
-      files.some((entry) => entry.unsupported) ||
-      selected.some((entry) => entry.problem)
+      !included.length ||
+      overLimit ||
+      unsupported.length ||
+      problems.length
     ) {
       setError('Review included files and import limits before confirming.');
       return;
     }
-    const id = crypto.randomUUID();
+    const next: ImportAttempt = {
+      id: crypto.randomUUID(),
+      controller: new AbortController(),
+      phase: 'preparing',
+    };
+    attempt.current = next;
+    generation.current += 1;
     initiated.current = true;
-    const current = ++generation.current;
-    const controller = new AbortController();
-    action.current = controller;
     setError('');
-    setPreparing(true);
+    setPhase('preparing');
     setPrepared(0);
     setOperation(null);
     observed.current = null;
-    const failed = () => {
-      if (current !== generation.current) return;
-      worker.current?.terminate();
-      worker.current = null;
-      setPreparing(false);
-      setError('Unable to prepare files. Choose the folder again.');
-    };
-    let preparation: Worker;
+    void prepareAndUpload(next, policy, {
+      files: included.map((entry) => entry.file),
+      paths: included.map((entry) => entry.path),
+      displayName: name,
+      excluded: files.length - included.length,
+    });
+  }
+
+  async function prepareAndUpload(
+    pending: ImportAttempt,
+    policy: ImportPolicy,
+    input: Preparation,
+  ) {
+    const { signal } = pending.controller;
     try {
-      preparation = new Worker(
-        new URL('../prepare.worker.ts', import.meta.url),
-        { type: 'module' },
+      const { metadata, digest } = await prepareImport(
+        input,
+        signal,
+        setPrepared,
       );
-    } catch {
-      failed();
-      return;
-    }
-    worker.current = preparation;
-    preparation.onerror = failed;
-    preparation.onmessage = (event: MessageEvent<unknown>) => {
-      if (
-        current !== generation.current ||
-        !event.data ||
-        typeof event.data !== 'object'
-      )
-        return;
-      const data = event.data;
-      if (
-        'kind' in data &&
-        data.kind === 'progress' &&
-        'count' in data &&
-        typeof data.count === 'number'
-      ) {
-        setPrepared(data.count);
-        return;
-      }
-      preparation.terminate();
-      worker.current = null;
-      setPreparing(false);
-      if (
-        !('metadata' in data) ||
-        typeof data.metadata !== 'string' ||
-        !('digest' in data) ||
-        typeof data.digest !== 'string'
-      ) {
-        setError('Unable to prepare files.');
-        return;
-      }
-      if (
-        new TextEncoder().encode(data.metadata).length > policy.metadata_bytes
-      ) {
+      if (signal.aborted) return;
+      if (new TextEncoder().encode(metadata).length > policy.metadata_bytes) {
         setError('Selection metadata is too large. Choose a smaller folder.');
         return;
       }
       const body = new FormData();
-      body.append('metadata', data.metadata);
-      selected.forEach((entry, index) =>
-        body.append(`file-${index}`, entry.file, 'image'),
+      body.append('metadata', metadata);
+      input.files.forEach((file, index) =>
+        body.append(`file-${index}`, file, 'image'),
       );
-      try {
-        sessionStorage.setItem(key, id);
-      } catch {
-        setError('Reload recovery is unavailable. Keep this tab open.');
-      }
-      setIdentifier(id);
-      setPolling(true);
-      setUploading(true);
-      void uploadImport(
-        body,
-        id,
-        data.digest,
+      const timeout =
         (policy.receive_seconds +
-          policy.image_seconds * (selected.length + 1) +
+          policy.image_seconds * (input.files.length + 1) +
           30) *
-          1000,
-        controller.signal,
-        setProgress,
-      )
-        .then((value) => {
-          if (current === generation.current) accept(value);
-        })
-        .catch((failure: unknown) =>
-          uploadFailed(failure, id, current, controller.signal),
-        )
-        .finally(() => {
-          if (current === generation.current) setUploading(false);
-        });
-    };
-    try {
-      preparation.postMessage({
-        files: selected.map((entry) => entry.file),
-        paths: selected.map((entry) => entry.path),
-        displayName: name,
-        excluded: files.length - selected.length,
-      });
-    } catch {
-      failed();
+        1000;
+      await sendPreparedImport(pending, body, digest, timeout);
+    } catch (failure) {
+      if (!signal.aborted)
+        setError(
+          failure instanceof PreparationError
+            ? failure.message
+            : preparationFailed,
+        );
+    } finally {
+      if (attempt.current === pending) {
+        attempt.current = null;
+        setPhase(null);
+      }
     }
   }
-  async function uploadFailed(
+
+  async function sendPreparedImport(
+    pending: ImportAttempt,
+    body: FormData,
+    digest: string,
+    timeout: number,
+  ) {
+    const {
+      id,
+      controller: { signal },
+    } = pending;
+    try {
+      sessionStorage.setItem(key, id);
+    } catch {
+      setError('Reload recovery is unavailable. Keep this tab open.');
+    }
+    pending.phase = 'uploading';
+    setIdentifier(id);
+    setPolling(true);
+    setPhase('uploading');
+    try {
+      const value = await uploadImport(
+        body,
+        id,
+        digest,
+        timeout,
+        signal,
+        (value) => {
+          if (!signal.aborted) setProgress(value);
+        },
+      );
+      if (!signal.aborted) accept(value);
+    } catch (failure) {
+      await reconcileUploadFailure(failure, id, signal);
+    }
+  }
+
+  async function reconcileUploadFailure(
     failure: unknown,
     id: string,
-    current: number,
     signal: AbortSignal,
   ) {
-    if (
-      current !== generation.current ||
-      signal.aborted ||
-      (observed.current && importTerminal(observed.current))
-    )
-      return;
+    const outcomeKnown = () =>
+      observed.current !== null && importTerminal(observed.current);
+    if (signal.aborted || outcomeKnown()) return;
     setError('Upload response unconfirmed. Check operation status.');
     if (!(failure instanceof ApiError) || failure.status === 0) return;
     try {
       const value = await getImport(id, signal);
-      if (current === generation.current && !signal.aborted) accept(value);
+      if (!signal.aborted) accept(value);
     } catch (error) {
       if (
-        current !== generation.current ||
         signal.aborted ||
+        outcomeKnown() ||
         !(error instanceof ApiError) ||
         error.status !== 404 ||
-        ![
-          'import_busy',
-          'workload_busy',
-          'catalog_capacity',
-          'dataset_id_conflict',
-          'coordinator_unavailable',
-          'request_forbidden',
-          'invalid_host',
-          'invalid_request',
-          'invalid_multipart',
-        ].includes(failure.code)
+        !preAdmissionErrors.has(failure.code)
       )
         return;
-      // An HTTP rejection has completed; a missing receipt proves no later publication.
+      // Release a definitively rejected submission only after checking its receipt.
       setIdentifier('');
       setOperation(null);
       observed.current = null;
@@ -397,26 +412,24 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
       }
     }
   }
+
   async function cancel() {
     if (cancelling) return;
-    if (reviewing || preparing) {
+    const pending = attempt.current;
+    attempt.current = null;
+    pending?.controller.abort();
+    setPhase(null);
+    if (reviewing || pending?.phase === 'preparing') {
       generation.current += 1;
-      worker.current?.terminate();
-      worker.current = null;
-      setPreparing(false);
       setReviewing(false);
       return;
     }
-    action.current?.abort();
-    setUploading(false);
-    if (!identifier) return;
+    const id = pending?.id ?? identifier;
+    if (!id) return;
     const current = generation.current;
     setCancelling(true);
     try {
-      const value = await cancelImport(
-        identifier,
-        new AbortController().signal,
-      );
+      const value = await cancelImport(id, new AbortController().signal);
       if (current !== generation.current) return;
       accept(value);
       if (!observed.current || !importTerminal(observed.current))
@@ -434,13 +447,7 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
     cancelling,
     show: () => setOpen(true),
     close: () => {
-      if (
-        reviewing ||
-        preparing ||
-        uploading ||
-        (identifier && (!operation || !importTerminal(operation)))
-      )
-        return;
+      if (busy || attempt.current) return;
       setOpen(false);
       setFiles([]);
       setError('');
@@ -455,24 +462,21 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
           'Acknowledge the included images and exclusions before importing.',
       }),
     files,
+    selection,
     reviewing,
     selectionRevision,
     name,
     setName,
     policy,
     operation,
-    preparing,
+    preparing: phase === 'preparing',
     prepared,
-    uploading,
+    uploading: phase === 'uploading',
     progress,
     error,
     polling,
     identifier,
-    busy:
-      reviewing ||
-      preparing ||
-      uploading ||
-      Boolean(identifier && (!operation || !importTerminal(operation))),
+    busy,
     choose,
     start,
     cancel,

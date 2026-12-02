@@ -1,11 +1,6 @@
 /** Hash one bounded original at a time without blocking the dashboard. */
-export {};
-interface Preparation {
-  files: File[];
-  paths: string[];
-  displayName: string;
-  excluded: number;
-}
+import type { Preparation } from './prepareImport';
+
 const hex = (bytes: ArrayBuffer) =>
   [...new Uint8Array(bytes)]
     .map((value) => value.toString(16).padStart(2, '0'))

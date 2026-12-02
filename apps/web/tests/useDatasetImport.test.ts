@@ -150,7 +150,7 @@ it('releases a rejected operation only after an HTTP response and confirmed miss
   act(() => result.current.start());
   expect(result.current.preparing).toBe(true);
   expect(PreparationWorker.current).toBeDefined();
-  act(() => PreparationWorker.current?.complete());
+  await act(async () => PreparationWorker.current?.complete());
   expect(api.uploadImport).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(result.current.uploading).toBe(false));
   expect(result.current.identifier).toBe('');
@@ -178,7 +178,7 @@ it('does not replace READY with an earlier in-flight status snapshot', async () 
   await waitFor(() => expect(result.current.policy).not.toBeNull());
   await act(() => result.current.choose([selectedFile()]));
   act(() => result.current.start());
-  act(() => PreparationWorker.current?.complete());
+  await act(async () => PreparationWorker.current?.complete());
   expect(api.getImport).toHaveBeenCalledTimes(1);
   await act(async () => {
     completeUpload?.(receipt('READY'));
@@ -202,7 +202,7 @@ it('releases preparation state if the browser cannot construct its worker', asyn
   const { result } = renderHook(() => useDatasetImport(vi.fn()));
   await waitFor(() => expect(result.current.policy).not.toBeNull());
   await act(() => result.current.choose([selectedFile()]));
-  act(() => result.current.start());
+  await act(async () => result.current.start());
   expect(result.current.busy).toBe(false);
   expect(result.current.error).toBe(
     'Unable to prepare files. Choose the folder again.',
@@ -219,7 +219,7 @@ it.each([new ApiError('Response lost'), new ApiError('Proxy failure', 503)])(
     await waitFor(() => expect(result.current.policy).not.toBeNull());
     await act(() => result.current.choose([selectedFile()]));
     act(() => result.current.start());
-    act(() => PreparationWorker.current?.complete());
+    await act(async () => PreparationWorker.current?.complete());
     await waitFor(() => expect(result.current.uploading).toBe(false));
     expect(result.current.identifier).toBe(id);
     expect(result.current.busy).toBe(true);
@@ -264,12 +264,133 @@ it('cleans up a worker when posting selected files fails', async () => {
   const { result } = renderHook(() => useDatasetImport(vi.fn()));
   await waitFor(() => expect(result.current.policy).not.toBeNull());
   await act(() => result.current.choose([selectedFile()]));
-  act(() => result.current.start());
+  await act(async () => result.current.start());
   expect(result.current.busy).toBe(false);
   expect(PreparationWorker.current?.terminate).toHaveBeenCalledTimes(1);
   expect(result.current.error).toBe(
     'Unable to prepare files. Choose the folder again.',
   );
+});
+
+it('owns one preparation and upload across repeated starts and queued worker callbacks', async () => {
+  vi.spyOn(api, 'getImport').mockImplementation(() => new Promise(() => {}));
+  const upload = vi
+    .spyOn(api, 'uploadImport')
+    .mockImplementation(() => new Promise(() => {}));
+  const { result } = renderHook(() => useDatasetImport(vi.fn()));
+  await waitFor(() => expect(result.current.policy).not.toBeNull());
+  await act(() => result.current.choose([selectedFile()]));
+  act(() => {
+    result.current.start();
+    result.current.start();
+  });
+  expect(PreparationWorker.instances).toHaveLength(1);
+  const worker = PreparationWorker.current;
+  const receive = worker?.onmessage;
+  const fail = worker?.onerror;
+  const complete = new MessageEvent('message', {
+    data: { kind: 'complete', metadata: '{}', digest: 'a'.repeat(64) },
+  });
+  await act(async () => {
+    receive?.(complete);
+    receive?.(
+      new MessageEvent('message', { data: { kind: 'progress', count: 99 } }),
+    );
+    receive?.(complete);
+    fail?.();
+    await Promise.resolve();
+  });
+  expect(worker?.terminate).toHaveBeenCalledTimes(1);
+  expect(result.current.prepared).toBe(0);
+  expect(result.current.error).toBe('');
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(upload.mock.calls[0]?.[1]).toBe(id);
+});
+
+it('aborts upload on unmount and recovers its saved ID without another POST', async () => {
+  vi.spyOn(api, 'getImport')
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue(receipt('READY'));
+  let finishUpload: ((value: ImportOperation) => void) | undefined;
+  const upload = vi.spyOn(api, 'uploadImport').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishUpload = resolve;
+      }),
+  );
+  const ready = vi.fn();
+  const first = renderHook(() => useDatasetImport(ready));
+  await waitFor(() => expect(first.result.current.policy).not.toBeNull());
+  await act(() => first.result.current.choose([selectedFile()]));
+  act(() => first.result.current.start());
+  await act(async () => PreparationWorker.current?.complete());
+  await waitFor(() => expect(first.result.current.uploading).toBe(true));
+  expect(sessionStorage.getItem('tachyron.import.v1')).toBe(id);
+  const signal = upload.mock.calls[0]?.[4];
+  expect(signal?.aborted).toBe(false);
+  first.unmount();
+  expect(signal?.aborted).toBe(true);
+  await act(async () => {
+    finishUpload?.(receipt('READY'));
+    await Promise.resolve();
+  });
+  expect(ready).not.toHaveBeenCalled();
+  const resumed = renderHook(() => useDatasetImport(ready));
+  await waitFor(() =>
+    expect(resumed.result.current.operation?.state).toBe('READY'),
+  );
+  expect(ready).toHaveBeenCalledExactlyOnceWith(dataset);
+  expect(upload).toHaveBeenCalledTimes(1);
+});
+
+it('preserves a terminal receipt if failed-upload reconciliation later returns 404', async () => {
+  let confirm: ((value: ImportOperation) => void) | undefined;
+  let rejectLookup: ((reason: Error) => void) | undefined;
+  let rejectUpload: ((reason: Error) => void) | undefined;
+  const lookup = vi
+    .spyOn(api, 'getImport')
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          confirm = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectLookup = reject;
+        }),
+    );
+  vi.spyOn(api, 'uploadImport').mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectUpload = reject;
+      }),
+  );
+  const ready = vi.fn();
+  const { result } = renderHook(() => useDatasetImport(ready));
+  await waitFor(() => expect(result.current.policy).not.toBeNull());
+  await act(() => result.current.choose([selectedFile()]));
+  act(() => result.current.start());
+  await act(async () => PreparationWorker.current?.complete());
+  expect(lookup).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    rejectUpload?.(
+      new ApiError('Another import is active.', 429, 1000, 'import_busy'),
+    );
+  });
+  await waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    confirm?.(receipt('READY'));
+  });
+  expect(ready).toHaveBeenCalledExactlyOnceWith(dataset);
+  await act(async () => {
+    rejectLookup?.(new ApiError('missing', 404));
+  });
+  expect(result.current.operation?.state).toBe('READY');
+  expect(result.current.error).toBe('');
+  expect(result.current.uploading).toBe(false);
+  expect(sessionStorage.getItem('tachyron.import.v1')).toBe(id);
 });
 
 it('keeps cancellation failures unconfirmed until status verifies the outcome', async () => {
@@ -294,15 +415,30 @@ it('recovers a committed registration after POST returns a cleanup failure', asy
     .spyOn(api, 'getImport')
     .mockImplementationOnce(() => new Promise(() => {}))
     .mockResolvedValue(receipt('READY'));
-  vi.spyOn(api, 'uploadImport').mockRejectedValue(
-    new ApiError('Worker cleanup unavailable', 503, 1000, 'worker_unavailable'),
+  let rejectUpload: ((reason: Error) => void) | undefined;
+  vi.spyOn(api, 'uploadImport').mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectUpload = reject;
+      }),
   );
   const ready = vi.fn();
   const { result } = renderHook(() => useDatasetImport(ready));
   await waitFor(() => expect(result.current.policy).not.toBeNull());
   await act(() => result.current.choose([selectedFile()]));
   act(() => result.current.start());
-  act(() => PreparationWorker.current?.complete());
+  await act(async () => PreparationWorker.current?.complete());
+  expect(fetchReceipt).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    rejectUpload?.(
+      new ApiError(
+        'Worker cleanup unavailable',
+        503,
+        1000,
+        'worker_unavailable',
+      ),
+    );
+  });
   await waitFor(() => expect(result.current.operation?.state).toBe('READY'));
   expect(fetchReceipt).toHaveBeenCalledTimes(2);
   expect(ready).toHaveBeenCalledExactlyOnceWith(dataset);
@@ -421,7 +557,7 @@ it('emits success only for a newly initiated READY operation, closes review and 
   await waitFor(() => expect(result.current.policy).not.toBeNull());
   await act(() => result.current.choose([imageFile()]));
   act(() => result.current.start());
-  act(() => PreparationWorker.current?.complete());
+  await act(async () => PreparationWorker.current?.complete());
   await waitFor(() => expect(result.current.operation?.state).toBe('READY'));
   expect(result.current.open).toBe(false);
   expect(result.current.files).toEqual([]);

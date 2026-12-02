@@ -412,7 +412,7 @@ describe('native folder import workflow', () => {
     );
     expect(screen.getByText('Preparing originals: 0/1')).toBeVisible();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    act(() =>
+    await act(async () =>
       WorkerFixture.instances[0]?.onmessage?.(
         new MessageEvent('message', {
           data: { kind: 'complete', metadata: '{}', digest: 'a'.repeat(64) },

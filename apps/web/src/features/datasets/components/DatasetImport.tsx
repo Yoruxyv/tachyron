@@ -14,37 +14,7 @@ export default function DatasetImport({
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    const opener = document.activeElement;
-    const root = document.documentElement;
-    const { overflow, scrollbarGutter } = root.style;
-    if (innerWidth > root.clientWidth) root.style.scrollbarGutter = 'stable';
-    root.style.overflow = 'hidden';
-    // Native bubbling also covers the diagnostics toast portaled into this dialog.
-    const keydown = (event: KeyboardEvent) => containFocus(event, element);
-    element.addEventListener('keydown', keydown);
-    element.showModal();
-    return () => {
-      element.close();
-      element.removeEventListener('keydown', keydown);
-      root.style.overflow = overflow;
-      root.style.scrollbarGutter = scrollbarGutter;
-      if (
-        opener instanceof HTMLElement &&
-        opener.isConnected &&
-        opener.matches('button, a, input, select, [tabindex]') &&
-        !opener.matches(':disabled')
-      )
-        opener.focus({ preventScroll: true });
-      else {
-        const target =
-          document.querySelector<HTMLButtonElement>(
-            '.import-trigger:not(:disabled)',
-          ) ?? document.getElementById('main-content');
-        target?.focus({ preventScroll: true });
-      }
-    };
+    if (dialog.current) return showImportDialog(dialog.current);
   }, []);
   useLayoutEffect(() => {
     title.current?.focus({ preventScroll: true });
@@ -152,6 +122,38 @@ export default function DatasetImport({
   );
 }
 
+function showImportDialog(dialog: HTMLDialogElement) {
+  const opener = document.activeElement;
+  const root = document.documentElement;
+  const { overflow, scrollbarGutter } = root.style;
+  if (innerWidth > root.clientWidth) root.style.scrollbarGutter = 'stable';
+  root.style.overflow = 'hidden';
+  // Native bubbling also covers the diagnostics toast portaled into this dialog.
+  const keydown = (event: KeyboardEvent) => containFocus(event, dialog);
+  dialog.addEventListener('keydown', keydown);
+  dialog.showModal();
+  return () => {
+    dialog.close();
+    dialog.removeEventListener('keydown', keydown);
+    root.style.overflow = overflow;
+    root.style.scrollbarGutter = scrollbarGutter;
+    if (
+      opener instanceof HTMLElement &&
+      opener.isConnected &&
+      opener.matches('button, a, input, select, [tabindex]') &&
+      !opener.matches(':disabled')
+    ) {
+      opener.focus({ preventScroll: true });
+      return;
+    }
+    const target =
+      document.querySelector<HTMLButtonElement>(
+        '.import-trigger:not(:disabled)',
+      ) ?? document.getElementById('main-content');
+    target?.focus({ preventScroll: true });
+  };
+}
+
 function containFocus(event: KeyboardEvent, dialog: HTMLDialogElement) {
   if (event.key !== 'Tab') return;
   const controls = dialog.querySelectorAll<HTMLElement>(
@@ -172,7 +174,7 @@ function containFocus(event: KeyboardEvent, dialog: HTMLDialogElement) {
 }
 
 function statusText(importer: ReturnType<typeof useDatasetImport>): string {
-  const included = importer.files.filter((entry) => entry.included).length;
+  const included = importer.selection.included.length;
   if (importer.reviewing) return 'Inspecting selected folder entries…';
   if (importer.preparing)
     return `Preparing originals: ${importer.prepared}/${included}`;
@@ -182,10 +184,7 @@ function statusText(importer: ReturnType<typeof useDatasetImport>): string {
   if (importer.uploading) return 'Transferring files; registration is pending.';
   if (operation) return `Import ${operation.state.toLowerCase()}`;
   if (importer.identifier) return 'Recovering recorded operation status…';
-  if (
-    importer.files.length &&
-    !importer.files.some((entry) => entry.unsupported)
-  )
+  if (importer.files.length && !importer.selection.unsupported.length)
     return `Review ${included} included ${included === 1 ? 'file' : 'files'} and confirm exclusions before uploading.`;
   return '';
 }
