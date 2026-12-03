@@ -30,6 +30,7 @@ from tachyron.benchmarking.models import (
     Experiment,
     ParityBenchmarkConfig,
     RunRecord,
+    Step,
     Telemetry,
     finite,
     make_plan,
@@ -52,6 +53,7 @@ from tachyron.workers import run_parallel
 
 logger = logging.getLogger(__name__)
 DEFAULT_CONFIG = BenchmarkConfig()
+_PoolRunner = Callable[[DatasetManifest, Path, TransformConfig, int], BatchResult]
 
 
 def _stamp() -> str:
@@ -129,6 +131,144 @@ def _publish_failed_attempt(
         )
 
 
+def _prepare_experiment(
+    manifest: DatasetManifest,
+    output_dir: Path,
+    transform: TransformConfig,
+    config: BenchmarkSchedule,
+) -> tuple[Path, Context, str, tuple[Step, ...]]:
+    """Prepare owned storage and publish the immutable schedule before execution."""
+    directory = prepare_run(manifest, output_dir, transform)
+    verify = isinstance(config, ParityBenchmarkConfig)
+    context = Context(
+        manifest.sha256,
+        len(manifest.entries),
+        manifest.total_bytes,
+        transform,
+        manifest.limits,
+        capture_environment(),
+        config.tiny,
+        config.sampling_interval,
+        execution_mode=COMPARISON_MODE if verify else "process_pool",
+        timing_policy=COMPARISON_TIMING_POLICY if verify else TIMING_POLICY,
+    )
+    identifier = str(uuid4())
+    plan = make_plan(config, identifier)
+    (directory / "batches").mkdir()
+    (directory / "records").mkdir()
+    publish_bytes(
+        directory,
+        "plan.json",
+        encode_document(
+            {
+                "schema_version": config.schema_version,
+                "experiment_id": identifier,
+                "context_id": context.digest,
+                "context": asdict(context),
+                "config": asdict(config),
+                "plan": [asdict(step) for step in plan],
+                "status": "running",
+            }
+        ),
+    )
+    return directory, context, identifier, plan
+
+
+class _BatchAttempt:
+    """Own one sampler and preserve the latest batch evidence if a phase raises."""
+
+    def __init__(self, step: Step, context: Context) -> None:
+        self._context = context
+        self._sampler = Sampler(context.sampling_interval)
+        stamp = _stamp()
+        self.record = RunRecord(
+            step,
+            context.digest,
+            stamp,
+            stamp,
+            None,
+            None,
+            None,
+            "failed",
+            "execution_failure",
+            Telemetry(),
+        )
+        self._error_code = "provenance_changed"
+
+    def _measure(
+        self, manifest: DatasetManifest, directory: Path, batch_runner: _PoolRunner
+    ) -> BatchResult:
+        """Time processing and settle the sampler even when processing raises."""
+        batch: BatchResult | None = None
+        start: float | None = None
+        step = self.record.step
+        transform = self._context.transform
+        try:
+            _check_environment(self._context)
+            self._error_code = "execution_failure"
+            self._sampler.start()
+            self.record = replace(self.record, started_at=_stamp())
+            start = perf_counter()
+            batch_dir = directory / "batches" / step.run_id
+            # Preserve the runtime guard if a pool violates its return contract.
+            batch = cast(
+                "BatchResult | None",
+                batch_runner(manifest, batch_dir, transform, step.workers)
+                if step.workers
+                else run_sequential(manifest, batch_dir, transform),
+            )
+        finally:
+            stop = perf_counter() if start is not None else 0.0
+            elapsed = None if start is None else stop - start
+            self.record = replace(
+                self.record,
+                ended_at=_stamp(),
+                elapsed_seconds=elapsed if finite(elapsed) else None,
+                succeeded=batch.succeeded if batch is not None else None,
+                failed=batch.failed if batch is not None else None,
+                telemetry=Telemetry(unavailable_reason="sampling_failed"),
+            )
+            self.record = replace(
+                self.record, telemetry=_finish_sampler(self._sampler, start, stop)
+            )
+        self._error_code = "invalid_duration"
+        if batch is None:
+            raise BenchmarkError("Pool returned no completed batch")
+        if throughput(batch.succeeded, self.record.elapsed_seconds) is None:
+            raise BenchmarkError("Elapsed duration cannot produce a finite image rate")
+        return batch
+
+    def run(
+        self,
+        manifest: DatasetManifest,
+        directory: Path,
+        batch_runner: _PoolRunner,
+        reference: tuple[str | None, ...] | None,
+    ) -> tuple[str | None, tuple[str | None, ...] | None]:
+        """Verify and clean up outside timing, keeping outputs on batch failure."""
+        batch = self._measure(manifest, directory, batch_runner)
+        self._error_code = "provenance_changed"
+        _check_environment(self._context)
+        if self._context.execution_mode == COMPARISON_MODE:
+            self._error_code = "output_verification_failure"
+            parity, reference = verify_outputs(
+                manifest, batch, self._context.transform, reference
+            )
+            self.record = replace(self.record, parity=parity)
+        failure = _batch_failure(self.record)
+        self._error_code = "cleanup_failure"
+        if failure is None:
+            _remove_successful_images(batch)
+        return failure, reference
+
+    def failed_record(self, error: BaseException) -> RunRecord:
+        return replace(
+            self.record,
+            status="interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
+            error_code=self._error_code,
+        )
+
+
 def run_experiment(
     manifest: DatasetManifest,
     output_dir: Path,
@@ -163,124 +303,32 @@ def run_experiment(
         if isinstance(config, CustomBenchmarkConfig):
             admit_custom(manifest, transform, config, cancelled)
             batch_runner = partial(run_parallel, custom_comparison=True)
-        directory = prepare_run(manifest, output_dir, transform)
-        verify = isinstance(config, ParityBenchmarkConfig)
-        context = Context(
-            manifest.sha256,
-            len(manifest.entries),
-            manifest.total_bytes,
-            transform,
-            manifest.limits,
-            capture_environment(),
-            config.tiny,
-            config.sampling_interval,
-            execution_mode=COMPARISON_MODE if verify else "process_pool",
-            timing_policy=COMPARISON_TIMING_POLICY if verify else TIMING_POLICY,
+        directory, context, identifier, plan = _prepare_experiment(
+            manifest, output_dir, transform, config
         )
-        identifier = str(uuid4())
-        plan = make_plan(config, identifier)
-        (directory / "batches").mkdir()
-        (directory / "records").mkdir()
-        publish_bytes(
-            directory,
-            "plan.json",
-            encode_document(
-                {
-                    "schema_version": config.schema_version,
-                    "experiment_id": identifier,
-                    "context_id": context.digest,
-                    "context": asdict(context),
-                    "config": asdict(config),
-                    "plan": [asdict(step) for step in plan],
-                    "status": "running",
-                }
-            ),
-        )
+        verify = context.execution_mode == COMPARISON_MODE
         records: list[RunRecord] = []
-        interrupted = False
+        status = "failed"
         reference: tuple[str | None, ...] | None = None
         for step in plan:
             if cancelled is not None and cancelled():
-                interrupted = True
+                status = "interrupted"
                 break
-            sampler = Sampler(config.sampling_interval)
-            batch: BatchResult | None = None
-            start: float | None = None
-            stamp = _stamp()
-            record = RunRecord(
-                step,
-                context.digest,
-                stamp,
-                stamp,
-                None,
-                None,
-                None,
-                "failed",
-                "execution_failure",
-                Telemetry(),
-            )
-            code = "provenance_changed"
+            attempt = _BatchAttempt(step, context)
             try:
-                try:
-                    _check_environment(context)
-                    code = "execution_failure"
-                    sampler.start()
-                    record = replace(record, started_at=_stamp())
-                    start = perf_counter()
-                    # Preserve the runtime guard if a pool violates its return contract.
-                    batch_dir = directory / "batches" / step.run_id
-                    batch = cast(
-                        "BatchResult | None",
-                        batch_runner(manifest, batch_dir, transform, step.workers)
-                        if step.workers
-                        else run_sequential(manifest, batch_dir, transform),
-                    )
-                finally:
-                    stop = perf_counter() if start is not None else 0.0
-                    elapsed = None if start is None else stop - start
-                    record = replace(
-                        record,
-                        ended_at=_stamp(),
-                        elapsed_seconds=elapsed if finite(elapsed) else None,
-                        succeeded=batch.succeeded if batch is not None else None,
-                        failed=batch.failed if batch is not None else None,
-                        telemetry=Telemetry(unavailable_reason="sampling_failed"),
-                    )
-                    record = replace(
-                        record, telemetry=_finish_sampler(sampler, start, stop)
-                    )
-                code = "invalid_duration"
-                if batch is None:
-                    raise BenchmarkError("Pool returned no completed batch")
-                if throughput(batch.succeeded, record.elapsed_seconds) is None:
-                    raise BenchmarkError(
-                        "Elapsed duration cannot produce a finite image rate"
-                    )
-                code = "provenance_changed"
-                _check_environment(context)
-                if verify:
-                    code = "output_verification_failure"
-                    parity, reference = verify_outputs(
-                        manifest, batch, transform, reference
-                    )
-                    record = replace(record, parity=parity)
-                failure = _batch_failure(record)
-                code = "cleanup_failure"
-                if failure is None:
-                    _remove_successful_images(batch)
-            except BaseException as error:
-                status = (
-                    "interrupted" if isinstance(error, KeyboardInterrupt) else "failed"
+                failure, reference = attempt.run(
+                    manifest, directory, batch_runner, reference
                 )
-                record = replace(record, status=status, error_code=code)
+            except BaseException as error:
+                record = attempt.failed_record(error)
                 records.append(record)
                 failed = Experiment(
-                    identifier, context, config, plan, tuple(records), status
+                    identifier, context, config, plan, tuple(records), record.status
                 )
                 _publish_failed_attempt(failed, directory, include_parity=verify)
                 raise
             record = replace(
-                record,
+                attempt.record,
                 status="failed" if failure else "success",
                 error_code=failure,
             )
@@ -290,11 +338,8 @@ def run_experiment(
                 on_record(record)
             if failure:
                 break
-        status = "failed"
-        if interrupted:
-            status = "interrupted"
-        elif len(records) == len(plan) and records[-1].status == "success":
-            status = "success"
+        else:
+            status = records[-1].status
         experiment = Experiment(
             identifier,
             context,

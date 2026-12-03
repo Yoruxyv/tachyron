@@ -70,8 +70,7 @@ def _export_diagnostics(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run once or inspect receipts; return 0/1/2/130 for success/failure/setup/cancel."""
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser(
@@ -139,47 +138,56 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Record controller termination witnessed by the operator",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def _command_summary(args: argparse.Namespace) -> tuple[dict[str, object], object]:
+    """Dispatch an execution or inspection and select its public summary and state."""
+    if args.command == "inspect-adaptive":
+        summary = inspect_adaptive(args.directory)
+        return summary, summary["state"]
+    if args.command == "inspect-telemetry":
+        summary = inspect_telemetry(args.directory)
+        return summary, summary["run_state"]
+    if args.command == "inspect":
+        result = inspect_execution(args.directory)
+    elif args.command == "adaptive":
+        result = run_adaptive(
+            args.dataset,
+            args.output,
+            TransformConfig(args.width, args.height),
+            policy=_adaptive_policy(args),
+            telemetry=args.telemetry,
+        )
+    elif args.command == "reuse":
+        result = run_reusing_calibration(
+            args.dataset,
+            args.output,
+            args.calibration,
+            telemetry=args.telemetry,
+        )
+    else:
+        result = run_local(
+            args.dataset,
+            args.output,
+            TransformConfig(args.width, args.height),
+            args.workers,
+            telemetry=args.telemetry,
+        )
+    summary = result.to_dict()
+    summary.pop("items", None)
+    if args.command == "reuse":
+        summary["worker_selection"] = "reused_calibration"
+    return summary, result.state
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run once or inspect receipts; return 0/1/2/130 for success/failure/setup/cancel."""
+    args = _parser().parse_args(argv)
     try:
         if args.command == "diagnose":
             return _export_diagnostics(args)
-        if args.command == "inspect-adaptive":
-            summary = inspect_adaptive(args.directory)
-            state = summary["state"]
-        elif args.command == "inspect-telemetry":
-            summary = inspect_telemetry(args.directory)
-            state = summary["run_state"]
-        else:
-            if args.command == "inspect":
-                result = inspect_execution(args.directory)
-            elif args.command == "adaptive":
-                result = run_adaptive(
-                    args.dataset,
-                    args.output,
-                    TransformConfig(args.width, args.height),
-                    policy=_adaptive_policy(args),
-                    telemetry=args.telemetry,
-                )
-            elif args.command == "reuse":
-                result = run_reusing_calibration(
-                    args.dataset,
-                    args.output,
-                    args.calibration,
-                    telemetry=args.telemetry,
-                )
-            else:
-                result = run_local(
-                    args.dataset,
-                    args.output,
-                    TransformConfig(args.width, args.height),
-                    args.workers,
-                    telemetry=args.telemetry,
-                )
-            summary = result.to_dict()
-            summary.pop("items", None)
-            if args.command == "reuse":
-                summary["worker_selection"] = "reused_calibration"
-            state = result.state
+        summary, state = _command_summary(args)
     except KeyboardInterrupt:
         sys.stderr.write(
             "error: interrupted; no terminal completion is confirmed; inspect retained receipts\n"
