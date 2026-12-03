@@ -129,7 +129,12 @@ def read_input(root: Path, name: str, limits: ResourceLimits) -> bytes:
                 info.st_ino,
             ):
                 raise ProcessingError("input_changed", "Input changed while opening")
-            data = stream.read(limits.max_file_bytes + 1)
+            read_limit = limits.max_file_bytes + 1
+            first_read_size = min(before.st_size + 1, read_limit)
+            data = stream.read(first_read_size)
+            if len(data) == first_read_size and first_read_size < read_limit:
+                # Check the remaining byte budget on growth to retain the limit error.
+                data += stream.read(read_limit - first_read_size)
             after = os.fstat(stream.fileno())
     finally:
         os.close(descriptor)

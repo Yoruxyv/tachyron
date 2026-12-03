@@ -26,6 +26,12 @@ Console JSON contains counts, identity, duration and state; individual outcomes
 are in `execution.json`. Exit codes are 0 for completed, 1 for failed/unconfirmed,
 2 for admission/publication/shutdown errors and 130 for cancelled/interrupted.
 
+Use `--show-failures` on `run`, `reuse`, or `inspect` to include a `failed_items`
+list with each confirmed failure's dataset-relative path and error code.
+To inspect an Adaptive run, pass its final `execution/` directory to `inspect`.
+Unknown and not-started items remain in the summary counts. Use
+[`diagnose`](#shareable-failure-diagnostics) when sharing results externally.
+
 Python callers use the same implementation. Spawn requires an entry-point guard:
 
 ```python

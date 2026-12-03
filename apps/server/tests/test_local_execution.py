@@ -146,6 +146,47 @@ def test_corrupt_input_is_failed_and_other_items_still_complete(tmp_path: Path) 
     assert inspect_execution(tmp_path / "output") == result
 
 
+@pytest.mark.spawn
+def test_cli_shows_failed_items_only_when_requested(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Report confirmed failures locally without adding paths to shareable diagnostics.
+
+    Args:
+        tmp_path: Directory holding the dataset and receipts.
+        capsys: Captures stdout for each CLI invocation.
+    """
+    manifest = make_manifest(tmp_path / "inputs", corrupt=True)
+    output = str(tmp_path / "output")
+    assert (
+        cli.main(
+            [
+                "run",
+                str(manifest.root),
+                "--output",
+                output,
+                "--workers",
+                "1",
+                "--show-failures",
+            ]
+        )
+        == 1
+    )
+    detailed = json.loads(capsys.readouterr().out)
+    assert detailed["failed_items"] == [
+        {"relative_path": "bad.png", "error_code": "invalid_image"}
+    ]
+    assert cli.main(["inspect", output, "--show-failures"]) == 1
+    assert json.loads(capsys.readouterr().out) == detailed
+    assert cli.main(["inspect", output]) == 1
+    del detailed["failed_items"]
+    assert json.loads(capsys.readouterr().out) == detailed
+    assert cli.main(["diagnose", output]) == 0
+    shareable = capsys.readouterr().out
+    assert "bad.png" not in shareable
+    assert "failed_items" not in shareable
+
+
 def test_cancel_before_pool_proves_every_item_unstarted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

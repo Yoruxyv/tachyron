@@ -11,6 +11,7 @@ from pathlib import Path
 from tachyron.benchmarking.models import BenchmarkError
 from tachyron.execution import (
     CalibrationPolicy,
+    ExecutionResult,
     inspect_adaptive,
     inspect_execution,
     run_adaptive,
@@ -133,6 +134,12 @@ def _parser() -> argparse.ArgumentParser:
         "inspect", help="Read committed evidence; never resume or infer from PNGs"
     )
     inspect.add_argument("directory", type=Path)
+    for operation in (run, reuse, inspect):
+        operation.add_argument(
+            "--show-failures",
+            action="store_true",
+            help="Include local failed input paths and error codes in JSON",
+        )
     commands.add_parser(
         "inspect-telemetry",
         help="Validate and read the telemetry artifact for a local run",
@@ -196,6 +203,12 @@ def _command_summary(args: argparse.Namespace) -> tuple[dict[str, object], objec
         )
     summary = result.to_dict()
     summary.pop("items", None)
+    if isinstance(result, ExecutionResult) and args.show_failures:
+        summary["failed_items"] = [
+            {"relative_path": item.relative_path, "error_code": item.outcome.error_code}
+            for item in result.items
+            if item.state == "FAILED" and item.outcome is not None
+        ]
     if args.command == "reuse":
         summary["worker_selection"] = "reused_calibration"
     return summary, result.state

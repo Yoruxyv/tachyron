@@ -25,6 +25,7 @@ from tachyron.processing import (
     process_image,
     run_sequential,
 )
+from tachyron.processing.dataset import read_input
 
 
 def png_chunk(kind: bytes, data: bytes) -> bytes:
@@ -58,6 +59,52 @@ def make_image(
     path.parent.mkdir(parents=True, exist_ok=True)
     with Image.new("RGB", size, color) as image:
         image.save(path)
+
+
+@pytest.mark.parametrize(
+    ("replacement", "error_code"),
+    [
+        (b"12345", "input_changed"),
+        (b"123456789", "resource_limit"),
+        (b"1", "input_changed"),
+    ],
+)
+def test_read_input_rejects_size_changes_after_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacement: bytes, error_code: str
+) -> None:
+    """Preserve limit precedence when input grows or shrinks after the first stat.
+
+    Args:
+        tmp_path: Directory holding the input.
+        monkeypatch: Fixture for replacing the descriptor stat call.
+        replacement: Bytes to write after the original size is observed.
+        error_code: Expected classification for the changed input.
+    """
+    path = tmp_path / "input.jpg"
+    path.write_bytes(b"1234")
+    original_fstat = os.fstat
+    changed = False
+
+    def change_after_stat(descriptor: int) -> os.stat_result:
+        """Return the old stat once, then let the read observe changed bytes.
+
+        Args:
+            descriptor: Open input file descriptor.
+
+        Returns:
+            Metadata observed before the optional mutation.
+        """
+        nonlocal changed
+        metadata = original_fstat(descriptor)
+        if not changed:
+            changed = True
+            path.write_bytes(replacement)
+        return metadata
+
+    monkeypatch.setattr(os, "fstat", change_after_stat)
+    with pytest.raises(ProcessingError) as caught:
+        read_input(tmp_path, path.name, replace(ResourceLimits(), max_file_bytes=8))
+    assert caught.value.code == error_code
 
 
 def test_sorted_manifest_is_relocatable_and_tracks_content(tmp_path: Path) -> None:
