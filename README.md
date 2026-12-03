@@ -9,9 +9,9 @@ batch processing or the loopback API for automation.
 
 ![Tachyron Performance Overview with elapsed time, speedup, CPU utilization, and efficiency for a measured worker comparison](docs/images/performance-overview.png)
 
-_On this Windows host, mean batch time for 96 mixed PNG and JPEG files was
-2.55 s with one worker, 1.12 s with four, and 1.11 s with eight. Each count had one
-warm-up and five measured runs, with 256 × 256 output._
+_Captured in the Docker deployment. The benchmark processed 64 JPEGs at
+256 × 256 output with direct sequential execution and pools of 1, 2, and 4 workers.
+Each configuration had one warm-up and five measured runs._
 
 ## Choose a mode
 
@@ -142,27 +142,27 @@ your platform, exact command, and a shareable workload or sanitized receipt.
 <details>
 <summary>Live Worker Monitor during a Manual run</summary>
 
-![Live Worker Monitor showing confirmed worker instances, acknowledged outcomes, and recent task observations during a Manual run](docs/images/live-worker-monitor.png)
+![Live Worker Monitor showing acknowledged outcomes, two confirmed workers, and the retained-run controls during a Manual run](docs/images/live-worker-monitor.png)
 
-The four-worker run processed a 640-file dataset. The clip follows a short
-part of that run. [Watch the recording](docs/images/worker-activity.gif) (5 seconds).
+Two workers processed 64 JPEGs. The recording shows worker observations and
+acknowledged outcomes during the run. [Watch the recording](docs/images/worker-activity.gif).
 
 </details>
 
 <details>
 <summary>Adaptive calibration and its recorded decision</summary>
 
-![Adaptive calibration summary showing finished trials, the recorded worker decision, and separate final-processing outcomes](docs/images/adaptive-selection.png)
+![Adaptive calibration showing 12 completed trials, a one-worker fallback, and final-processing outcomes](docs/images/adaptive-selection.png)
 
-After 12 calibration trials, this run selected eight workers and completed
-all 640 repeated inputs.
+After 12 calibration trials, the run used a one-worker fallback and processed
+all 600 images.
 
 </details>
 
 <details>
 <summary>All Worker Results from the saved benchmark</summary>
 
-![All Worker Results comparing 1, 2, 3, 4, and 8 workers with measured elapsed time, throughput, CPU, memory, and scaling ratios](docs/images/all-worker-results.png)
+![All Worker Results comparing direct sequential execution with 1, 2, and 4 process workers and showing decoded-output parity](docs/images/all-worker-results.png)
 
 </details>
 
