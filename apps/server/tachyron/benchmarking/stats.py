@@ -128,26 +128,27 @@ def _validate_parity(experiment: Experiment) -> None:
     enabled = isinstance(experiment.config, ParityBenchmarkConfig)
     if enabled != (experiment.context.execution_mode == COMPARISON_MODE):
         raise BenchmarkError("Output verification policy differs from the schedule")
+    invalid_evidence = "Run has inconsistent output verification evidence"
+    if not enabled:
+        if any(
+            record.parity is not None
+            or record.error_code == "output_verification_failure"
+            for record in experiment.records
+        ):
+            raise BenchmarkError(invalid_evidence)
+        return
+
     reference = None
+    total = experiment.context.input_count
     for index, record in enumerate(experiment.records):
         parity = record.parity
-        if not enabled or parity is None:
-            if (
-                parity is not None
-                or (not enabled and record.error_code == "output_verification_failure")
-                or (
-                    enabled
-                    and (
-                        record.status == "success"
-                        or record.error_code in ("image_failure", "cleanup_failure")
-                    )
-                )
+        if parity is None:
+            if record.status == "success" or record.error_code in (
+                "image_failure",
+                "cleanup_failure",
             ):
-                raise BenchmarkError(
-                    "Run has inconsistent output verification evidence"
-                )
+                raise BenchmarkError(invalid_evidence)
             continue
-        total = experiment.context.input_count
         if (
             parity.verified + len(parity.issues) != total
             or any(issue.index >= total for issue in parity.issues)

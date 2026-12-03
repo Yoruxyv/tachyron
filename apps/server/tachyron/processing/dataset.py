@@ -153,19 +153,19 @@ def _discover(root: Path, limits: ResourceLimits) -> list[str]:
                             "resource_limit", "Dataset depth limit exceeded"
                         )
                     pending.append((path, depth + 1))
-                elif stat.S_ISREG(info.st_mode):
-                    names.append(path.relative_to(root).as_posix())
-                    total_bytes += info.st_size
-                    if (
-                        len(names) > limits.max_files
-                        or total_bytes > limits.max_total_bytes
-                    ):
-                        raise ProcessingError(
-                            "resource_limit", "Dataset file or byte limit exceeded"
-                        )
-                else:
+                    continue
+                if not stat.S_ISREG(info.st_mode):
                     raise ProcessingError(
                         "invalid_path", "Dataset contains a non-regular file"
+                    )
+                names.append(path.relative_to(root).as_posix())
+                total_bytes += info.st_size
+                if (
+                    len(names) > limits.max_files
+                    or total_bytes > limits.max_total_bytes
+                ):
+                    raise ProcessingError(
+                        "resource_limit", "Dataset file or byte limit exceeded"
                     )
     return sorted(names)
 

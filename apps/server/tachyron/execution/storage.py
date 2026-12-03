@@ -273,14 +273,16 @@ def _terminal(
         cast("str | None", error),
         seconds,
     )
-    counts = {name: _integer(value) for name, value in _object(data["counts"]).items()}
+    reported_counts = {
+        name: _integer(value) for name, value in _object(data["counts"]).items()
+    }
+    counts = result.counts
     if (
         data["manifest_sha256"] != manifest.sha256
         or _integer(data["input_count"]) != len(manifest.entries)
-        or counts != result.counts
+        or reported_counts != counts
     ):
         raise ValueError("Execution totals contradict its evidence")
-    counts = result.counts
     if state == "COMPLETED" and (
         error is not None or counts["succeeded"] != len(result.items)
     ):
@@ -313,21 +315,18 @@ def inspect_execution(directory: Path) -> ExecutionResult:
         items: list[ItemResult] = []
         for index, entry in enumerate(manifest.entries):
             path = directory / "records" / f"{index:05d}.json"
-            outcome = None
-            if path.exists() or path.is_symlink():
-                record = _read(directory, f"records/{index:05d}.json", 4096)
-                if (
-                    set(record) != {"execution_id", "index", "outcome"}
-                    or record["execution_id"] != identifier
-                    or _integer(record["index"]) != index
-                ):
-                    raise ValueError("Invalid acknowledgement owner")
-                outcome = _outcome(record["outcome"], entry.relative_path)
-            state: ItemState = (
-                "UNKNOWN"
-                if outcome is None
-                else ("SUCCEEDED" if outcome.success else "FAILED")
-            )
+            if not (path.exists() or path.is_symlink()):
+                items.append(ItemResult(entry.relative_path, "UNKNOWN"))
+                continue
+            record = _read(directory, f"records/{index:05d}.json", 4096)
+            if (
+                set(record) != {"execution_id", "index", "outcome"}
+                or record["execution_id"] != identifier
+                or _integer(record["index"]) != index
+            ):
+                raise ValueError("Invalid acknowledgement owner")
+            outcome = _outcome(record["outcome"], entry.relative_path)
+            state: ItemState = "SUCCEEDED" if outcome.success else "FAILED"
             items.append(ItemResult(entry.relative_path, state, outcome))
         return ExecutionResult(
             identifier,

@@ -165,11 +165,14 @@ export function useJob() {
         setPolling(false);
         return;
       }
-      timer = setTimeout(() => {
-        poll().catch(() => setError('Unable to poll this experiment.'));
-      }, wait);
+      timer = setTimeout(requestPoll, wait);
     }
-    poll().catch(() => setError('Unable to poll this experiment.'));
+
+    function requestPoll() {
+      poll().catch(() => setError('Unable to poll this experiment.'));
+    }
+
+    requestPoll();
     return () => {
       controller.abort();
       clearTimeout(timer);
