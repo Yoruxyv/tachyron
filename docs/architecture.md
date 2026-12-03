@@ -71,9 +71,12 @@ The cooperative account-wide lock coordinates participating benchmark,
 operational, and import workloads across local processes. Worker containment is
 separate from that admission lock. On shutdown the coordinator stops admission,
 cancels waiting work, requests active cancellation, settles import ownership,
-and joins its consumer before closing storage. Owned blocking import and shutdown
-calls settle even when the async caller is cancelled. A cleanup failure remains
-available as a cause of cancellation. See [API recovery](api.md#storage-restart-and-autoreload)
+and joins its consumer before closing storage. The
+[owned-thread helper](../apps/server/tachyron/_owned_thread.py) keeps waiting on
+its executor future through repeated cancellation. Once the future settles, it
+re-raises the first `CancelledError` and chains any work or cleanup failures.
+Raising inside the wait loop could let the caller finish while the thread still
+owns cleanup. See [API recovery](api.md#storage-restart-and-autoreload)
 and [import lock ordering](dataset-imports.md#lifecycle-locks-and-recovery).
 
 ### Image processing and process ownership

@@ -146,6 +146,7 @@ function collectFiles(rootDirectory) {
       .forEach((entry) => files.push(path.join(currentDirectory, entry.name)));
   }
 
+  // localeCompare can reorder paths by locale, so use code-unit order.
   return files.sort();
 }
 
