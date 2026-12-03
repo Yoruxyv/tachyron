@@ -111,3 +111,21 @@ runs have separate provenance and can differ because of quota, VM and storage
 overhead. The cooperative benchmark lock is local to the container’s temporary
 filesystem, so avoid running native or other container workloads concurrently
 when collecting measurements.
+
+## Troubleshooting
+
+Run these commands from the repository root to see which service is ready and
+read its startup logs.
+
+```sh
+docker compose ps
+docker compose logs backend dashboard
+```
+
+- If port 8000 is already in use, stop the native API or the other local service
+  using the port, then restart Compose.
+- If protected browser requests return `403`, open the dashboard at
+  [http://127.0.0.1:8000](http://127.0.0.1:8000) so its origin matches the API
+  allowlist.
+- For storage permission or hard-link errors, check that the backend uses the
+  local named volume described in [Data and shutdown](#data-and-shutdown).

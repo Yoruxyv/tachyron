@@ -83,12 +83,16 @@ root with `uv tool install --reinstall ./apps/server`.
 
 ### Dashboard users
 
-For a containerized local dashboard and API, follow the
-[Docker Compose guide](docs/docker.md).
+After launching either setup, choose **Experiments → Import folder**. Confirm a
+folder containing only PNG and JPEG images, then start a **Manual** run to see
+worker observations. For a quick **Benchmark**, enable **Tiny functional test**
+and set measured repetitions to 1.
 
-For native setup, use Node.js 24.18.0 or later in the 24.x series and npm 11.
-Use `npm.cmd` if PowerShell blocks the `npm` script.
-Start the API from the repository root and leave it running.
+#### Native setup
+
+Install Node.js 24.18.0 or later in the 24.x series and npm 11 alongside Python
+and uv. Use `npm.cmd` if PowerShell blocks the `npm` script.
+From the repository root, start the API and leave it running.
 
 ```sh
 uv run --locked --project apps/server --no-dev --extra api uvicorn tachyron.api:app --host 127.0.0.1 --port 8000
@@ -101,11 +105,30 @@ npm --prefix apps/web ci
 npm --prefix apps/web run dev
 ```
 
-Open [the dashboard](http://127.0.0.1:5173) and choose **Experiments → Import
-folder**. Confirm a folder containing only PNG and JPEG images, then start a
-**Manual** run to see worker observations. For a quick **Benchmark**, enable
-**Tiny functional test** and set measured repetitions to 1.
+Open the dashboard at [http://127.0.0.1:5173](http://127.0.0.1:5173).
 [Dataset setup](docs/dashboard.md#run-locally) · [Troubleshooting](docs/dashboard.md#troubleshooting)
+
+#### Docker Compose
+
+Use Docker Engine 28 or newer with the Compose plugin and Linux containers.
+On Windows and macOS, start Docker Desktop with its Linux engine.
+Stop the native Tachyron API before starting Compose because both use port 8000.
+
+From the repository root, build and start the dashboard and API.
+
+```sh
+docker compose up --build --detach --wait
+```
+
+Open the dashboard at [http://127.0.0.1:8000](http://127.0.0.1:8000).
+Stop both services while retaining your data with this command.
+
+```sh
+docker compose stop
+```
+
+Read the [Docker Compose guide](docs/docker.md) for configuration, persistence,
+resource limits, and troubleshooting.
 
 ### Contribute
 
