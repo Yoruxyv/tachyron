@@ -20,6 +20,8 @@ from tachyron.benchmarking.models import (
     scheduled_counts,
 )
 
+_INCONSISTENT_PARITY = "Run has inconsistent output verification evidence"
+
 
 @dataclass(frozen=True, slots=True)
 class Distribution:
@@ -128,26 +130,26 @@ def _validate_parity(experiment: Experiment) -> None:
     enabled = isinstance(experiment.config, ParityBenchmarkConfig)
     if enabled != (experiment.context.execution_mode == COMPARISON_MODE):
         raise BenchmarkError("Output verification policy differs from the schedule")
-    invalid_evidence = "Run has inconsistent output verification evidence"
-    if not enabled:
-        if any(
-            record.parity is not None
-            or record.error_code == "output_verification_failure"
-            for record in experiment.records
-        ):
-            raise BenchmarkError(invalid_evidence)
-        return
+    if enabled:
+        _validate_sequential_parity(experiment.records, experiment.context.input_count)
+    elif any(
+        record.parity is not None or record.error_code == "output_verification_failure"
+        for record in experiment.records
+    ):
+        raise BenchmarkError(_INCONSISTENT_PARITY)
 
+
+def _validate_sequential_parity(records: tuple[RunRecord, ...], total: int) -> None:
+    """Check v3 coverage and consistency against the sequential reference."""
     reference = None
-    total = experiment.context.input_count
-    for index, record in enumerate(experiment.records):
+    for index, record in enumerate(records):
         parity = record.parity
         if parity is None:
             if record.status == "success" or record.error_code in (
                 "image_failure",
                 "cleanup_failure",
             ):
-                raise BenchmarkError(invalid_evidence)
+                raise BenchmarkError(_INCONSISTENT_PARITY)
             continue
         if (
             parity.verified + len(parity.issues) != total
