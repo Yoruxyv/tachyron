@@ -36,9 +36,9 @@ export const views: {
   },
   {
     id: 'api',
-    title: 'API tests',
+    title: 'API Diagnostics',
     subtitle: 'Connection diagnostics for your local benchmark server',
-    label: 'API Tests',
+    label: 'API Diagnostics',
   },
 ];
 

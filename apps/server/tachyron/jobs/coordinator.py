@@ -21,7 +21,7 @@ from tachyron.benchmarking.models import (
     scheduled_counts,
 )
 from tachyron.benchmarking.runner import run_experiment
-from tachyron.execution.live import LiveSnapshot, LiveTelemetry
+from tachyron.execution.live import LiveSnapshot, LiveTelemetry, RetainedOperation
 from tachyron.imports.models import TERMINAL as IMPORT_TERMINAL
 from tachyron.imports.models import DatasetImportError, Operation
 from tachyron.imports.service import Session
@@ -306,6 +306,12 @@ class Coordinator:
                 del self._operational_snapshots[next(iter(self._operational_snapshots))]
             self._condition.notify()
             return live.snapshot()
+
+    def retained_operations(self) -> tuple[RetainedOperation, ...]:
+        """List the bounded in-memory snapshot catalog in reverse admission order."""
+        with self._condition:
+            runs = tuple(reversed(self._operational_snapshots.values()))
+        return tuple(run.retained_operation() for run in runs)
 
     def _get_operation(self, identifier: str) -> LiveTelemetry:
         """Find a retained live operation or report why no snapshot can be served.

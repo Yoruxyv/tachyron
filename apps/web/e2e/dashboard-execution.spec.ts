@@ -289,6 +289,10 @@ test('preserves uncertain admission after a lost acceptance response and reload'
   let submissions = 0;
   let admittedId: string | undefined;
   await page.route('**/api/operations', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.continue();
+      return;
+    }
     submissions += 1;
     const result = await route.fetch();
     expect(result.status()).toBe(202);
@@ -312,13 +316,14 @@ test('preserves uncertain admission after a lost acceptance response and reload'
   await choose(page, 'Execution mode', /^Manual$/u);
   await expect(uncertainty).toBeVisible();
   if (!admittedId) throw new Error('The real server did not return a run ID.');
-  const id = monitor(page).getByLabel('Operational run ID');
-  await expect(id).toBeHidden();
-  await monitor(page)
-    .getByText('Attach existing run', { exact: true })
-    .press('Enter');
-  await id.fill(admittedId);
-  await id.press('Enter');
+  const live = monitor(page);
+  await live.getByRole('button', { name: 'Browse retained runs' }).click();
+  await live
+    .getByRole('combobox', { name: 'Retained operational run' })
+    .click();
+  await live
+    .getByRole('option', { name: new RegExp(admittedId.slice(0, 8), 'u') })
+    .click();
   await expect(
     monitor(page).getByText('Terminal snapshot · Completed', { exact: true }),
   ).toBeVisible();
@@ -327,4 +332,36 @@ test('preserves uncertain admission after a lost acceptance response and reload'
   await page.getByRole('button', { name: 'Allow a new submission' }).click();
   await expect(uncertainty).toHaveCount(0);
   await expect(start).toBeEnabled();
+});
+
+test('keeps native disclosure keyboard behavior with reduced motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/#experiments');
+  const live = monitor(page);
+  const disclosure = live.getByText('Advanced · attach by run ID', {
+    exact: true,
+  });
+  const field = live.getByLabel('Operational run ID');
+  await expect(field).toBeHidden();
+  const chevron = () =>
+    disclosure.evaluate(
+      (summary) => getComputedStyle(summary, '::after').transform,
+    );
+  const closed = await chevron();
+  expect(closed).not.toBe('none');
+  await disclosure.focus();
+  await disclosure.press('Enter');
+  await expect(disclosure).toBeFocused();
+  await expect(field).toBeVisible();
+  expect(await chevron()).not.toBe(closed);
+  expect(
+    await disclosure.evaluate(
+      (summary) => getComputedStyle(summary, '::after').transitionDuration,
+    ),
+  ).toBe('0s');
+  await disclosure.press('Space');
+  await expect(field).toBeHidden();
+  expect(await chevron()).toBe(closed);
 });

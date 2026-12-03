@@ -19,6 +19,11 @@ export async function getHealth(signal: AbortSignal): Promise<Health> {
   }
 
   const body: unknown = await response.json();
+  return parseHealth(body);
+}
+
+/** Verify the fixed liveness acknowledgement shared by connection checks. */
+export function parseHealth(body: unknown): Health {
   if (
     typeof body !== 'object' ||
     body === null ||

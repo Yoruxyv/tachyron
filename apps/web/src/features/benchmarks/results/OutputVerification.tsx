@@ -60,7 +60,9 @@ export default function OutputVerification({
       </p>
       {records.length > 0 && (
         <details>
-          <summary>Verification by batch</summary>
+          <summary className="disclosure-summary">
+            Verification by batch
+          </summary>
           <div className="table-scroll">
             <table>
               <thead>

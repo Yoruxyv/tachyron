@@ -9,18 +9,24 @@ benchmark jobs continue to use `/api/jobs` and `/api/benchmarks`.
 
 ## Requests
 
-| Method | Path                                | Result                                                           |
-| ------ | ----------------------------------- | ---------------------------------------------------------------- |
-| POST   | `/api/operations`                   | 202 with the queued snapshot and a `Location` header             |
-| GET    | `/api/operations/{run_id}`          | 200 with current state and the retained event window             |
-| GET    | `/api/operations/{run_id}?after=42` | 200 with current state and the retained events after sequence 42 |
-| POST   | `/api/operations/{run_id}/cancel`   | 202 with the current snapshot and cooperative cancellation state |
+| Method | Path                                | Result                                                             |
+| ------ | ----------------------------------- | ------------------------------------------------------------------ |
+| POST   | `/api/operations`                   | 202 with the queued snapshot and a `Location` header               |
+| GET    | `/api/operations`                   | 200 with up to eight retained run summaries, newest admitted first |
+| GET    | `/api/operations/{run_id}`          | 200 with current state and the retained event window               |
+| GET    | `/api/operations/{run_id}?after=42` | 200 with current state and the retained events after sequence 42   |
+| POST   | `/api/operations/{run_id}/cancel`   | 202 with the current snapshot and cooperative cancellation state   |
 
 All calls require the server's allowed Host and `X-Tachyron-Request: 1`.
 When supplied, Origin must be allowlisted. Cross-site browser requests are
 rejected. Successful responses use `Cache-Control: no-store`. This is the
 existing single-operator local trust boundary. Keep the server on loopback
 or behind the configured trusted local proxy. Run IDs scope events and lookup.
+
+The list includes the run ID, registered dataset ID, mode, state and admission
+timestamp. It reads only the current coordinator's live catalog. Persisted
+execution or calibration receipts are separate, and may remain available after
+the corresponding live snapshot disappears.
 
 Send a strict JSON body with `dataset_id`, `mode`, optional `width` and
 `height` (each 1–4096, default 256), and `workers` for manual mode. Workers must
@@ -139,12 +145,14 @@ automatically attaches the **Live Worker
 Monitor** when the server returns an accepted run ID. The current tab remembers
 the ID across navigation and reloads. Use **Cancel operation** in the monitor to
 request a cooperative stop. Dispatched work can finish before the run settles.
-Use **Copy run ID** to share the monitored ID. Open **Attach existing run** to follow an operation started elsewhere if
-you already have its ID.
+Use **Browse retained runs** to discover current snapshots and choose one in the
+monitor. Use **Copy run ID** to share the monitored ID. Open **Advanced · attach
+by run ID** to follow a known ID directly. Runs attached for observation do not
+take ownership of the active submission. [Persisted receipts](#inspect-persisted-receipts)
 
 If a submission loses its response, the dashboard pauses further operational
-submissions. The operation may already be running. Check the server, attach if
-you have the run ID, and explicitly choose **Allow a new submission** before
+submissions. The operation may already be running. Browse retained runs to
+reconcile it, then explicitly choose **Allow a new submission** before
 starting another operation. The exact `503 coordinator_unavailable` response
 from `POST /api/operations` confirms refusal before a run was reserved. Generic
 503 responses remain uncertain. Admission remains subject to server resource

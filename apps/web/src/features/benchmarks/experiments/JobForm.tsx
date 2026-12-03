@@ -393,7 +393,7 @@ export default function JobForm({
             open={settingsOpen}
             onToggle={(event) => setSettingsOpen(event.currentTarget.open)}
           >
-            <summary>
+            <summary className="disclosure-summary">
               {benchmark ? 'Benchmark settings' : 'Output settings'}{' '}
               <span className="mono">
                 {pending?.width ?? width} × {pending?.height ?? height}

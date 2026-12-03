@@ -4,6 +4,7 @@ import {
   cancelOperation,
   getOperation,
   parseOperation,
+  parseRetainedOperations,
   startOperation,
 } from '@/api/operations';
 
@@ -13,6 +14,24 @@ import {
   otherRunId,
   runId,
 } from './operation-fixtures';
+
+it('rejects oversized, repeated, or invalid retained snapshot identities', () => {
+  const run = {
+    run_id: runId,
+    dataset_id: 'browser-test',
+    mode: 'manual',
+    state: 'QUEUED',
+    admitted_at: '2026-01-01T00:00:00Z',
+  };
+  expect(parseRetainedOperations([run])).toEqual([run]);
+  expect(() => parseRetainedOperations([run, run])).toThrow();
+  expect(() =>
+    parseRetainedOperations(Array.from({ length: 9 }, () => run)),
+  ).toThrow();
+  expect(() =>
+    parseRetainedOperations([{ ...run, run_id: '../receipt.json' }]),
+  ).toThrow();
+});
 
 describe('C2 dashboard writes', () => {
   const input = {

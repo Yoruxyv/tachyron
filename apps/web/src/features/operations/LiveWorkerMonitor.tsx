@@ -2,10 +2,12 @@ import { useRef, useState, type SubmitEvent } from 'react';
 
 import { isRunId } from '@/api/operations';
 import Icon from '@/components/Icon';
+import { timestamp } from '@/lib/format';
 
 import OperationCancellation from './OperationCancellation';
 import OperationDetails, { OperationPhase } from './OperationDetails';
 import OperationDiagnostics from './OperationDiagnostics';
+import RetainedRuns from './RetainedRuns';
 import {
   useOperationMonitor,
   type OperationalState,
@@ -220,8 +222,19 @@ export default function LiveWorkerMonitor({
         </div>
       </header>
       {!locked && (
+        <RetainedRuns
+          current={runId}
+          onAttach={setRunId}
+          describe={(run) =>
+            `${modeLabels[run.mode]} · ${runLabels[run.state]} · ${run.dataset_id ?? 'Dataset unavailable'} · ${timestamp(run.admitted_at)} · ${run.run_id.slice(0, 8)}`
+          }
+        />
+      )}
+      {!locked && (
         <details className="monitor-attach-options">
-          <summary>Attach existing run</summary>
+          <summary className="disclosure-summary">
+            Advanced · attach by run ID
+          </summary>
           <form className="monitor-attach" onSubmit={attach} noValidate>
             <label htmlFor="monitor-run-id">Operational run ID</label>
             <div className="monitor-attach-actions">

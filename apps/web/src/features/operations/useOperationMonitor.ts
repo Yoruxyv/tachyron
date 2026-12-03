@@ -54,7 +54,7 @@ function unavailableMessage(error: unknown) {
   if (!(error instanceof ApiError)) return null;
   switch (error.status) {
     case 404:
-      return 'Run unavailable. Its live snapshot may have expired or the server may have restarted.';
+      return 'Run unavailable. The server no longer retains this live snapshot. Use the local CLI if an execution receipt was saved.';
     case 401:
     case 403:
       return 'The server denied access to this run.';

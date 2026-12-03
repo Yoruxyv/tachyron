@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 
 from tachyron.execution.diagnostics import DiagnosticSummary, diagnose_snapshot
-from tachyron.execution.live import LiveSnapshot
+from tachyron.execution.live import LiveSnapshot, RetainedOperation
 from tachyron.jobs.models import ErrorResponse
 from tachyron.jobs.operations import OperationRequest
 from tachyron.jobs.routes import Manager
@@ -18,6 +18,23 @@ router = APIRouter(
         status: {"model": ErrorResponse} for status in (403, 404, 409, 422, 503)
     },
 )
+
+
+@router.get("")
+def retained_operations(
+    manager: Manager, response: Response
+) -> tuple[RetainedOperation, ...]:
+    """List retained operational snapshots in reverse admission order.\f
+
+    Args:
+        manager: Coordinator owning the in-memory snapshot catalog.
+        response: HTTP response whose caching is disabled for live observations.
+
+    Returns:
+        Bounded headers for attachable runs. Persisted receipts are read locally.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    return manager.retained_operations()
 
 
 @router.post("", status_code=202)

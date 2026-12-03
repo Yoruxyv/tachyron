@@ -12,6 +12,7 @@ import {
 } from './decode';
 
 export const eventWindow = 256;
+const retainedOperationLimit = 8;
 const phases = ['queued', 'preparing', 'calibration', 'execution'] as const;
 const terminalStates = [
   'COMPLETED',
@@ -21,6 +22,32 @@ const terminalStates = [
 ] as const;
 const poolStates = ['RUNNING', ...terminalStates] as const;
 const runStates = ['QUEUED', ...poolStates] as const;
+
+/** Validate the bounded headers for runs that can be attached to in the monitor. */
+export function parseRetainedOperations(value: unknown) {
+  if (!Array.isArray(value) || value.length > retainedOperationLimit)
+    throw invalid();
+  const runs = array(value, (entry) => {
+    const run = object(entry);
+    return {
+      run_id: id(run.run_id),
+      dataset_id: nullable(run.dataset_id, string),
+      mode: choice(run.mode, ['manual', 'adaptive', 'reuse'] as const),
+      state: choice(run.state, runStates),
+      admitted_at: timestamp(run.admitted_at),
+    };
+  });
+  if (new Set(runs.map((run) => run.run_id)).size !== runs.length)
+    throw invalid();
+  return runs;
+}
+
+/** Retrieve one uncached snapshot catalog without polling or starting work. */
+export function getRetainedOperations(signal: AbortSignal) {
+  return request('/api/operations', parseRetainedOperations, signal, {
+    cache: 'no-store',
+  });
+}
 
 /**
  * Require a string from the vocabulary supported at this protocol boundary.

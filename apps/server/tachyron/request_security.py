@@ -56,6 +56,7 @@ class LocalRequests:
             code = "invalid_host"
         elif scope["path"].startswith("/api/") and (
             request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            or scope["path"] == "/api/operations"
             or scope["path"].startswith("/api/operations/")
         ):
             origin = request.headers.get("origin")

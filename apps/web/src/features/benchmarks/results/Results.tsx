@@ -234,7 +234,9 @@ export default function Results({
       )}
       {valid && overview && (
         <details className="results-details">
-          <summary>Measured values and sample spread</summary>
+          <summary className="disclosure-summary">
+            Measured values and sample spread
+          </summary>
           {measurementTable}
         </details>
       )}

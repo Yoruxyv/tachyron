@@ -74,6 +74,17 @@ class LiveSnapshot:
     source_calibration_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class RetainedOperation:
+    """Identify an attachable live snapshot without exposing its event payload."""
+
+    run_id: str
+    dataset_id: str | None
+    mode: Mode
+    state: State
+    admitted_at: str
+
+
 @dataclass(slots=True)
 class _Progress:
     """Track only acknowledged outcomes and reconcile counts with terminal execution
@@ -209,6 +220,7 @@ class LiveTelemetry:
         self.manifest_sha256 = manifest_sha256
         self.dataset_id = dataset_id
         self.source_calibration_id = source_calibration_id
+        self._admitted_at = datetime.now(UTC).isoformat()
         self._lock = Lock()
         self._cancel = Event()
         self._state: State = "QUEUED"
@@ -455,6 +467,13 @@ class LiveTelemetry:
         """
         with self._lock:
             self._finish(state, error_code)
+
+    def retained_operation(self) -> RetainedOperation:
+        """Return a catalog entry without copying events or reading receipts."""
+        with self._lock:
+            return RetainedOperation(
+                self.run_id, self.dataset_id, self.mode, self._state, self._admitted_at
+            )
 
     def snapshot(self, after: int | None = None) -> LiveSnapshot:
         """Return a detached bounded snapshot, refreshing stale or future cursors.

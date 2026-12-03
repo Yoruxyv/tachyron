@@ -856,6 +856,10 @@ def test_old_job_snapshots_are_evicted_without_reusing_ids(
         Mock(return_value=("FAILED", "operation_failure")),
     )
     with local_client(create_app(_settings(tmp_path))) as client:
+        empty = client.get(_OPERATIONS)
+        assert empty.status_code == 200
+        assert empty.headers["cache-control"] == "no-store"
+        assert empty.json() == []
         paths: list[str] = []
         for _ in range(operations.RETAINED_OPERATIONS + 1):
             path, _ = _submit(client, _MANUAL)
@@ -867,6 +871,35 @@ def test_old_job_snapshots_are_evicted_without_reusing_ids(
             "detail": "operation_unavailable"
         }
         assert _poll(client, paths[1]).state == "FAILED"
+        catalog = client.get(_OPERATIONS).json()
+        assert [item["run_id"] for item in catalog] == [
+            path.rsplit("/", 1)[-1] for path in reversed(paths[1:])
+        ]
+        for item in catalog:
+            assert set(item) == {"run_id", "state", "mode", "dataset_id", "admitted_at"}
+            assert item["state"] == "FAILED"
+            assert item["mode"] == "manual"
+            assert item["dataset_id"] == "tiny"
+            assert item["admitted_at"].endswith("+00:00")
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"X-Tachyron-Request": ""},
+        {"Host": "hostile.local"},
+        {"Origin": "https://hostile.example"},
+        {"Sec-Fetch-Site": "cross-site"},
+    ],
+)
+def test_retained_operations_enforce_snapshot_trust(
+    tmp_path: Path, headers: dict[str, str]
+) -> None:
+    """Apply the same local trust checks to the catalog and individual snapshots."""
+    with local_client(create_app(_settings(tmp_path))) as client:
+        response = client.get(_OPERATIONS, headers=headers)
+        assert response.status_code == 403
+        assert response.headers["cache-control"] == "no-store"
 
 
 def test_reuse_api_only_accepts_a_local_calibration_id(tmp_path: Path) -> None:

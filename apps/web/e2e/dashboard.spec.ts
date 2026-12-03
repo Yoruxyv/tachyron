@@ -106,3 +106,27 @@ test('runs the real tiny 1/2/4/8-worker comparison and restores saved evidence',
   });
   await checkResponsiveViews(page, testInfo);
 });
+test('reports real read-only endpoint status from API Diagnostics', async ({
+  page,
+}) => {
+  await page.goto('/#api');
+  await expect(
+    page.getByRole('heading', { name: 'API Diagnostics' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Check endpoints' }).click();
+  const table = page.getByRole('table', {
+    name: 'Local HTTP endpoint diagnostics',
+  });
+  await expect(
+    table.getByRole('row', { name: /Process liveness/ }),
+  ).toContainText('Status: ok');
+  await expect(
+    table.getByRole('row', { name: /Dataset registry/ }),
+  ).toContainText('registered');
+  await expect(
+    table.getByRole('row', { name: /Operational snapshots/ }),
+  ).toContainText('live snapshots retained');
+  await expect(
+    table.getByRole('cell', { name: '200', exact: true }),
+  ).toHaveCount(3);
+});

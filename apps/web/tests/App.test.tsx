@@ -169,7 +169,7 @@ describe('dashboard behavior', () => {
       within(sidebar).queryByText(/registered dataset/),
     ).not.toBeInTheDocument();
     expect(healthApi.getHealth).toHaveBeenCalledTimes(1);
-    await user.click(screen.getByRole('link', { name: 'API Tests' }));
+    await user.click(screen.getByRole('link', { name: 'API Diagnostics' }));
     expect(
       within(screen.getByRole('main')).getByText('API online'),
     ).toBeVisible();

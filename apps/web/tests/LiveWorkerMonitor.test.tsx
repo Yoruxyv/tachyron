@@ -16,6 +16,51 @@ import {
 } from './operation-fixtures';
 
 describe('live worker monitor presentation', () => {
+  it('attaches to a retained run without an ID and explains when its snapshot has expired', async () => {
+    const user = userEvent.setup();
+    const browse = vi.spyOn(api, 'getRetainedOperations').mockResolvedValue([
+      {
+        run_id: runId,
+        mode: 'adaptive',
+        state: 'COMPLETED',
+        dataset_id: 'browser-test',
+        admitted_at: '2026-01-01T00:00:00Z',
+      },
+    ]);
+    const poll = vi
+      .spyOn(api, 'getOperation')
+      .mockRejectedValue(new ApiError('Private storage details', 404));
+    render(<LiveWorkerMonitor />);
+    expect(browse).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole('button', { name: 'Browse retained runs' }),
+    );
+    await user.click(
+      await screen.findByRole('combobox', { name: 'Retained operational run' }),
+    );
+    await user.click(
+      screen.getByRole('option', {
+        name: /Adaptive · Completed · browser-test/,
+      }),
+    );
+    expect(poll).toHaveBeenCalledWith(runId, null, expect.any(AbortSignal));
+    expect(
+      await screen.findByText(/no longer retains this live snapshot/),
+    ).toHaveTextContent('if an execution receipt was saved');
+    expect(
+      screen.queryByText('Private storage details'),
+    ).not.toBeInTheDocument();
+
+    browse.mockResolvedValue([]);
+    await user.click(
+      screen.getByRole('button', { name: 'Refresh retained runs' }),
+    );
+    expect(
+      await screen.findByText('No retained live snapshots.'),
+    ).toBeVisible();
+    expect(screen.getByText(runId)).toBeVisible();
+  });
+
   it.each([true, false])(
     'offers reuse only for a measured selection (fallback %s)',
     async (fallback) => {
@@ -143,7 +188,9 @@ describe('live worker monitor presentation', () => {
     const user = userEvent.setup();
     render(<LiveWorkerMonitor />);
     expect(get).not.toHaveBeenCalled();
-    await user.click(screen.getByText('Attach existing run', { exact: true }));
+    await user.click(
+      screen.getByText('Advanced · attach by run ID', { exact: true }),
+    );
     const input = screen.getByLabelText('Operational run ID');
     await user.type(input, 'invalid{Enter}');
     expect(screen.getByRole('alert')).toHaveTextContent('UUID');
@@ -267,7 +314,7 @@ describe('live worker monitor presentation', () => {
       const user = userEvent.setup();
       render(<LiveWorkerMonitor />);
       await user.click(
-        screen.getByText('Attach existing run', { exact: true }),
+        screen.getByText('Advanced · attach by run ID', { exact: true }),
       );
       const input = screen.getByLabelText('Operational run ID');
       await user.type(input, `${runId}{Enter}`);

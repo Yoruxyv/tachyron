@@ -111,6 +111,11 @@ An ideal line is theoretical. Separate saved comparisons retain separate context
   [the health endpoint](http://127.0.0.1:8000/health) responds. The sidebar's
   **Troubleshoot** action provides the local startup command and a connection
   retry. Liveness alone leaves dataset and job availability unverified.
+- **Endpoint failure:** Open **API Diagnostics** and choose **Check endpoints**
+  to read liveness, dataset registry and operational snapshot responses. Each
+  read reports its HTTP status and browser-observed time until headers arrive.
+  This is one request per endpoint. Image-processing time and throughput are
+  measured in **Compare**.
 - **Port conflict:** A listener already owns the port. Use the running intended
   service or stop the instance you own before restarting. If using another local
   API port, set `TACHYRON_API_URL` before starting Vite. Keep the dashboard on
