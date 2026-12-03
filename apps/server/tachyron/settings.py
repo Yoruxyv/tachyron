@@ -30,6 +30,12 @@ class Settings:
     )
 
     def __post_init__(self) -> None:
+        """Validate the dataset allowlist and bounded waiting queue before startup.
+
+        Raises:
+            ValueError: Allow at most 32 portable dataset identifiers. Waiting queue
+                capacity must be between 1 and 16.
+        """
         if len(self.datasets) > 32 or any(
             re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name) is None
             for name in self.datasets
@@ -40,7 +46,13 @@ class Settings:
 
     @classmethod
     def from_environment(cls) -> "Settings":
-        """Load a small explicit allowlist and an operator-owned history directory."""
+        """Load a small explicit allowlist and an operator-owned history directory.
+
+        Raises:
+            ValueError: Dataset configuration is too large.
+            TypeError: Dataset configuration must be an object. Dataset identifiers and
+                roots must be strings.
+        """
         raw = os.environ.get("TACHYRON_DATASETS", "{}")
         if len(raw) > 16_384:
             raise ValueError("Dataset configuration is too large")

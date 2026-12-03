@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getHealth } from '@/api/health';
 
-/** Share validated connection evidence without implying full service readiness. */
+/**
+ * Share validated connection evidence without implying full service readiness.
+ * @param verifiedResponseAt - Monotonic time of the latest verified API response.
+ * @returns Verified connection state, timestamps, and a check action.
+ */
 export function useApiHealth(verifiedResponseAt = 0) {
   const [status, setStatus] = useState('Not checked');
   const [checking, setChecking] = useState(false);

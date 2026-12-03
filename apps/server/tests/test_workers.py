@@ -35,7 +35,12 @@ from tachyron.workers._startup import defer_startup_interrupt
 
 
 def make_dataset(root: Path, count: int = 9) -> None:
-    """Generate tiny, distinct PNGs without a binary dataset dependency."""
+    """Generate tiny, distinct PNGs without a binary dataset dependency.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        count: Number of inputs or observations used by the operation.
+    """
     root.mkdir()
     for index in range(count):
         with Image.new("RGB", (4, 3), (index * 13 % 256, 64, 192)) as image:
@@ -49,7 +54,18 @@ def record_process(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> ImageOutcome:
-    """Record the real child PID, then use the exact production transformation."""
+    """Record the real child PID, then use the exact production transformation.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+
+    Returns:
+        One image result, with either a published output or a safe error code.
+    """
     (output / f"pid-{entry.relative_path}.txt").write_text(
         str(os.getpid()), encoding="utf-8"
     )
@@ -63,7 +79,18 @@ def raise_in_worker(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> NoReturn:
-    """Raise an unexpected exception across the real process boundary."""
+    """Raise an unexpected exception across the real process boundary.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+
+    Raises:
+        RuntimeError: private worker detail.
+    """
     raise RuntimeError("private worker detail")
 
 
@@ -74,7 +101,18 @@ def exit_in_worker(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> NoReturn:
-    """A task's SystemExit must not become a successful parent CLI exit."""
+    """A task's SystemExit must not become a successful parent CLI exit.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+
+    Raises:
+        SystemExit: Injected failure for this test path.
+    """
     raise SystemExit(0)
 
 
@@ -85,7 +123,18 @@ def collide_one_output(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> ImageOutcome:
-    """Reproduce a destination collision while retaining another valid task."""
+    """Reproduce a destination collision while retaining another valid task.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+
+    Returns:
+        One image result, with either a published output or a safe error code.
+    """
     if entry.relative_path == "00.png":
         name = hashlib.sha256(entry.relative_path.encode()).hexdigest() + ".png"
         with (output / name).open("xb") as stream:
@@ -100,13 +149,25 @@ def crash_in_worker(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> NoReturn:
-    """Simulate abrupt death while the worker owns an unpublished temporary file."""
+    """Simulate abrupt death while the worker owns an unpublished temporary file.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+    """
     (output / ".tachyron-crash.tmp").write_bytes(b"partial")
     os._exit(23)
 
 
 def fail_initializer() -> NoReturn:
-    """Reproduce a genuine process initializer failure."""
+    """Reproduce a genuine process initializer failure.
+
+    Raises:
+        RuntimeError: private initialization detail.
+    """
     raise RuntimeError("private initialization detail")
 
 
@@ -115,6 +176,13 @@ def fail_initializer() -> NoReturn:
 def test_spawn_pool_matches_sequential_and_joins_children(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
 ) -> None:
+    """Check spawn pool matches sequential and joins children.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        count: Number of inputs or observations used by the operation.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset)
     (dataset / "bad.png").write_bytes(b"corrupted")
@@ -158,6 +226,13 @@ def test_spawn_pool_matches_sequential_and_joins_children(
 def test_invalid_worker_count_has_no_output_or_executor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: object
 ) -> None:
+    """Check invalid worker count has no output or executor.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        count: Number of inputs or observations used by the operation.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 1)
     manifest = build_manifest(dataset)
@@ -176,6 +251,12 @@ def test_invalid_worker_count_has_no_output_or_executor(
 def test_resource_limits_reject_before_pool_creation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check resource limits reject before pool creation.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 1)
     manifest = build_manifest(dataset, ResourceLimits(max_output_pixels=4))
@@ -191,6 +272,7 @@ class ControlledPool:
     """A concrete test double controlling submission, consumption, and failures."""
 
     def __init__(self) -> None:
+        """Initialize the state owned by the test double."""
         self._processes: dict[int, BaseProcess] = {}
         self._executor_manager_thread: Thread | None = None
         self.pending: list[Future[ImageOutcome]] = []
@@ -213,6 +295,16 @@ class ControlledPool:
         config: TransformConfig,
         limits: ResourceLimits,
     ) -> Future[ImageOutcome]:
+        """Provide submit behavior for the test.
+
+        Args:
+            function: Callable used for function in this operation.
+            root: Root directory containing the applicable input or owned files.
+            entry: Manifest item identifying the input bytes and relative path.
+            output: Destination under the caller's output namespace.
+            config: Fixed image transformation and dimensions.
+            limits: Resource policy applied to the workload.
+        """
         if self.submit_failure is not None and len(self.submitted) == 1:
             raise self.submit_failure
         future: Future[ImageOutcome] = Future()
@@ -228,6 +320,12 @@ class ControlledPool:
     def wait_last(
         self, futures: object, *, return_when: str
     ) -> tuple[set[Future[ImageOutcome]], set[Future[ImageOutcome]]]:
+        """Coordinate the wait last step in the test.
+
+        Args:
+            futures: Futures supplied by the current test fixture.
+            return_when: Return when supplied by the current test fixture.
+        """
         if self.wait_failure is not None:
             raise self.wait_failure
         future = self.pending.pop()
@@ -237,7 +335,12 @@ class ControlledPool:
 
 
 def install_pool(monkeypatch: pytest.MonkeyPatch, pool: ControlledPool) -> Mock:
-    """Use controlled completion without introducing a production executor hook."""
+    """Use controlled completion without introducing a production executor hook.
+
+    Args:
+        monkeypatch: Scoped fixture that restores changes after the test.
+        pool: Owned process executor for the current batch.
+    """
     constructor = Mock(return_value=pool)
     monkeypatch.setattr(workers, "ProcessPoolExecutor", constructor)
     monkeypatch.setattr(workers, "wait", pool.wait_last)
@@ -247,6 +350,12 @@ def install_pool(monkeypatch: pytest.MonkeyPatch, pool: ControlledPool) -> Mock:
 def test_bounded_out_of_order_results_are_finalized_in_manifest_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check bounded out of order results are finalized in manifest order.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 9)
     manifest = build_manifest(dataset)
@@ -270,6 +379,13 @@ def test_bounded_out_of_order_results_are_finalized_in_manifest_order(
 def test_pool_failure_never_publishes_complete_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
+    """Check pool failure never publishes complete report.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        phase: Phase supplied by the current test fixture.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 4)
     manifest = build_manifest(dataset)
@@ -302,6 +418,12 @@ def test_pool_failure_never_publishes_complete_report(
 def test_interrupt_drains_pool_and_preserves_completed_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check interrupt drains pool and preserves completed files.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 4)
     manifest = build_manifest(dataset)
@@ -324,6 +446,14 @@ def test_interrupt_drains_pool_and_preserves_completed_files(
 def test_real_spawn_failures_release_children(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
+    """Check real spawn failures release children.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 2)
     before = {child.pid for child in multiprocessing.active_children()}
@@ -349,6 +479,13 @@ def test_real_spawn_failures_release_children(
 def test_explicit_oversubscription_warns_without_changing_requested_count(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Check explicit oversubscription warns without changing requested count.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        caplog: Pytest capture fixture for log assertions.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 1)
     monkeypatch.setattr(os, "cpu_count", lambda: 1)
@@ -366,6 +503,12 @@ def test_explicit_oversubscription_warns_without_changing_requested_count(
 def test_real_interrupt_waits_for_running_tasks_and_releases_children(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check real interrupt waits for running tasks and releases children.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 6)
     manifest = build_manifest(dataset)
@@ -375,6 +518,15 @@ def test_real_interrupt_waits_for_running_tasks_and_releases_children(
     def interrupt_after_one_result(
         futures: Iterable[Future[ImageOutcome]], *, return_when: str
     ) -> NoReturn:
+        """Inject the interrupt after one result scenario at this boundary.
+
+        Args:
+            futures: Futures supplied by the current test fixture.
+            return_when: Return when supplied by the current test fixture.
+
+        Raises:
+            KeyboardInterrupt: Injected failure for this test path.
+        """
         outcome = next(iter(futures)).result(timeout=30)
         assert outcome.success
         raise KeyboardInterrupt
@@ -392,6 +544,11 @@ def test_real_interrupt_waits_for_running_tasks_and_releases_children(
 
 @pytest.mark.spawn
 def test_pool_preserves_input_change_and_missing_file_failures(tmp_path: Path) -> None:
+    """Check pool preserves input change and missing file failures.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 3)
     manifest = build_manifest(dataset)
@@ -411,6 +568,12 @@ def test_pool_preserves_input_change_and_missing_file_failures(tmp_path: Path) -
 def test_pool_collision_is_accounted_without_overwriting_or_aborting_other_tasks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check pool collision is accounted without overwriting or aborting other tasks.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 2)
     monkeypatch.setattr(workers, "process_image", collide_one_output)
@@ -426,6 +589,11 @@ def test_pool_collision_is_accounted_without_overwriting_or_aborting_other_tasks
 
 @pytest.mark.spawn
 def test_guarded_cli_spawns_real_children(tmp_path: Path) -> None:
+    """Check guarded CLI spawns real children.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 3)
     result = subprocess.run(  # noqa: S603 -- Fixed installed module and generated paths, no shell.
@@ -457,6 +625,7 @@ def test_guarded_cli_spawns_real_children(tmp_path: Path) -> None:
 
 
 def test_import_does_not_construct_a_pool_or_import_fastapi() -> None:
+    """Check import does not construct a pool or import fastapi."""
     script = "import concurrent.futures, sys; from unittest.mock import Mock; concurrent.futures.ProcessPoolExecutor = Mock(side_effect=AssertionError('pool created at import')); import tachyron.workers; assert 'fastapi' not in sys.modules"
     result = subprocess.run(  # noqa: S603 -- Trusted fixed import probe, no shell.
         [sys.executable, "-I", "-c", script],
@@ -471,6 +640,12 @@ def test_import_does_not_construct_a_pool_or_import_fastapi() -> None:
 def test_wrong_worker_identity_is_fatal_without_a_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check wrong worker identity is fatal without a report.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 1)
     pool = ControlledPool()
@@ -490,6 +665,13 @@ def test_wrong_worker_identity_is_fatal_without_a_report(
 def test_unsafe_pool_outputs_reject_before_pool_construction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
 ) -> None:
+    """Check unsafe pool outputs reject before pool construction.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        target: Target supplied by the current test fixture.
+    """
     dataset = tmp_path / "input"
     make_dataset(dataset, 1)
     (tmp_path / "existing").mkdir()
@@ -518,6 +700,13 @@ def test_unsafe_pool_outputs_reject_before_pool_construction(
 def test_partial_startup_reaps_only_owned_children_and_can_recover(
     tmp_path: Path, kind: str, stage: str
 ) -> None:
+    """Check partial startup reaps only owned children and can recover.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        kind: Lifecycle or telemetry event category.
+        stage: Stage supplied by the current test fixture.
+    """
     probe = Path(__file__).with_name("worker_startup_probe.py")
     result = subprocess.run(  # noqa: S603 -- Trusted checked-in probe and isolated generated paths, no shell.
         [sys.executable, "-B", str(probe), str(tmp_path), kind, stage],
@@ -547,10 +736,20 @@ def test_partial_startup_reaps_only_owned_children_and_can_recover(
 def test_deferred_interrupt_restores_handler_and_preserves_operation_error(
     operation_fails: bool,
 ) -> None:
+    """Check deferred interrupt restores handler and preserves operation error.
+
+    Args:
+        operation_fails: Whether to exercise the operation fails case.
+    """
     previous = signal.getsignal(signal.SIGINT)
     expected = OSError if operation_fails else KeyboardInterrupt
 
     def submit() -> None:
+        """Provide submit behavior for the test.
+
+        Raises:
+            OSError: original submission error.
+        """
         with defer_startup_interrupt():
             signal.raise_signal(signal.SIGINT)
             # SIGINT must not interrupt process registration/bookkeeping here.

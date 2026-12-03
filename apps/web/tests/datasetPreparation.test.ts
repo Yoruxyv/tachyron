@@ -1,6 +1,7 @@
 import { createHash, webcrypto } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 
+/** Input used to capture the worker preparation message in tests. */
 interface PreparationInput {
   files: File[];
   paths: string[];

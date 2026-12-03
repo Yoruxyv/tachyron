@@ -28,6 +28,12 @@ from tests.test_dataset_imports import payload, png, settings
 def test_cancel_between_receipt_commit_and_session_attachment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check cancel between receipt commit and session attachment.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     created, attach, started, proceed, cancelling = (
         Event(),
         Event(),
@@ -40,11 +46,25 @@ def test_cancel_between_receipt_commit_and_session_attachment(
     def before_attach(
         session: Session, catalog: Catalog, identifier: str, digest: str, boundary: str
     ) -> None:
+        """Provide before attach behavior for the test.
+
+        Args:
+            session: Owned import helper session for the operation.
+            catalog: Managed dataset catalog that owns the import records.
+            identifier: Identifier supplied by the current test fixture.
+            digest: Expected SHA-256 digest for the bytes or metadata under validation.
+            boundary: Multipart framing boundary for the admitted upload.
+        """
         initialize(session, catalog, identifier, digest, boundary)
         created.set()
         assert attach.wait(10)
 
     def before_start(session: Session) -> None:
+        """Provide before start behavior for the test.
+
+        Args:
+            session: Owned import helper session for the operation.
+        """
         started.set()
         assert proceed.wait(10)
         start(session)
@@ -64,6 +84,11 @@ def test_cancel_between_receipt_commit_and_session_attachment(
         )
 
         def cancel() -> Operation:
+            """Coordinate the cancel step in the test.
+
+            Returns:
+                Import state and the evidence retained for that operation.
+            """
             cancelling.set()
             return cancel_route(UUID(identifier), manager, Response())
 
@@ -91,10 +116,16 @@ def test_cancel_between_receipt_commit_and_session_attachment(
 def test_repeated_asgi_cancellation_never_abandons_mutating_thread(
     fails: bool,
 ) -> None:
+    """Check repeated asgi cancellation never abandons mutating thread.
+
+    Args:
+        fails: Whether to exercise the fails case.
+    """
     entered, release, completed = Event(), Event(), Event()
     failure = OSError("mutation failed") if fails else None
 
     def mutation() -> None:
+        """Provide mutation behavior for the test."""
         entered.set()
         assert release.wait(5)
         completed.set()
@@ -102,6 +133,7 @@ def test_repeated_asgi_cancellation_never_abandons_mutating_thread(
             raise failure
 
     async def interrupted() -> None:
+        """Provide interrupted behavior for the test."""
         task = asyncio.create_task(owned_thread(mutation))
         try:
             assert await asyncio.to_thread(entered.wait, 5)
@@ -124,12 +156,28 @@ def test_repeated_asgi_cancellation_never_abandons_mutating_thread(
 def test_cancellation_during_helper_startup_is_durable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check cancellation during helper startup is durable.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     entered, release = Event(), Event()
     exchange = Session.exchange
 
     def hold_startup(
         session: Session, command: bytes, expected: str
     ) -> dict[str, object]:
+        """Coordinate the hold startup step in the test.
+
+        Args:
+            session: Owned import helper session for the operation.
+            command: Command sent to the owned helper.
+            expected: Expected identity or comparison value for validation.
+
+        Raises:
+            RuntimeError: Startup test did not release helper.
+        """
         result = exchange(session, command, expected)
         if command == b"go":
             entered.set()
@@ -167,10 +215,24 @@ def test_cancellation_during_helper_startup_is_durable(
 def test_unconfirmed_helper_termination_closes_admission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check unconfirmed helper termination closes admission.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     held: list[Session] = []
     stop = Session.stop
 
     def cannot_stop(session: Session) -> None:
+        """Provide cannot stop behavior for the test.
+
+        Args:
+            session: Owned import helper session for the operation.
+
+        Raises:
+            DatasetImportError: Injected failure for this test path.
+        """
         held.append(session)
         raise DatasetImportError("worker_unavailable", 503)
 
@@ -202,7 +264,12 @@ def test_unconfirmed_helper_termination_closes_admission(
 
 
 def request_scope(manager: Coordinator, headers: dict[str, str]) -> Scope:
-    """Inject the real lifespan owner into a direct ASGI connection."""
+    """Inject the real lifespan owner into a direct ASGI connection.
+
+    Args:
+        manager: Coordinator injected by the API request dependency.
+        headers: Headers supplied by the current test fixture.
+    """
     return {
         "type": "http",
         "http_version": "1.1",
@@ -226,6 +293,13 @@ def request_scope(manager: Coordinator, headers: dict[str, str]) -> Scope:
 def test_blocked_catalog_does_not_block_asgi_or_release_import_early(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str
 ) -> None:
+    """Check blocked catalog does not block asgi or release import early.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        blocked: Blocked supplied by the current test fixture.
+    """
     configuration = settings(tmp_path)
     manager = Coordinator(configuration)
     manager.start()
@@ -235,6 +309,16 @@ def test_blocked_catalog_does_not_block_asgi_or_release_import_early(
     replay, finish = Catalog.replay, Catalog.finish
 
     def hold_replay(catalog: Catalog, key: str, value: str) -> Operation | None:
+        """Coordinate the hold replay step in the test.
+
+        Args:
+            catalog: Managed dataset catalog that owns the import records.
+            key: Lookup or idempotency key for the supplied record.
+            value: Untrusted decoded value or candidate to validate.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+        """
         with catalog.transaction():
             entered.set()
             assert release.wait(5), "event loop did not resume during replay"
@@ -243,6 +327,17 @@ def test_blocked_catalog_does_not_block_asgi_or_release_import_early(
     def hold_finish(
         catalog: Catalog, key: str, code: str, index: int | None = None
     ) -> Operation | None:
+        """Coordinate the hold finish step in the test.
+
+        Args:
+            catalog: Managed dataset catalog that owns the import records.
+            key: Lookup or idempotency key for the supplied record.
+            code: Machine-readable classification exposed by this result.
+            index: Zero-based position within the manifest or retained sequence.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+        """
         with catalog.transaction():
             entered.set()
             assert release.wait(5), "event loop did not resume during finalization"
@@ -256,14 +351,21 @@ def test_blocked_catalog_does_not_block_asgi_or_release_import_early(
         monkeypatch.setattr(Catalog, "finish", hold_finish)
 
     async def connected() -> None:
+        """Provide connected behavior for the test."""
         app = create_app(configuration)
         responses: list[Message] = []
 
         async def disconnected() -> Message:
+            """Provide disconnected behavior for the test."""
             assert blocked == "finish", "an idempotent replay must not read the body"
             return {"type": "http.disconnect"}
 
         async def capture(message: Message) -> None:
+            """Provide capture behavior for the test.
+
+            Args:
+                message: Public diagnostic text for the error.
+            """
             responses.append(message)
 
         task = asyncio.create_task(
@@ -320,6 +422,14 @@ def test_asgi_cancellation_survives_import_cleanup_failure(
     published: bool,
     receipt_fails: bool,
 ) -> None:
+    """Check asgi cancellation survives import cleanup failure.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        published: Whether to exercise the published case.
+        receipt_fails: Whether to exercise the receipt fails case.
+    """
     configuration = settings(tmp_path)
     manager = Coordinator(configuration)
     manager.start()
@@ -330,6 +440,11 @@ def test_asgi_cancellation_survives_import_cleanup_failure(
     original = Session.close
 
     def close(session: Session) -> None:
+        """Provide close behavior for the test.
+
+        Args:
+            session: Owned import helper session for the operation.
+        """
         entered.set()
         assert release.wait(10)
         original(session)
@@ -342,6 +457,15 @@ def test_asgi_cancellation_survives_import_cleanup_failure(
         def fail_finish(
             _catalog: Catalog, _identifier: str, code: str, index: int | None = None
         ) -> None:
+            """Inject the fail finish scenario at this boundary.
+
+            Args:
+                _catalog: Catalog accepted for call compatibility and intentionally unused.
+                _identifier: Identifier accepted for call compatibility and intentionally
+                    unused.
+                code: Machine-readable classification exposed by this result.
+                index: Zero-based position within the manifest or retained sequence.
+            """
             assert code == "server_interrupted"
             assert index is None
             raise receipt_failure
@@ -349,9 +473,15 @@ def test_asgi_cancellation_survives_import_cleanup_failure(
         monkeypatch.setattr(Catalog, "finish", fail_finish)
 
     async def connected() -> None:
+        """Provide connected behavior for the test."""
         stalled = asyncio.Event()
 
         async def receive() -> Message:
+            """Provide receive behavior for the test.
+
+            Raises:
+                AssertionError: test receive unexpectedly resumed.
+            """
             if published:
                 return {"type": "http.request", "body": body, "more_body": False}
             stalled.set()
@@ -359,6 +489,11 @@ def test_asgi_cancellation_survives_import_cleanup_failure(
             raise AssertionError("test receive unexpectedly resumed")
 
         async def send(_message: Message) -> None:
+            """Provide send behavior for the test.
+
+            Args:
+                _message: Message accepted for call compatibility and intentionally unused.
+            """
             pytest.fail("cancelled upload sent a response")
 
         task = asyncio.create_task(
@@ -416,15 +551,24 @@ def test_asgi_cancellation_survives_import_cleanup_failure(
 
 @pytest.mark.parametrize("failure", ["partial", "after-eof", "lost-response"])
 def test_disconnect_boundary(tmp_path: Path, failure: str) -> None:
+    """Check disconnect boundary.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     configuration = settings(tmp_path)
     manager = Coordinator(configuration)
     manager.start()
     body, headers, identifier = payload({"a.png": png()})
 
     async def connected() -> None:
+        """Provide connected behavior for the test."""
         calls = 0
 
         async def receive() -> Message:
+            """Provide receive behavior for the test."""
             nonlocal calls
             calls += 1
             if calls == 1:
@@ -436,6 +580,14 @@ def test_disconnect_boundary(tmp_path: Path, failure: str) -> None:
             return {"type": "http.disconnect"}
 
         async def send(message: Message) -> None:
+            """Provide send behavior for the test.
+
+            Args:
+                message: Public diagnostic text for the error.
+
+            Raises:
+                OSError: Client connection lost after commit.
+            """
             if failure == "lost-response" and message["type"] == "http.response.start":
                 raise OSError("Client connection lost after commit")
 
@@ -468,21 +620,37 @@ def test_disconnect_boundary(tmp_path: Path, failure: str) -> None:
 def test_stalled_receive_observes_cancellation_and_shutdown(
     tmp_path: Path, action: str
 ) -> None:
+    """Check stalled receive observes cancellation and shutdown.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        action: Action supplied by the current test fixture.
+    """
     configuration = settings(tmp_path)
     manager = Coordinator(configuration)
     manager.start()
     _, headers, identifier = payload({"a.png": png()})
 
     async def connected() -> None:
+        """Provide connected behavior for the test."""
         stalled = asyncio.Event()
 
         async def receive() -> Message:
+            """Provide receive behavior for the test.
+
+            Raises:
+                RuntimeError: Unreachable receive.
+            """
             stalled.set()
             await asyncio.Event().wait()
             raise RuntimeError("Unreachable receive")
 
         async def send(_message: Message) -> None:
-            pass
+            """Provide send behavior for the test.
+
+            Args:
+                _message: Message accepted for call compatibility and intentionally unused.
+            """
 
         task = asyncio.create_task(
             create_app(configuration)(request_scope(manager, headers), receive, send)
@@ -514,10 +682,21 @@ def test_stalled_receive_observes_cancellation_and_shutdown(
 def test_concurrent_keys_and_benchmark_admission_share_one_owner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check concurrent keys and benchmark admission share one owner.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     entered, release = Event(), Event()
     original = Session.start
 
     def hold(session: Session) -> None:
+        """Coordinate the hold step in the test.
+
+        Args:
+            session: Owned import helper session for the operation.
+        """
         original(session)
         entered.set()
         assert release.wait(10)
@@ -569,6 +748,12 @@ def test_concurrent_keys_and_benchmark_admission_share_one_owner(
 def test_atomic_job_import_admission_race(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check atomic job import admission race.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     configuration = settings(tmp_path)
     source = tmp_path / "source"
     source.mkdir()
@@ -587,6 +772,11 @@ def test_atomic_job_import_admission_race(
     barrier = Barrier(2)
 
     def admit(kind: str) -> str:
+        """Provide admit behavior for the test.
+
+        Args:
+            kind: Lifecycle or telemetry event category.
+        """
         barrier.wait(timeout=5)
         try:
             if kind == "job":

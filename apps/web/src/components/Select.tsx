@@ -7,13 +7,26 @@ import {
   type KeyboardEvent,
 } from 'react';
 
+/** Value and presentation fields for a combobox option. */
 export interface SelectOption {
   readonly value: string;
   readonly label: string;
   readonly disabled?: boolean;
 }
 
-/** A controlled, select-only combobox; keyboard focus remains on its trigger. */
+/**
+ * A controlled, select-only combobox; keyboard focus remains on its trigger.
+ * @param props - Inputs for this view or operation.
+ * @param props.options - Ordered choices available to the combobox.
+ * @param props.value - Raw value or current selection supplied to this operation.
+ * @param props.onChange - Callback that receives a committed control value.
+ * @param props.label - Accessible display label for the control or metric.
+ * @param props.id - Stable identifier of the selected or retained entity.
+ * @param props.disabled - Whether the caller has blocked this interaction.
+ * @param props.header - Header content or metadata shown with the control.
+ * @param props.placeholder - Trigger text when no option is currently selected.
+ * @returns The rendered view for the current inputs.
+ */
 export default function Select({
   options,
   value,
@@ -66,16 +79,31 @@ export default function Select({
   if (open && highlightedValue !== activeValue)
     setHighlightedValue(activeValue);
 
+  /**
+   * Move the active descendant to an available choice.
+   *
+   * @param index - Zero-based position in the relevant list.
+   */
   function highlightOption(index: number) {
     setHighlightedValue(options[index]?.value ?? null);
   }
 
+  /**
+   * Open the option list and choose its initial keyboard highlight.
+   *
+   * @param index - Zero-based position in the relevant list.
+   */
   function show(index?: number) {
     if (disabled) return;
     search.current = '';
     highlightOption(index ?? fallback);
     setOpen(true);
   }
+  /**
+   * Commit the selected option and restore focus to the trigger.
+   *
+   * @param index - Zero-based position in the relevant list.
+   */
   function choose(index: number) {
     const option = options[index];
     if (!option || option.disabled) return;
@@ -83,6 +111,11 @@ export default function Select({
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
   }
+  /**
+   * Move the current highlight through available choices for keyboard navigation.
+   *
+   * @param direction - Signed movement through the available options.
+   */
   function move(direction: number) {
     if (!open) {
       show();
@@ -94,6 +127,11 @@ export default function Select({
     );
     search.current = '';
   }
+  /**
+   * Move to a matching option using the current type-ahead buffer.
+   *
+   * @param key - Keyboard input or idempotency token, as appropriate to this call.
+   */
   function typeAhead(key: string) {
     const query = (search.current + key).toLocaleLowerCase();
     const ordered = [
@@ -115,6 +153,11 @@ export default function Select({
       setOpen(true);
     }
   }
+  /**
+   * Handle keyboard activation, navigation, and dismissal for the combobox.
+   *
+   * @param event - Lifecycle observation or browser event being handled.
+   */
   function keyDown(event: KeyboardEvent<HTMLButtonElement>) {
     switch (event.key) {
       case 'ArrowDown':
@@ -161,6 +204,11 @@ export default function Select({
   }
   useEffect(() => {
     if (!open) return;
+    /**
+     * Dismiss the option list when interaction occurs outside its owner.
+     *
+     * @param event - Lifecycle observation or browser event being handled.
+     */
     function outside(event: PointerEvent) {
       if (
         event.target instanceof Node &&
@@ -168,6 +216,11 @@ export default function Select({
       )
         setOpen(false);
     }
+    /**
+     * Handle changes in the option list's surrounding viewport.
+     *
+     * @param event - Lifecycle observation or browser event being handled.
+     */
     function scrolled(event: Event) {
       if (
         event.target instanceof Node &&
@@ -175,6 +228,7 @@ export default function Select({
       )
         setOpen(false);
     }
+    /** Dismiss the menu and release the effect-owned listeners. */
     const close = () => setOpen(false);
     document.addEventListener('pointerdown', outside);
     window.addEventListener('resize', close);

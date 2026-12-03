@@ -5,6 +5,11 @@ import { expect, it, vi } from 'vitest';
 import * as api from '@/api/health';
 import { useApiHealth } from '@/features/diagnostics/hooks/useApiHealth';
 
+/**
+ * Observe API health via the hook with the test-controlled initial check.
+ *
+ * @returns Current checked health state and the actions owned by this hook.
+ */
 function useCheckedHealth() {
   const health = useApiHealth();
   const check = health.check;

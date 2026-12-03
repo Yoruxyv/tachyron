@@ -8,10 +8,13 @@ const columns = {
   outcome: 'Outcome',
 } as const;
 
+/** Display stage corresponding to an observed task transition. */
 type Stage = keyof typeof columns;
+/** Visual status treatment for a retained task stage. */
 type Tone =
   'dispatch' | 'start' | 'success' | 'failure' | 'uncertain' | 'neutral';
 
+/** Presentation fields for one supported task event category. */
 interface Signal {
   stage: Stage;
   label: string;
@@ -49,13 +52,20 @@ const signals: Readonly<Partial<Record<string, Signal>>> = {
   task_not_started: { stage: 'outcome', label: 'Not started', tone: 'neutral' },
 };
 
+/** One retained event and its resolved task presentation state. */
 interface Observation extends Signal {
   sequence: number;
   pid: number | null;
 }
 
+/** Ordered display row grouping observations for a task attempt. */
 type TaskRow = Partial<Record<Stage, Observation>>;
 
+/**
+ * Return the presentation signal for a supported task event.
+ *
+ * @param event - Lifecycle observation or browser event being handled.
+ */
 function taskSignal(event: OperationEvent) {
   const signal = Object.hasOwn(signals, event.type)
     ? signals[event.type]
@@ -68,6 +78,12 @@ function taskSignal(event: OperationEvent) {
   return undefined;
 }
 
+/**
+ * Group retained task events into the recent-attempt display.
+ *
+ * @param events - Bounded observations in the order supplied by the server.
+ * @param poolId - Identifier of the execution pool associated with these observations.
+ */
 function recentTaskRows(events: readonly OperationEvent[], poolId: string) {
   const rows = new Map<number, TaskRow>();
   // Keep the latest observation per stage for the most recently observed tasks.
@@ -87,6 +103,15 @@ function recentTaskRows(events: readonly OperationEvent[], poolId: string) {
   return rows;
 }
 
+/**
+ * Present the stage reached by a task observation.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.stage - Presentation stage derived from observed task events.
+ * @param props.observation - Retained event or worker evidence used by the display.
+ * @param props.animateAfter - Latest verified sequence before new observations may animate, or null.
+ * @returns The rendered view for the current inputs.
+ */
 function TaskStage({
   stage,
   observation,
@@ -118,7 +143,14 @@ function TaskStage({
   );
 }
 
-/** Show retained task evidence for one pool without inferring missing stages. */
+/**
+ * Show retained task evidence for one pool without inferring missing stages.
+ * @param props - Inputs for this view or operation.
+ * @param props.snapshot - Verified operation snapshot consumed by the monitor.
+ * @param props.animateAfter - Latest verified sequence before new observations may animate, or null.
+ * @param props.stale - Whether the retained data is older than the current verification state.
+ * @returns The rendered view for the current inputs.
+ */
 export default function TaskObservations({
   snapshot,
   animateAfter,

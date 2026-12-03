@@ -25,6 +25,11 @@ beforeEach(() => {
   vi.spyOn(healthApi, 'getHealth').mockResolvedValue({ status: 'ok' });
 });
 
+/**
+ * Expose API status transitions to the component test renderer.
+ *
+ * @returns The rendered view for the current inputs.
+ */
 function ApiStatusHarness() {
   const health = useApiHealth();
   return <ApiStatus health={health} />;

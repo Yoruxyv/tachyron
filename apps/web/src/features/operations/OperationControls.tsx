@@ -5,6 +5,7 @@ import Select from '@/components/Select';
 import type { OperationalState } from './useOperationMonitor';
 import type { useOperationalExecution } from './useOperationalExecution';
 
+/** Benchmark and operational modes supported by the workspace form. */
 export type ExecutionMode = 'benchmark' | OperationMode;
 
 const modes = [
@@ -19,6 +20,16 @@ const capacities = workers.map((count) => ({
   label: count === 1 ? '1 worker' : `${count} workers`,
 }));
 
+/**
+ * Render the execution mode selector with availability and locking.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.id - Stable identifier of the selected or retained entity.
+ * @param props.mode - Selected benchmark or operational execution mode.
+ * @param props.disabled - Whether the caller has blocked this interaction.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @returns The rendered view for the current inputs.
+ */
 export function ModeField({
   id,
   mode,
@@ -48,6 +59,16 @@ export function ModeField({
   );
 }
 
+/**
+ * Render the explicit worker count control for Manual execution.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.id - Stable identifier of the selected or retained entity.
+ * @param props.count - Number of items or requested process workers for this configuration.
+ * @param props.disabled - Whether the caller has blocked this interaction.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @returns The rendered view for the current inputs.
+ */
 export function ManualWorkers({
   id,
   count,
@@ -88,6 +109,13 @@ const lifecycleLabels: Record<OperationalState, string> = {
   UNAVAILABLE: 'Snapshot unavailable',
 };
 
+/**
+ * Render admission, recovery, or monitored state for the current operation.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.execution - Benchmark request state and actions owned by the job hook.
+ * @returns The rendered view for the current inputs.
+ */
 export function OperationStatus({
   execution,
 }: {

@@ -6,6 +6,14 @@ import {
 } from '@/features/benchmarks/results/chartData';
 import { metric, timestamp } from '@/lib/format';
 
+/**
+ * Display the selected retained experiment's details and available results.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.detail - Retained detail for the selected benchmark, when available.
+ * @param props.selected - Current selection held by the owning feature.
+ * @returns The rendered view for the current inputs.
+ */
 export default function HistoryInspector({
   detail,
   selected: preferred,

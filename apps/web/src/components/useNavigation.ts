@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { isBenchmarkId } from '@/api/decode';
 
+/** Workspace destinations addressable through the URL fragment. */
 export type View = 'overview' | 'experiments' | 'compare' | 'history' | 'api';
 export const views: {
   id: View;
@@ -41,11 +42,23 @@ export const views: {
   },
 ];
 
+/**
+ * Build a fragment for an experiment and optional worker results drilldown.
+ *
+ * @param id - Stable identifier of the selected or retained entity.
+ * @param drilldown - Whether to link directly to all worker results.
+ */
 export function comparisonHref(id: string, drilldown = false) {
   const path = drilldown ? 'compare/workers' : 'compare';
   return `#${path}?experiment=${encodeURIComponent(id)}`;
 }
 
+/**
+ * Decode supported workspace routes and comparison identifiers from a fragment.
+ *
+ * @param hash - Browser URL fragment containing the workspace route.
+ * @returns Validated navigation evidence.
+ */
 export function parseNavigation(hash: string) {
   const [path, query] = hash.slice(1).split('?', 2);
   const workerResults = path === 'compare/workers';
@@ -61,15 +74,25 @@ export function parseNavigation(hash: string) {
   return { view, workerResults, comparisonId };
 }
 
+/** Read navigation state from the current browser fragment. */
 const currentRoute = () => parseNavigation(window.location.hash);
-/** Keeps hash navigation in sync with browser history and releases its listener. */
+/**
+ * Keeps hash navigation in sync with browser history and releases its listener.
+ * @returns Current hash route and the action to change views.
+ */
 export function useNavigation() {
   const [route, setRoute] = useState(currentRoute);
   useEffect(() => {
+    /** Synchronize route state after browser-driven fragment navigation. */
     const changed = () => setRoute(currentRoute());
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
   }, []);
+  /**
+   * Update the fragment to the selected workspace view.
+   *
+   * @param next - Destination the caller wants to make active.
+   */
   function navigate(next: View) {
     window.location.hash = next;
     setRoute(currentRoute());

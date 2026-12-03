@@ -12,9 +12,21 @@ class LocalRequests:
     """Enforce local browser trust before dispatching protected requests."""
 
     def __init__(self, app: ASGIApp) -> None:
+        """Install the downstream ASGI app without taking ownership of its resources.
+
+        Args:
+            app: Downstream ASGI application.
+        """
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Check the loopback browser request boundary before invoking the downstream app.
+
+        Args:
+            scope: ASGI connection scope, including request method and headers for HTTP.
+            receive: ASGI callable that receives messages from the server.
+            send: ASGI callable that sends response messages.
+        """
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return

@@ -76,6 +76,10 @@ class LiveSnapshot:
 
 @dataclass(slots=True)
 class _Progress:
+    """Track only acknowledged outcomes and reconcile counts with terminal execution
+    evidence.
+    """
+
     total: int
     counts: dict[str, int] = field(
         default_factory=lambda: dict.fromkeys(
@@ -84,6 +88,7 @@ class _Progress:
     )
 
     def view(self) -> dict[str, int]:
+        """Return current known counts and derive pending work from their bounded total."""
         return {
             **self.counts,
             "total": self.total,
@@ -91,9 +96,20 @@ class _Progress:
         }
 
     def acknowledge(self, outcome: ImageOutcome) -> None:
+        """Add an acknowledged image result to the corresponding success or failure count.
+
+        Args:
+            outcome: Validated image result, including its success or failure evidence.
+        """
         self.counts["succeeded" if outcome.success else "failed"] += 1
 
     def finish(self, result: ExecutionResult | None, *, attempted: bool) -> None:
+        """Replace live counts with final accounting when an execution result is available.
+
+        Args:
+            result: Result received from the execution or validation step.
+            attempted: Whether the operation entered actual execution.
+        """
         if result is not None:
             self.counts = result.counts
         else:
@@ -104,6 +120,10 @@ class _Progress:
 
 @dataclass(slots=True)
 class _Pool:
+    """Own current worker observations and progress for one fixed execution or
+    calibration trial.
+    """
+
     execution_id: str
     manifest_sha256: str
     requested_workers: int
@@ -115,6 +135,7 @@ class _Pool:
     )
 
     def view(self) -> PoolSnapshot:
+        """Copy the retained pool state for a snapshot that outlives the live accumulator."""
         return PoolSnapshot(
             self.execution_id,
             self.manifest_sha256,
@@ -126,6 +147,12 @@ class _Pool:
         )
 
     def observe(self, event: dict[str, object]) -> None:
+        """Update bounded worker observations only when an event carries an applicable
+        identity.
+
+        Args:
+            event: Retained or incoming telemetry event.
+        """
         identity = event.get("instance_id")
         if not isinstance(identity, str):
             return
@@ -161,6 +188,21 @@ class LiveTelemetry:
         requested_workers: int | None = None,
         source_calibration_id: str | None = None,
     ) -> None:
+        """Initialize sequenced live observations and work accounting for one operational
+        run.
+
+        Args:
+            run_id: Identifier of the operational run.
+            mode: Recorded execution or calibration method that determines the
+                applicable contract.
+            manifest_sha256: Digest of the frozen manifest.
+            total: Total input images in the workload.
+            dataset_id: Registered dataset identifier for public monitoring, when
+                supplied.
+            requested_workers: Requested worker capacity for this pool or run.
+            source_calibration_id: Identifier of the calibration whose selection is
+                being reused, when known.
+        """
         self.run_id = run_id
         self.mode: Mode = mode
         self.requested_workers = requested_workers
@@ -187,6 +229,11 @@ class LiveTelemetry:
         self._event("operation_queued")
 
     def _append(self, event: dict[str, object]) -> None:
+        """Assign a sequence and retain the event in the bounded live window.
+
+        Args:
+            event: Retained or incoming telemetry event.
+        """
         self._sequence += 1
         self._events.append(
             {
@@ -197,6 +244,12 @@ class LiveTelemetry:
         )
 
     def _event(self, kind: str, **fields: object) -> None:
+        """Record a parent-reported lifecycle event in the live window.
+
+        Args:
+            kind: Lifecycle or telemetry event category.
+            **fields: Additional fields carried by the event.
+        """
         self._append(
             {
                 "type": kind,
@@ -221,7 +274,12 @@ class LiveTelemetry:
             self._event("calibration_started")
 
     def select(self, decision: Selection, profiled_inputs: int) -> None:
-        """Record the final decision after Stage B resource revalidation."""
+        """Record the final decision after Stage B resource revalidation.
+
+        Args:
+            decision: Calibration selection and its supporting estimates.
+            profiled_inputs: Number of input headers observed during profiling.
+        """
         with self._lock:
             selection: dict[str, object] = {
                 "status": decision.status,
@@ -242,7 +300,15 @@ class LiveTelemetry:
         total: int,
         trial: TrialScope | None,
     ) -> None:
-        """Open a distinct receipt and worker namespace for a real pool run."""
+        """Open a distinct receipt and worker namespace for a real pool run.
+
+        Args:
+            execution_id: Identifier of the owning execution receipt.
+            manifest_sha256: Digest of the frozen manifest.
+            workers: Requested process count.
+            total: Total input images in the workload.
+            trial: Scope identifying a calibration measurement in the live view.
+        """
         with self._lock:
             self._phase = "calibration" if trial is not None else "execution"
             progress = _Progress(total) if trial is not None else self._progress
@@ -259,7 +325,11 @@ class LiveTelemetry:
             )
 
     def attach(self, channel: ObservationChannel | None) -> None:
-        """Expose availability independently of durable progress accounting."""
+        """Expose availability independently of durable progress accounting.
+
+        Args:
+            channel: Bounded worker observation channel.
+        """
         with self._lock:
             self._channel = channel
             self._unavailable |= channel is None
@@ -272,7 +342,14 @@ class LiveTelemetry:
                 )
 
     def observe(self, event: dict[str, object]) -> None:
-        """Ingest a C1 event from the owner, without invoking any subscriber."""
+        """Ingest a C1 event from the owner, without invoking any subscriber.
+
+        Args:
+            event: Retained or incoming telemetry event.
+
+        Raises:
+            RuntimeError: The operation cannot proceed under the above contract.
+        """
         with self._lock:
             pool = self._pool
             if pool is None:
@@ -287,14 +364,28 @@ class LiveTelemetry:
             )
 
     def acknowledge(self, outcome: ImageOutcome) -> None:
-        """Count a published image receipt independently of worker delivery."""
+        """Count a published image receipt independently of worker delivery.
+
+        Args:
+            outcome: Validated image result, including its success or failure evidence.
+
+        Raises:
+            RuntimeError: The operation cannot proceed under the above contract.
+        """
         with self._lock:
             if self._pool is None:
                 raise RuntimeError(_NO_ADMITTED_POOL)
             self._pool.progress.acknowledge(outcome)
 
     def finish_pool(self, result: ExecutionResult | None) -> None:
-        """Reconcile a pool with its terminal receipt, or report uncertainty."""
+        """Reconcile a pool with its terminal receipt, or report uncertainty.
+
+        Args:
+            result: Result received from the execution or validation step.
+
+        Raises:
+            RuntimeError: The operation cannot proceed under the above contract.
+        """
         with self._lock:
             pool = self._pool
             if pool is None:
@@ -318,11 +409,19 @@ class LiveTelemetry:
             )
 
     def cancelled(self) -> bool:
-        """Return the cooperative workflow stop signal."""
+        """Return the cooperative workflow stop signal.
+
+        Returns:
+            True when the check described above succeeds, otherwise False.
+        """
         return self._cancel.is_set()
 
     def request_cancel(self) -> bool:
-        """Record a cancellation request and finish queued work immediately."""
+        """Record a cancellation request and finish queued work immediately.
+
+        Returns:
+            True when the check described above succeeds, otherwise False.
+        """
         with self._lock:
             if self._state in TERMINAL or self._cancel.is_set():
                 return False
@@ -334,6 +433,13 @@ class LiveTelemetry:
             return False
 
     def _finish(self, state: ExecutionState, error_code: str | None) -> None:
+        """Commit the terminal snapshot state and its error evidence under the caller's
+        lock.
+
+        Args:
+            state: Current or requested lifecycle state.
+            error_code: Stable terminal error code, or None when absent.
+        """
         if self._final_execution_id is None:
             self._progress.finish(None, attempted=False)
         self._state = state
@@ -341,12 +447,25 @@ class LiveTelemetry:
         self._event("operation_terminal", state=state, error_code=error_code)
 
     def finish(self, state: ExecutionState, error_code: str | None = None) -> None:
-        """Report terminal evidence only after the workflow owner has returned."""
+        """Report terminal evidence only after the workflow owner has returned.
+
+        Args:
+            state: Current or requested lifecycle state.
+            error_code: Stable terminal error code, or None when absent.
+        """
         with self._lock:
             self._finish(state, error_code)
 
     def snapshot(self, after: int | None = None) -> LiveSnapshot:
-        """Return a detached bounded snapshot, refreshing stale or future cursors."""
+        """Return a detached bounded snapshot, refreshing stale or future cursors.
+
+        Args:
+            after: Last observed sequence cursor. None requests the current retained
+                view.
+
+        Returns:
+            Bounded operation state and retained worker observations.
+        """
         with self._lock:
             first = self._sequence - len(self._events) + 1
             gap = after is not None and not first - 1 <= after <= self._sequence

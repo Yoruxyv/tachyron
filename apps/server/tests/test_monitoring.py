@@ -19,6 +19,14 @@ from tachyron.benchmarking.monitoring import (
 def snapshot(
     at: float, cpu: float, *, child: bool = True, complete: bool = True
 ) -> Snapshot:
+    """Provide snapshot behavior for the test.
+
+    Args:
+        at: At supplied by the current test fixture.
+        cpu: Cpu supplied by the current test fixture.
+        child: Whether to exercise the child case.
+        complete: Whether to exercise the complete case.
+    """
     samples = (ProcessSample(1, 10.0, cpu, 2 * 1024**2),)
     if child:
         samples += (ProcessSample(2, 11.0, cpu * 2, 3 * 1024**2),)
@@ -26,6 +34,7 @@ def snapshot(
 
 
 def test_cpu_core_equivalents_exceed_100_and_rss_is_tree_mib() -> None:
+    """Check CPU core equivalents exceed 100 and RSS is tree mib."""
     result = summarize_samples((snapshot(0, 0), snapshot(1, 1), snapshot(2, 3)), 0, 2)
     assert result.cpu_mean_core_percent == pytest.approx(450)
     assert result.cpu_peak_core_percent == pytest.approx(600)
@@ -36,6 +45,7 @@ def test_cpu_core_equivalents_exceed_100_and_rss_is_tree_mib() -> None:
 
 
 def test_irregular_cpu_intervals_weight_observed_zero_and_active_time() -> None:
+    """Check irregular CPU intervals weight observed zero and active time."""
     observations = (
         snapshot(0, 10, child=False),
         snapshot(1, 10, child=False),
@@ -56,6 +66,12 @@ def test_irregular_cpu_intervals_weight_observed_zero_and_active_time() -> None:
     [(0, 1), (-1, 1), (1, -1), (1, math.nan), (1, math.inf), (1e-308, 1e308)],
 )
 def test_invalid_cpu_intervals_preserve_readable_memory(at: float, cpu: float) -> None:
+    """Check invalid CPU intervals preserve readable memory.
+
+    Args:
+        at: At supplied by the current test fixture.
+        cpu: Cpu supplied by the current test fixture.
+    """
     result = summarize_samples(
         (snapshot(0, 0, child=False), snapshot(at, cpu, child=False)), -1, 2
     )
@@ -69,6 +85,7 @@ def test_invalid_cpu_intervals_preserve_readable_memory(at: float, cpu: float) -
 
 
 def test_birth_exit_and_unreadable_intervals_do_not_fabricate_zero_cpu() -> None:
+    """Check birth exit and unreadable intervals do not fabricate zero CPU."""
     observations = (
         snapshot(0, 0, child=False),
         snapshot(1, 1),
@@ -84,6 +101,7 @@ def test_birth_exit_and_unreadable_intervals_do_not_fabricate_zero_cpu() -> None
 
 
 def test_pid_reuse_is_a_new_process_and_timing_window_is_respected() -> None:
+    """Check PID reuse is a new process and timing window is respected."""
     reused = Snapshot(2, (ProcessSample(1, 99.0, 4, 1024),), True)
     result = summarize_samples(
         (snapshot(-1, 0), snapshot(1, 1, child=False), reused, snapshot(10, 99)), 0, 3
@@ -95,6 +113,7 @@ def test_pid_reuse_is_a_new_process_and_timing_window_is_respected() -> None:
 
 
 def test_missing_observations_and_sampling_truncation_are_explicit() -> None:
+    """Check missing observations and sampling truncation are explicit."""
     result = summarize_samples((), 0, 1, truncated=True, reason="sample_limit")
     assert result.rss_peak_mib is None
     assert result.cpu_mean_core_percent is None
@@ -103,6 +122,7 @@ def test_missing_observations_and_sampling_truncation_are_explicit() -> None:
 
 
 def test_sampling_recovers_after_unreadable_birth_reuse_and_exit() -> None:
+    """Check sampling recovers after unreadable birth reuse and exit."""
     observations = (
         snapshot(-1, 99),
         snapshot(0, 0, child=False),
@@ -151,6 +171,11 @@ def test_sampling_recovers_after_unreadable_birth_reuse_and_exit() -> None:
 def test_failed_sampler_start_is_unavailable_without_preventing_processing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check failed sampler start is unavailable without preventing processing.
+
+    Args:
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(
         monitoring.threading.Thread, "start", Mock(side_effect=OSError("private"))
     )
@@ -163,6 +188,7 @@ def test_failed_sampler_start_is_unavailable_without_preventing_processing(
 
 
 def test_cpu_sample_count_requires_positive_observed_time() -> None:
+    """Check CPU sample count requires positive observed time."""
     with pytest.raises(BenchmarkError, match="observed"):
         Telemetry(
             observations=1,
@@ -175,6 +201,11 @@ def test_cpu_sample_count_requires_positive_observed_time() -> None:
 def test_sampler_storage_stops_at_a_declared_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check sampler storage stops at a declared bound.
+
+    Args:
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(monitoring, "MAX_OBSERVATIONS", 2)
     sampler = Sampler(0.01)
     monkeypatch.setattr(sampler, "_snapshot", Mock(return_value=snapshot(0.5, 0)))

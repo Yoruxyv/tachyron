@@ -95,7 +95,11 @@ class AdaptiveResult:
     total_seconds: float
 
     def observed_terminal(self) -> tuple[ExecutionState, str | None]:
-        """Conservatively reconcile workflow evidence for telemetry consumers."""
+        """Conservatively reconcile workflow evidence for telemetry consumers.
+
+        Returns:
+            Observed terminal state and its safe error code, if present.
+        """
         if (
             self.state == "UNCONFIRMED"
             or self.calibration.unconfirmed_trial is not None
@@ -122,12 +126,21 @@ class AdaptiveResult:
 
 
 class _Control:
+    """Track the calibration deadline separately from an operator cancellation request."""
+
     def __init__(
         self,
         cancelled: Callable[[], bool] | None,
         deadline: float,
         live: LiveTelemetry | None = None,
     ) -> None:
+        """Bind the optional cancellation callback, monotonic deadline, and live monitor.
+
+        Args:
+            cancelled: Cooperative stop callback. A true result requests cancellation.
+            deadline: Monotonic time beyond which another trial should not be admitted.
+            live: Optional live telemetry owner for the active operation.
+        """
         self.started = perf_counter()
         self.callback = cancelled or (lambda: False)
         self.deadline = deadline
@@ -136,17 +149,29 @@ class _Control:
         self.live = live
 
     def cancelled(self) -> bool:
+        """Latch operator cancellation and report it to the live monitor when available.
+
+        Returns:
+            True when the check described above succeeds, otherwise False.
+        """
         self.requested = self.requested or self.callback()
         if self.requested and self.live is not None:
             self.live.request_cancel()
         return self.requested
 
     def stopped(self) -> bool:
+        """Stop trial admission on either an operator request or the calibration deadline.
+
+        Returns:
+            True when the check described above succeeds, otherwise False.
+        """
         self.budget_reached = self.budget_reached or perf_counter() >= self.deadline
         return self.cancelled() or self.budget_reached
 
 
 class _MeasurementOptions(TypedDict, total=False):
+    """Optional live observation arguments passed to fixed-worker execution."""
+
     live: LiveTelemetry
     trial: TrialScope
 
@@ -154,6 +179,12 @@ class _MeasurementOptions(TypedDict, total=False):
 def _measurement_options(
     live: LiveTelemetry | None, trial: TrialScope | None = None
 ) -> _MeasurementOptions:
+    """Forward live and trial observation arguments only when available.
+
+    Args:
+        live: Optional live telemetry owner for the active operation.
+        trial: Scope identifying a calibration measurement in the live view.
+    """
     options: _MeasurementOptions = {}
     if live is not None:
         options["live"] = live
@@ -172,6 +203,21 @@ def _measure(
     live: LiveTelemetry | None = None,
     trial: TrialScope | None = None,
 ) -> tuple[ExecutionResult, float, Telemetry]:
+    """Measure a fixed-worker run and settle its resource sampler before reporting
+    evidence.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        workers: Requested process count.
+        cancelled: Cooperative stop callback. A true result requests cancellation.
+        live: Optional live telemetry owner for the active operation.
+        trial: Scope identifying a calibration measurement in the live view.
+
+    Returns:
+        Execution result, elapsed wall time in seconds, and sampled resources.
+    """
     start = perf_counter()
     sampler = Sampler(0.1)
     sampler.start()
@@ -201,7 +247,19 @@ def _measure_candidate_block(
     pixels: int,
     previous: tuple[Trial, ...] = (),
 ) -> tuple[tuple[Trial, ...], str | None, str | None]:
-    """Measure one worker count and retain evidence through its first stop."""
+    """Measure one worker count and retain evidence through its first stop.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        entries: Manifest entries in their retained order.
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        policy: Calibration settings and resource budget for this selection.
+        control: Shared cancellation and monotonic deadline state for this calibration.
+        candidate: Worker count being measured.
+        pixels: Decoded size, measured in pixels.
+        previous: Trials already retained before this candidate block.
+    """
     schedule = candidate_schedule((candidate,), policy)
     trials: list[Trial] = list(previous)
     for workers, size, repetition in schedule:
@@ -270,7 +328,18 @@ def _progressive_trials(
     resources: Resources,
     pixels: int,
 ) -> tuple[tuple[Trial, ...], str | None, str | None]:
-    """Admit whole evidence blocks while work and observed time budgets permit."""
+    """Admit whole evidence blocks while work and observed time budgets permit.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        entries: Manifest entries in their retained order.
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        policy: Calibration settings and resource budget for this selection.
+        control: Shared cancellation and monotonic deadline state for this calibration.
+        resources: Observed resource and runtime constraints.
+        pixels: Decoded size, measured in pixels.
+    """
     trials: tuple[Trial, ...] = ()
     costs: list[float] = []
     block_images = policy.repetitions * (policy.sample_files + policy.sample_files // 2)
@@ -337,7 +406,20 @@ def _trial_admission_reason(
     resources: Resources,
     sample_stop: str | None,
 ) -> str | None:
-    """Resolve sampling, worker and disk constraints before measuring trials."""
+    """Resolve sampling, worker and disk constraints before measuring trials.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        policy: Calibration settings and resource budget for this selection.
+        control: Shared cancellation and monotonic deadline state for this calibration.
+        resources: Observed resource and runtime constraints.
+        sample_stop: Reason that prevented completing sample selection, if one was
+            observed.
+
+    Returns:
+        The matching text or code, or None when unavailable.
+    """
     if policy.fallback_workers not in resources.candidates and not control.cancelled():
         return "fallback_resource_limit"
     if len(resources.candidates) < 2:
@@ -369,7 +451,19 @@ def _calibrate(
     control: _Control,
     setup_seconds: float,
 ) -> Calibration:
-    """Profile the workload, measure admitted samples and retain the decision evidence."""
+    """Profile the workload, measure admitted samples and retain the decision evidence.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        policy: Calibration settings and resource budget for this selection.
+        control: Shared cancellation and monotonic deadline state for this calibration.
+        setup_seconds: Observed setup duration in seconds.
+
+    Returns:
+        Measured evidence and its selection or fallback.
+    """
     start = perf_counter()
     budget = trial_image_budget(len(manifest.entries), policy)
     minimum_images = (
@@ -535,7 +629,17 @@ def _revalidate_selection(
     policy: CalibrationPolicy,
     control: _Control,
 ) -> Calibration:
-    """Recheck the measured choice against the latest feasible worker caps."""
+    """Recheck the measured choice against the latest feasible worker caps.
+
+    Args:
+        calibration: Retained calibration report or its validated evidence.
+        resources: Observed resource and runtime constraints.
+        policy: Calibration settings and resource budget for this selection.
+        control: Shared cancellation and monotonic deadline state for this calibration.
+
+    Returns:
+        Measured evidence and its selection or fallback.
+    """
     if calibration.selection.workers in resources.candidates or control.cancelled():
         return calibration
     if policy.fallback_workers not in resources.candidates:
@@ -556,7 +660,18 @@ def _interrupted_calibration(
     start: float,
     setup_seconds: float,
 ) -> Calibration:
-    """Record a preselection interruption while retaining any completed calibration."""
+    """Record a preselection interruption while retaining any completed calibration.
+
+    Args:
+        calibration: Retained calibration report or its validated evidence.
+        fallback: Worker count to use when measurements do not support a selection.
+        reason: Recorded reason for an unavailable observation or fallback.
+        start: Start of the measured interval or slice, as used by the caller.
+        setup_seconds: Observed setup duration in seconds.
+
+    Returns:
+        Measured evidence and its selection or fallback.
+    """
     if calibration.selection.reason != "not_started":
         return calibration
     return replace(
@@ -575,7 +690,16 @@ def _measure_full_workload(
     *,
     admit: bool,
 ) -> tuple[ExecutionResult | None, float, Telemetry | None]:
-    """Publish the decision and measure final processing only when admitted."""
+    """Publish the decision and measure final processing only when admitted.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        calibration: Retained calibration report or its validated evidence.
+        control: Shared cancellation and monotonic deadline state for this calibration.
+        admit: Whether execution is allowed to dispatch after the resource recheck.
+    """
     if control.live is not None:
         control.live.select(calibration.selection, calibration.profiled_inputs)
     if not admit:
@@ -591,7 +715,14 @@ def _measure_full_workload(
 
 
 def _default_policy(manifest: DatasetManifest) -> CalibrationPolicy:
-    """Use wider batches for the profiling overflow path when two blocks fit."""
+    """Use wider batches for the profiling overflow path when two blocks fit.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+
+    Returns:
+        Validated calibration budget and selection settings.
+    """
     policy = DEFAULT_CALIBRATION_POLICY
     if manifest.total_bytes <= PROFILE_BYTES:
         return policy
@@ -612,7 +743,20 @@ def _run_adaptive_manifest(
     start: float,
     live: LiveTelemetry | None = None,
 ) -> AdaptiveResult:
-    """Run calibration and final processing under the caller-owned host lock."""
+    """Run calibration and final processing under the caller-owned host lock.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        policy: Calibration settings and resource budget for this selection.
+        cancelled: Cooperative stop callback. A true result requests cancellation.
+        start: Start of the measured interval or slice, as used by the caller.
+        live: Optional live telemetry owner for the active operation.
+
+    Returns:
+        Calibration evidence, optional full-run result, and observed duration.
+    """
     policy = policy or _default_policy(manifest)
     limits = manifest.limits
     _admit(manifest, output, config)
@@ -664,7 +808,17 @@ def _run_calibration_and_execution(
     start: float,
     live: LiveTelemetry | None,
 ) -> _AdaptiveEvidence:
-    """Own the two execution phases and reconcile interruptions before publication."""
+    """Own the two execution phases and reconcile interruptions before publication.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        policy: Calibration settings and resource budget for this selection.
+        cancelled: Cooperative stop callback. A true result requests cancellation.
+        start: Start of the measured interval or slice, as used by the caller.
+        live: Optional live telemetry owner for the active operation.
+    """
     limits = manifest.limits
     execution = None
     execution_seconds = 0.0
@@ -760,7 +914,19 @@ def _publish_adaptive_result(
     evidence: _AdaptiveEvidence,
     start: float,
 ) -> AdaptiveResult:
-    """Commit the primary receipt, then its hash-linked publication timing."""
+    """Commit the primary receipt, then its hash-linked publication timing.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        calibration_id: Identifier of the source or in-progress calibration.
+        manifest_sha256: Digest of the frozen manifest.
+        evidence: Settled calibration and optional full-run evidence for primary
+            publication.
+        start: Start of the measured interval or slice, as used by the caller.
+
+    Returns:
+        Calibration evidence, optional full-run result, and observed duration.
+    """
     execution = evidence.execution
     report: dict[str, object] = {
         "schema_version": 1,

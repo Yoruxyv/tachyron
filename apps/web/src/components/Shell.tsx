@@ -7,6 +7,7 @@ import Icon from './Icon';
 import Select from './Select';
 import { views, type View } from './useNavigation';
 
+/** Navigation, workspace content, and availability passed to the dashboard shell. */
 interface Props {
   readonly view: View;
   readonly workerResults?: boolean;
@@ -19,6 +20,22 @@ interface Props {
   readonly configurationLocked: boolean;
   readonly workspaceStatus: ReactNode;
 }
+/**
+ * Render the shared dashboard frame and accessible navigation controls.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.view - Current workspace destination selected by routing.
+ * @param props.workerResults - Whether the route opens the full worker result view.
+ * @param props.navigate - Callback that changes the current workspace route.
+ * @param props.active - Whether a benchmark still owns the workspace configuration.
+ * @param props.children - Content to render inside this view or boundary.
+ * @param props.datasets - Currently available registered datasets.
+ * @param props.datasetId - Identifier of the registered dataset.
+ * @param props.selectDataset - Callback that changes the selected registered dataset.
+ * @param props.configurationLocked - Whether outstanding work prevents editing workload configuration.
+ * @param props.workspaceStatus - Current workspace notifications or resource availability.
+ * @returns The rendered view for the current inputs.
+ */
 export default function Shell({
   view,
   workerResults = false,
@@ -47,6 +64,11 @@ export default function Shell({
     setExpanded(false);
   }, [screen, workerResults]);
   useEffect(() => {
+    /**
+     * Handle the shell's keyboard navigation shortcut.
+     *
+     * @param event - Lifecycle observation or browser event being handled.
+     */
     const shortcut = (event: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {

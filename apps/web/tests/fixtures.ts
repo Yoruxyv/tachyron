@@ -28,6 +28,12 @@ export const dataset: Dataset = {
   error_code: null,
 };
 
+/**
+ * Build benchmark job evidence used by component and hook tests.
+ *
+ * @param state - Current tracked lifecycle or feature state.
+ * @param id - Stable identifier of the selected or retained entity.
+ */
 export function job(
   state: JobState = 'QUEUED',
   id = '00000000-0000-4000-8000-000000000001',

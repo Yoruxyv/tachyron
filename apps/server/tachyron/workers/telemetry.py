@@ -39,6 +39,8 @@ _Frame = tuple[int, bytes, int, float, int, int]
 
 
 class _Worker(NamedTuple):
+    """Identify one observed worker independently of PID reuse within a run."""
+
     instance_id: bytes
     pid: int
     birth_time: float | None
@@ -59,6 +61,14 @@ class ObservationChannel:
     """
 
     def __init__(self, capacity: int = CHANNEL_CAPACITY) -> None:
+        """Create a bounded observation channel in the spawn context.
+
+        Args:
+            capacity: Maximum permitted queue or observation capacity.
+
+        Raises:
+            ValueError: Invalid telemetry channel capacity.
+        """
         if not 1 <= capacity <= CHANNEL_CAPACITY:
             raise ValueError("Invalid telemetry channel capacity")
         context = get_context("spawn")
@@ -72,7 +82,14 @@ class ObservationChannel:
     def send(
         self, kind: ChildEvent, worker: _Worker, observed: int, *, index: int = -1
     ) -> None:
-        """Append a child observation or record that it could not be delivered."""
+        """Append a child observation or record that it could not be delivered.
+
+        Args:
+            kind: Lifecycle or telemetry event category.
+            worker: Observed worker identity or worker fixture assigned to the task.
+            observed: Number of observations counted in the report.
+            index: Zero-based position within the manifest or retained sequence.
+        """
         if not self.lock.acquire(False):
             self.incomplete.value = 1
             return
@@ -118,11 +135,23 @@ class ObservationChannel:
 def _instance_id(process: BaseProcess, run_id: str) -> bytes:
     # A fixed executor uses multiprocessing's unique default names, serialized
     # to each child. Match the same process handle even if the OS reuses its PID.
+    """Derive an instance identifier from the pool run and the process name.
+
+    Args:
+        process: Process whose identity or lifetime is being observed.
+        run_id: Identifier of the operational run.
+
+    Returns:
+        Encoded bytes ready for the caller to write or send.
+    """
     return hashlib.blake2s(f"{run_id}:{process.name}".encode(), digest_size=16).digest()
 
 
 class _ChildState:
+    """Hold worker-local observation identity and timing after initialization."""
+
     def __init__(self) -> None:
+        """Initialize worker-local state before observing attempts."""
         self.channel: ObservationChannel | None = None
         self.worker: _Worker | None = None
 
@@ -131,7 +160,12 @@ _child = _ChildState()
 
 
 def initialize_observed_worker(channel: ObservationChannel, run_id: str) -> None:
-    """Observe the spawned process and completion of its worker initializer."""
+    """Observe the spawned process and completion of its worker initializer.
+
+    Args:
+        channel: Bounded worker observation channel.
+        run_id: Identifier of the operational run.
+    """
     _initialize_worker()
     started = monotonic_ns()
     process = current_process()
@@ -161,7 +195,17 @@ def execute_observed_task(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> ImageOutcome | ObservedOutcome:
-    """Observe actual child-side entry, then run the original operation."""
+    """Observe actual child-side entry, then run the original operation.
+
+    Args:
+        operation: Operation receipt or image callable supplied by the owner.
+        index: Zero-based position within the manifest or retained sequence.
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+    """
     channel, worker = _child.channel, _child.worker
     if channel is not None and worker is not None:
         channel.send("task_started", worker, monotonic_ns(), index=index)
@@ -193,6 +237,19 @@ class WorkerTelemetry:
         queue_capacity: int = CHANNEL_CAPACITY,
         on_event: Callable[[dict[str, object]], None] | None = None,
     ) -> None:
+        """Initialize the bounded parent-side worker ledger and optional live event sink.
+
+        Args:
+            run_id: Identifier of the operational run.
+            manifest_sha256: Digest of the frozen manifest.
+            requested_workers: Requested worker capacity for this pool or run.
+            window: Bound on outstanding work or retained observations.
+            queue_capacity: Maximum number of worker messages retained by the channel.
+            on_event: Optional synchronous recipient of newly observed worker events.
+
+        Raises:
+            ValueError: Invalid telemetry event window.
+        """
         if not 1 <= window <= EVENT_WINDOW:
             raise ValueError("Invalid telemetry event window")
         self.run_id = run_id
@@ -207,6 +264,14 @@ class WorkerTelemetry:
         self._event("execution_started")
 
     def _event(self, kind: str, origin: str = "parent", /, **fields: object) -> None:
+        """Publish one sequenced observation and evict past events at the configured
+        window.
+
+        Args:
+            kind: Lifecycle or telemetry event category.
+            origin: Source of the observation within the controller or worker.
+            **fields: Additional fields carried by the event.
+        """
         self._sequence += 1
         event: dict[str, object] = {
             "version": 1,
@@ -221,6 +286,12 @@ class WorkerTelemetry:
             self._on_event(event)
 
     def _observe(self, worker: _Worker, kind: str) -> dict[str, object]:
+        """Register a worker's first observation and return its identity fields.
+
+        Args:
+            worker: Observed worker identity or worker fixture assigned to the task.
+            kind: Lifecycle or telemetry event category.
+        """
         fields: dict[str, object] = {
             "instance_id": worker.instance_id.hex(),
             "pid": worker.pid,
@@ -238,12 +309,23 @@ class WorkerTelemetry:
 
     def _attempt(self, index: int) -> dict[str, object]:
         # The fixed runner dispatches at most one attempt per manifest index.
+        """Bind a manifest index to its run-scoped attempt identifier.
+
+        Args:
+            index: Zero-based position within the manifest or retained sequence.
+        """
         return {"index": index, "attempt_id": f"{self.run_id}:{index}"}
 
     def task(
         self, kind: TaskEvent, index: int, result: ObservedOutcome | None = None
     ) -> None:
-        """Record a coordinator observation, with worker attribution when known."""
+        """Record a coordinator observation, with worker attribution when known.
+
+        Args:
+            kind: Lifecycle or telemetry event category.
+            index: Zero-based position within the manifest or retained sequence.
+            result: Received output with worker identity, when known.
+        """
         fields = self._observe(result.worker, kind) if result is not None else {}
         self._event(kind, **self._attempt(index), **fields)
 
@@ -263,7 +345,11 @@ class WorkerTelemetry:
             self._event(kind, "child", worker_monotonic_ns=observed, **fields)
 
     def pool_stopped(self, processes: tuple[BaseProcess, ...]) -> None:
-        """Record verified exits using the same handles owned by the fixed pool."""
+        """Record verified exits using the same handles owned by the fixed pool.
+
+        Args:
+            processes: Processes owned by the current executor.
+        """
         self.drain()
         self.channel.finish()
         for process in processes:
@@ -290,7 +376,14 @@ class WorkerTelemetry:
         cancel_requested: bool,
         error_code: str | None,
     ) -> dict[str, object]:
-        """Finish the artifact using the published receipt's exact accounting."""
+        """Finish the artifact using the published receipt's exact accounting.
+
+        Args:
+            state: Current or requested lifecycle state.
+            counts: Known outcome counts from retained evidence.
+            cancel_requested: Whether the controller recorded cancellation intent.
+            error_code: Stable terminal error code, or None when absent.
+        """
         if cancel_requested:
             self.request_cancel()
         self._event("execution_terminal", run_state=state, error_code=error_code)

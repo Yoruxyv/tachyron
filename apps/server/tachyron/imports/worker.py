@@ -37,14 +37,45 @@ from tachyron.processing.processor import validate_image
 class Channel(Protocol):
     """The common bytes-only interface of Windows and POSIX multiprocessing pipes."""
 
-    def send_bytes(self, buf: bytes) -> None: ...
-    def recv_bytes(self, maxlength: int) -> bytes: ...
-    def poll(self, timeout: float) -> bool: ...
-    def close(self) -> None: ...
+    def send_bytes(self, buf: bytes) -> None:
+        """Send one framed byte message to the other end of the channel.
+
+        Args:
+            buf: Bytes to send as one framed message.
+        """
+        ...
+
+    def recv_bytes(self, maxlength: int) -> bytes:
+        """Receive one message without accepting a payload beyond the permitted size.
+
+        Args:
+            maxlength: Maximum number of message bytes allowed.
+        """
+        ...
+
+    def poll(self, timeout: float) -> bool:
+        """Wait up to the given duration for input on the channel.
+
+        Args:
+            timeout: Upper bound on waiting, in seconds.
+        """
+        ...
+
+    def close(self) -> None:
+        """Close this endpoint of the helper channel."""
+        ...
 
 
 def send(connection: Channel, value: dict[str, object]) -> None:
-    """Use bounded JSON rather than unpickling data from an image-handling child."""
+    """Use bounded JSON rather than unpickling data from an image-handling child.
+
+    Args:
+        connection: Import helper's framed byte transport.
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        DatasetImportError: The operation cannot proceed under the above contract.
+    """
     data = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
     if len(data) > FRAME_BYTES:
         raise DatasetImportError("worker_protocol", 503)
@@ -62,6 +93,16 @@ class Upload:
         boundary: str,
         limits: ImportLimits,
     ) -> None:
+        """Initialize streaming state for the owned staging directory and upload manifest
+        digest.
+
+        Args:
+            connection: Import helper's framed byte transport.
+            root: Root directory containing the applicable input or owned files.
+            digest: Expected SHA-256 digest for the bytes or metadata under validation.
+            boundary: Multipart framing boundary for the admitted upload.
+            limits: Resource policy applied to the workload.
+        """
         self.connection = connection
         self.root = root
         self.digest = digest
@@ -95,6 +136,11 @@ class Upload:
         )
 
     def begin(self) -> None:
+        """Start tracking the next multipart part and enforce the part budget.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         self.index += 1
         if self.index > self.limits.max_files:
             raise DatasetImportError("upload_limit_exceeded", 413)
@@ -102,18 +148,48 @@ class Upload:
         self.header_bytes = 0
 
     def _header(self, target: bytearray, data: bytes, start: int, end: int) -> None:
+        """Append one bounded multipart header fragment to its target buffer.
+
+        Args:
+            target: Owned multipart header buffer receiving this fragment.
+            data: Bytes or decoded fields being consumed at this boundary.
+            start: Inclusive start offset in the input bytes.
+            end: Exclusive end offset in the input bytes.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         self.header_bytes += end - start
         if self.header_bytes > HEADER_BYTES:
             raise DatasetImportError("upload_limit_exceeded", 413)
         target.extend(data[start:end])
 
     def header_field(self, data: bytes, start: int, end: int) -> None:
+        """Buffer the current fragment of the multipart header name.
+
+        Args:
+            data: Bytes or decoded fields being consumed at this boundary.
+            start: Inclusive start offset in the input bytes.
+            end: Exclusive end offset in the input bytes.
+        """
         self._header(self.header_name, data, start, end)
 
     def header_data(self, data: bytes, start: int, end: int) -> None:
+        """Buffer the current fragment of the multipart header value.
+
+        Args:
+            data: Bytes or decoded fields being consumed at this boundary.
+            start: Inclusive start offset in the input bytes.
+            end: Exclusive end offset in the input bytes.
+        """
         self._header(self.header_value, data, start, end)
 
     def header_end(self) -> None:
+        """Commit the buffered multipart header and reject unsupported or repeated fields.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         key = bytes(self.header_name).lower()
         if key in self.headers or key not in {b"content-disposition", b"content-type"}:
             raise DatasetImportError("invalid_multipart", 400)
@@ -122,6 +198,11 @@ class Upload:
         self.header_value.clear()
 
     def headers_finished(self) -> None:
+        """Check part metadata and set up the destination for its validated contents.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         kind, options = parse_options_header(
             self.headers.get(b"content-disposition", b"")
         )
@@ -149,6 +230,16 @@ class Upload:
         self.hasher = hashlib.sha256()
 
     def data(self, data: bytes, start: int, end: int) -> None:
+        """Consume a bounded data slice for the current metadata or file part.
+
+        Args:
+            data: Bytes or decoded fields being consumed at this boundary.
+            start: Inclusive start offset in the input bytes.
+            end: Exclusive end offset in the input bytes.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         part = data[start:end]
         if self.index == 0:
             if len(self.metadata_bytes) + len(part) > METADATA_BYTES:
@@ -168,6 +259,11 @@ class Upload:
         self.hasher.update(part)
 
     def end(self) -> None:
+        """Finalize and verify a multipart part before accepting the next one.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         if self.index == 0:
             raw = bytes(self.metadata_bytes)
             if hashlib.sha256(raw).hexdigest() != self.digest:
@@ -193,10 +289,18 @@ class Upload:
         self.entries.append(ManifestEntry(item.relative_path, self.file_bytes, digest))
 
     def ended(self) -> None:
+        """Record the multipart closing boundary for later EOF validation."""
         self.complete = True
 
     def finish(self) -> DatasetManifest:
-        """Require complete framing, then validate exactly the received snapshot."""
+        """Require complete framing, then validate exactly the received snapshot.
+
+        Returns:
+            The validated ordered manifest and its input identity.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         self.parser.finalize()
         if (
             not self.complete
@@ -214,7 +318,15 @@ class Upload:
         return manifest
 
     def _validate_entry(self, index: int, entry: ManifestEntry) -> None:
-        """Acknowledge progress only after byte identity and decoder acceptance."""
+        """Acknowledge progress only after byte identity and decoder acceptance.
+
+        Args:
+            index: Zero-based position within the manifest or retained sequence.
+            entry: Manifest item identifying the input bytes and relative path.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         send(self.connection, {"kind": "validating", "index": index})
         data = read_input(self.root, entry.relative_path, DEFAULT_LIMITS)
         if hashlib.sha256(data).hexdigest() != entry.sha256:
@@ -236,6 +348,7 @@ class Upload:
                     os.close(descriptor)
 
     def close(self) -> None:
+        """Close any staged file still owned by the upload parser."""
         if self.file is not None:
             self.file.close()
 
@@ -252,6 +365,14 @@ def run(
 
     EOF never deletes files: the parent may already have committed READY. The
     helper has no database connection and receives no Python pickled payloads.
+
+    Args:
+        connection: Import helper's framed byte transport.
+        directory: Run or receipt directory associated with this operation.
+        nonce: Ownership token for the helper or staging directory.
+        digest: Expected SHA-256 digest for the bytes or metadata under validation.
+        boundary: Multipart framing boundary for the admitted upload.
+        limits: Resource policy applied to the workload.
     """
     upload: Upload | None = None
     with suppress(BrokenPipeError, EOFError):

@@ -27,6 +27,21 @@ OUTPUT_LIMITS = ResourceLimits()
 
 
 def _pixel_digest(directory: Path, name: str, transform: TransformConfig) -> str:
+    """Hash canonical grayscale pixels after checking format, dimensions, and frame
+    count.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        name: Filename or key used at this boundary.
+        transform: Shared output dimensions and PNG transformation.
+
+    Returns:
+        Hexadecimal SHA-256 digest of the decoded pixels.
+
+    Raises:
+        ValueError: Output must be a single-frame grayscale PNG at the requested
+            dimensions.
+    """
     data = read_input(directory, name, OUTPUT_LIMITS)
     with warnings.catch_warnings():
         warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -49,6 +64,15 @@ def _check_image(
     transform: TransformConfig,
     expected: str | None,
 ) -> tuple[str | None, OutputIssueCode | None]:
+    """Classify one decoded output against its sequential reference, preserving missing
+    and invalid cases.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        name: Filename or key used at this boundary.
+        transform: Shared output dimensions and PNG transformation.
+        expected: Sequential pixel digest if one was verified for this position.
+    """
     try:
         pixels = _pixel_digest(directory, name, transform)
     except FileNotFoundError:
@@ -72,7 +96,18 @@ def verify_outputs(
     transform: TransformConfig,
     reference: tuple[str | None, ...] | None,
 ) -> tuple[OutputParity, tuple[str | None, ...]]:
-    """Check every ordered input once and retain only digests for the reference."""
+    """Check every ordered input once and retain only digests for the reference.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        batch: Completed processing batch and its image accounting.
+        transform: Shared output dimensions and PNG transformation.
+        reference: Decoded sequential digests indexed by manifest position.
+
+    Raises:
+        BenchmarkError: Output verification requires the frozen manifest and
+            transform.
+    """
     if batch.manifest != manifest or batch.config != transform:
         raise BenchmarkError(
             "Output verification requires the frozen manifest and transform"

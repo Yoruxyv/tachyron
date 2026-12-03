@@ -1,10 +1,17 @@
 /** Hash one bounded original at a time without blocking the dashboard. */
 import type { Preparation } from './prepareImport';
 
+/**
+ * Encode digest bytes as the lowercase hexadecimal text used by import metadata.
+ *
+ * @param bytes - Raw digest bytes to encode as hexadecimal.
+ * @returns Lowercase hexadecimal text with two digits per byte.
+ */
 const hex = (bytes: ArrayBuffer) =>
   [...new Uint8Array(bytes)]
     .map((value) => value.toString(16).padStart(2, '0'))
     .join('');
+/** Hash each file in manifest order, then hash the exact metadata sent to upload. */
 self.onmessage = async (event: MessageEvent<Preparation>) => {
   try {
     const { files, paths, displayName, excluded } = event.data;

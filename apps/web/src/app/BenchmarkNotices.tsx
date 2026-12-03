@@ -3,6 +3,7 @@ import type { View } from '@/components/useNavigation';
 import type { useCatalog } from '@/features/datasets/hooks/useCatalog';
 import type { useJob } from '@/features/benchmarks/hooks/useJob';
 
+/** Selected workload information and workspace notices used by the benchmark form. */
 interface Props {
   readonly catalog: ReturnType<typeof useCatalog>;
   readonly execution: ReturnType<typeof useJob>;
@@ -11,6 +12,17 @@ interface Props {
   readonly jobVerified: boolean;
 }
 
+/**
+ * Display request, recovery, and dataset notices near the benchmark controls.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.catalog - Dataset catalog state and actions owned by the catalog hook.
+ * @param props.execution - Benchmark request state and actions owned by the job hook.
+ * @param props.active - Whether a benchmark still owns the workspace configuration.
+ * @param props.view - Current workspace destination selected by routing.
+ * @param props.jobVerified - Whether the current job response is verified against recent connectivity evidence.
+ * @returns The rendered view for the current inputs.
+ */
 export default function BenchmarkNotices({
   catalog,
   execution,
@@ -42,7 +54,13 @@ export default function BenchmarkNotices({
   );
 }
 
-/** Keep transport recovery distinct from acceptance and durable job state. */
+/**
+ * Keep transport recovery distinct from acceptance and durable job state.
+ * @param props - Inputs for this view or operation.
+ * @param props.execution - Benchmark request state and actions owned by the job hook.
+ * @param props.view - Current workspace destination selected by routing.
+ * @returns The rendered view for the current inputs.
+ */
 function JobNotices({ execution, view }: Pick<Props, 'execution' | 'view'>) {
   return (
     <>
@@ -61,6 +79,13 @@ function JobNotices({ execution, view }: Pick<Props, 'execution' | 'view'>) {
   );
 }
 
+/**
+ * Explain why the current dataset selection cannot start work.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.catalog - Dataset catalog state and actions owned by the catalog hook.
+ * @returns The rendered view for the current inputs.
+ */
 function DatasetAvailability({ catalog }: Pick<Props, 'catalog'>) {
   if (catalog.loading && !catalog.error && catalog.verifiedAt === 0)
     return <output>Loading registered datasets…</output>;

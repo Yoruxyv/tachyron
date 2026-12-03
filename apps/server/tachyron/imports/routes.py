@@ -25,7 +25,11 @@ router = APIRouter(prefix="/api/dataset-imports")
 
 @router.get("/policy")
 def policy(manager: Manager) -> dict[str, object]:
-    """Expose operational limits without promising hardware performance."""
+    """Expose operational limits without promising hardware performance.\f
+
+    Args:
+        manager: Coordinator injected by the API request dependency.
+    """
     return {
         "schema_version": 1,
         **asdict(manager.catalog.limits),
@@ -42,7 +46,21 @@ async def upload(
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
     metadata_digest: Annotated[str, Header(alias="X-Tachyron-Metadata-SHA256")],
 ) -> Operation:
-    """Receive one exact workload; disconnect before EOF fails, after EOF continues."""
+    """Receive one exact workload; disconnect before EOF fails, after EOF continues.\f
+
+    Args:
+        request: Incoming request or validated submission handled by this entry
+            point.
+        response: Response whose transport status or headers are adjusted by the
+            handler.
+        manager: Coordinator injected by the API request dependency.
+        idempotency_key: Client key used to reconcile a repeated submission.
+        metadata_digest: Digest that binds upload admission to the submitted
+            metadata bytes.
+
+    Returns:
+        Import state and the evidence retained for that operation.
+    """
     identifier, boundary = upload_identity(request, idempotency_key, metadata_digest)
     response.headers["Location"] = f"/api/dataset-imports/{identifier}"
     previous = await owned_thread(
@@ -56,7 +74,17 @@ async def upload(
 
 
 def upload_identity(request: Request, key: str, digest: str) -> tuple[str, str]:
-    """Validate framing and identity before creating a durable operation."""
+    """Validate framing and identity before creating a durable operation.
+
+    Args:
+        request: Incoming request or validated submission handled by this entry
+            point.
+        key: Lookup or idempotency key for the supplied record.
+        digest: Expected SHA-256 digest for the bytes or metadata under validation.
+
+    Raises:
+        DatasetImportError: The operation cannot proceed under the above contract.
+    """
     try:
         identifier = str(UUID(key))
     except ValueError as error:
@@ -86,12 +114,30 @@ async def receive_import(
     metadata_digest: str,
     boundary: str,
 ) -> Operation:
-    """Keep one request's owner through allocation, terminal transition and cleanup."""
+    """Keep one request's owner through allocation, terminal transition and cleanup.
+
+    Args:
+        request: Incoming request or validated submission handled by this entry
+            point.
+        response: Response whose transport status or headers are adjusted by the
+            handler.
+        manager: Coordinator injected by the API request dependency.
+        identifier: Operation ID bound to the multipart request.
+        metadata_digest: Digest that binds upload admission to the submitted
+            metadata bytes.
+        boundary: Multipart framing boundary for the admitted upload.
+
+    Returns:
+        Import state and the evidence retained for that operation.
+    """
     session: Session | None = None
     failure: DatasetImportError | None = None
     cancellation: asyncio.CancelledError | None = None
 
     def allocate() -> Session | Operation:
+        """Reserve or recover the import operation and record ownership before starting its
+        helper.
+        """
         nonlocal session
         owner = manager.begin_import(identifier, metadata_digest, boundary)
         if isinstance(owner, Session):
@@ -139,9 +185,18 @@ async def finish_import(
     failure: DatasetImportError | None,
     cancellation: asyncio.CancelledError | None,
 ) -> None:
-    """Settle the receipt before stopping the helper and releasing admission."""
+    """Settle the receipt before stopping the helper and releasing admission.
+
+    Args:
+        manager: Coordinator injected by the API request dependency.
+        session: Owned import helper session for the operation.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+        cancellation: Cancellation already caught by the owner, if any.
+    """
 
     def close() -> None:
+        """Stop the owned import session and release its coordinator reservation."""
         try:
             session.close()
         finally:
@@ -167,7 +222,15 @@ async def finish_import(
 
 @router.get("/{operation_id}")
 def status(operation_id: UUID, manager: Manager) -> Operation:
-    """Read durable state and optional current progress from its sole owner."""
+    """Read durable state and optional current progress from its sole owner.\f
+
+    Args:
+        operation_id: Durable import operation identifier.
+        manager: Coordinator injected by the API request dependency.
+
+    Returns:
+        Import state and the evidence retained for that operation.
+    """
     operation = manager.catalog.get(str(operation_id))
     session = manager.import_session
     if (
@@ -181,7 +244,17 @@ def status(operation_id: UUID, manager: Manager) -> Operation:
 
 @router.post("/{operation_id}/cancel", status_code=202)
 def cancel(operation_id: UUID, manager: Manager, response: Response) -> Operation:
-    """Cancellation intent is distinct from resource cleanup and terminal state."""
+    """Cancellation intent is distinct from resource cleanup and terminal state.\f
+
+    Args:
+        operation_id: Durable import operation identifier.
+        manager: Coordinator injected by the API request dependency.
+        response: Response whose transport status or headers are adjusted by the
+            handler.
+
+    Returns:
+        Import state and the evidence retained for that operation.
+    """
     operation = manager.cancel_import(str(operation_id))
     if operation.state in ("READY", "FAILED", "CANCELLED"):
         response.status_code = 200
@@ -191,7 +264,20 @@ def cancel(operation_id: UUID, manager: Manager, response: Response) -> Operatio
 async def next_data(
     stream: AsyncIterator[bytes], session: Session, budget: float
 ) -> bytes:
-    """Observe cancellation while an otherwise idle client still owns its socket."""
+    """Observe cancellation while an otherwise idle client still owns its socket.
+
+    Args:
+        stream: ASGI request body iterator owned by the current upload.
+        session: Owned import helper session for the operation.
+        budget: Remaining time allowed to read the next upload chunk, in seconds.
+
+    Returns:
+        Encoded bytes ready for the caller to write or send.
+
+    Raises:
+        DatasetImportError: The operation cannot proceed under the above contract.
+        TimeoutError: The operation cannot proceed under the above contract.
+    """
     task = asyncio.ensure_future(anext(stream))
     deadline = monotonic() + budget
     try:
@@ -210,7 +296,16 @@ async def next_data(
 
 
 async def receive_body(request: Request, session: Session) -> None:
-    """Bound actual body bytes and client inactivity independently of pipe I/O."""
+    """Bound actual body bytes and client inactivity independently of pipe I/O.
+
+    Args:
+        request: Incoming request or validated submission handled by this entry
+            point.
+        session: Owned import helper session for the operation.
+
+    Raises:
+        DatasetImportError: The operation cannot proceed under the above contract.
+    """
     limit = session.catalog.limits
     declared = request.headers.get("content-length")
     if declared is not None and (

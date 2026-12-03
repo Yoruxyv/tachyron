@@ -16,6 +16,12 @@ from tests.benchmark_helpers import make_manifest
     "corruption", ["pipeline", "config", "policy", "timestamp", "extra", "duplicate"]
 )
 def test_invalid_admission_is_not_trusted(tmp_path: Path, corruption: str) -> None:
+    """Check invalid admission is not trusted.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        corruption: Corruption supplied by the current test fixture.
+    """
     manifest = make_manifest(tmp_path / "input")
     output = tmp_path / "output"
     run_local(manifest.root, output, TransformConfig(2, 2), 1, cancelled=lambda: True)
@@ -43,6 +49,11 @@ def test_invalid_admission_is_not_trusted(tmp_path: Path, corruption: str) -> No
 
 
 def test_unacknowledged_files_never_imply_success(tmp_path: Path) -> None:
+    """Check unacknowledged files never imply success.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "input")
     output = tmp_path / "output"
     run_local(manifest.root, output, TransformConfig(2, 2), 1, cancelled=lambda: True)
@@ -63,6 +74,12 @@ def test_unacknowledged_files_never_imply_success(tmp_path: Path) -> None:
 def test_invalid_partial_acknowledgement_is_rejected(
     tmp_path: Path, corruption: str
 ) -> None:
+    """Check invalid partial acknowledgement is rejected.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        corruption: Corruption supplied by the current test fixture.
+    """
     manifest = make_manifest(tmp_path / "input")
     output = tmp_path / "output"
     result = run_local(

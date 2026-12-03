@@ -1,6 +1,12 @@
 import { useEffect, useId, useRef } from 'react';
 
-/** Open the native directory picker directly from an accessible button. */
+/**
+ * Open the native directory picker directly from an accessible button.
+ * @param props - Inputs for this view or operation.
+ * @param props.disabled - Whether the caller has blocked this interaction.
+ * @param props.choose - Action that commits the selected available option.
+ * @returns The rendered view for the current inputs.
+ */
 export default function DatasetFolderPicker({
   disabled,
   choose,

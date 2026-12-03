@@ -35,10 +35,16 @@ class WorkerExecutionError(RuntimeError):
 
 def _initialize_worker() -> None:
     # The parent owns Ctrl+C and drains running tasks before returning.
+    """Leave Ctrl+C handling to the controller in spawned workers."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
 def _shutdown_pool(pool: ProcessPoolExecutor) -> None:
+    """Join the owned executor and cancel pending work before returning.
+
+    Args:
+        pool: Owned process executor for the current batch.
+    """
     handler = (
         signal.getsignal(signal.SIGINT)
         if threading.current_thread() is threading.main_thread()
@@ -56,6 +62,11 @@ def _shutdown_pool(pool: ProcessPoolExecutor) -> None:
 
 def _cleanup_worker_temps(directory: Path) -> None:
     # Only the exclusive run owner calls this, after every worker has stopped.
+    """Remove only owned worker temporary files after their writers have stopped.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+    """
     for path in directory.glob(".tachyron-*.tmp"):
         try:
             path.unlink()
@@ -70,6 +81,18 @@ def _collect(
     config: TransformConfig,
     window: int,
 ) -> tuple[ImageOutcome, ...]:
+    """Bound pool submissions and collect one manifest-ordered result per entry.
+
+    Args:
+        pool: Owned process executor for the current batch.
+        manifest: Frozen ordered input entries and their resource limits.
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        window: Bound on outstanding work or retained observations.
+
+    Raises:
+        WorkerExecutionError: Worker result does not match its input.
+    """
     pending: dict[Future[ImageOutcome], int] = {}
     completed: dict[int, ImageOutcome] = {}
     cursor = 0
@@ -99,6 +122,15 @@ def _collect(
 def _execute(
     manifest: DatasetManifest, directory: Path, config: TransformConfig, workers: int
 ) -> tuple[ImageOutcome, ...]:
+    """Start a contained spawn executor, collect bounded work, and settle the pool
+    before returning.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        directory: Run or receipt directory associated with this operation.
+        config: Fixed image transformation and dimensions.
+        workers: Requested process count.
+    """
     pool: ProcessPoolExecutor | None = None
     with ExitStack() as lifetime:
         try:

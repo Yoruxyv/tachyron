@@ -7,6 +7,11 @@ import { useWorkspace } from '@/app/useWorkspace';
 import DatasetImport from '@/features/datasets/components/DatasetImport';
 import DatasetFolderPicker from '@/features/datasets/components/DatasetFolderPicker';
 
+/**
+ * Compose the dashboard shell, routing state, and workspace feature owners.
+ *
+ * @returns The rendered view for the current inputs.
+ */
 export default function App() {
   const {
     view,

@@ -1,11 +1,24 @@
 import type { HistoryDetail, VerificationRecord } from '@/api/contracts';
 import { configurationLabel } from './chartData';
 
+/**
+ * Format decoded-output coverage while preserving unavailable batch evidence.
+ *
+ * @param record - Decoded or retained record to validate or display.
+ * @param inputCount - Number of inputs in the frozen benchmark workload.
+ */
 function coverage(record: VerificationRecord, inputCount: number) {
   if (!record.parity) return 'Unavailable';
   return `${record.parity.verified} / ${inputCount}`;
 }
 
+/**
+ * Present retained parity evidence and the checks that were actually performed.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.detail - Retained detail for the selected benchmark, when available.
+ * @returns The rendered view for the current inputs.
+ */
 export default function OutputVerification({
   detail,
 }: {

@@ -5,7 +5,13 @@ import {
 import { useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-/** One stable toast per failure episode; request owners retain errors and recovery state. */
+/**
+ * One stable toast per failure episode; request owners retain errors and recovery state.
+ * @param props - Inputs for this view or operation.
+ * @param props.importDialogOpen - Whether the workspace is currently showing folder review.
+ * @param props.sources - Current feature states used to derive availability and notifications.
+ * @returns The rendered view for the current inputs.
+ */
 export default function ApiNotifications({
   importDialogOpen = false,
   ...sources

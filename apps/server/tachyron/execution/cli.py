@@ -29,7 +29,14 @@ from tachyron.workers import WorkerExecutionError
 
 
 def _adaptive_policy(args: argparse.Namespace) -> CalibrationPolicy | None:
-    """Preserve an explicit sample size or tuning choice from the CLI."""
+    """Preserve an explicit sample size or tuning choice from the CLI.
+
+    Args:
+        args: Parsed options for the selected command.
+
+    Returns:
+        The matching result, or None when evidence is unavailable.
+    """
     defaults = DEFAULT_CALIBRATION_POLICY
     policy = CalibrationPolicy(
         defaults.sample_files if args.sample_files is None else args.sample_files,
@@ -45,6 +52,14 @@ def _adaptive_policy(args: argparse.Namespace) -> CalibrationPolicy | None:
 
 
 def _export_diagnostics(args: argparse.Namespace) -> int:
+    """Emit a shareable diagnostic summary to stdout or a new explicitly chosen file.
+
+    Args:
+        args: Parsed options for the selected command.
+
+    Returns:
+        Process exit status for the requested command.
+    """
     try:
         summary = diagnose_execution(
             args.directory, controller_exited=args.controller_exited
@@ -71,6 +86,7 @@ def _export_diagnostics(args: argparse.Namespace) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
+    """Build the console parser without running any workloads or opening receipts."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser(
@@ -142,7 +158,11 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _command_summary(args: argparse.Namespace) -> tuple[dict[str, object], object]:
-    """Dispatch an execution or inspection and select its public summary and state."""
+    """Dispatch an execution or inspection and select its public summary and state.
+
+    Args:
+        args: Parsed options for the selected command.
+    """
     if args.command == "inspect-adaptive":
         summary = inspect_adaptive(args.directory)
         return summary, summary["state"]
@@ -182,7 +202,15 @@ def _command_summary(args: argparse.Namespace) -> tuple[dict[str, object], objec
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run once or inspect receipts; return 0/1/2/130 for success/failure/setup/cancel."""
+    """Run once or inspect receipts; return 0/1/2/130 for success/failure/setup/cancel.
+
+    Args:
+        argv: Command-line arguments without the executable name. None reads process
+            arguments.
+
+    Returns:
+        Process exit status for the requested command.
+    """
     args = _parser().parse_args(argv)
     try:
         if args.command == "diagnose":

@@ -26,6 +26,15 @@ class Resources:
 
 
 def _text(path: Path, maximum: int = 256) -> str:
+    """Read a bounded resource-control file before interpreting its text.
+
+    Args:
+        path: Path supplied to the filesystem check or reader.
+        maximum: Upper bound accepted by this reader or validator.
+
+    Raises:
+        ValueError: Excessive resource observation.
+    """
     with path.open(encoding="utf-8") as stream:
         value = stream.read(maximum + 1)
     if len(value) > maximum:
@@ -34,7 +43,17 @@ def _text(path: Path, maximum: int = 256) -> str:
 
 
 def _cpu_quota(directory: Path) -> float | None:
-    """Read one visible CPU limit, validating its period even when unlimited."""
+    """Read one visible CPU limit, validating its period even when unlimited.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+
+    Returns:
+        The computed measurement, or None when evidence is insufficient.
+
+    Raises:
+        ValueError: Invalid CPU period. Invalid CPU quota.
+    """
     path = directory / "cpu.max"
     if not path.exists():
         return None
@@ -49,7 +68,17 @@ def _cpu_quota(directory: Path) -> float | None:
 
 
 def _memory_headroom(directory: Path) -> float | None:
-    """Read finite memory headroom without treating missing usage as capacity."""
+    """Read finite memory headroom without treating missing usage as capacity.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+
+    Returns:
+        The computed measurement, or None when evidence is insufficient.
+
+    Raises:
+        ValueError: Invalid memory observation.
+    """
     path = directory / "memory.max"
     if not path.exists():
         return None
@@ -63,7 +92,15 @@ def _memory_headroom(directory: Path) -> float | None:
 
 
 def _cgroup_limits(proc: Path, mount: Path) -> tuple[float | None, float | None]:
-    """Read visible v2 ancestors only on the recognized unified root mount."""
+    """Read visible v2 ancestors only on the recognized unified root mount.
+
+    Args:
+        proc: Path to the current process cgroup membership file.
+        mount: Root directory of the cgroup filesystem used to read limits.
+
+    Raises:
+        ValueError: Unrecognized cgroup mount. Unrecognized cgroup membership.
+    """
     mounts = _text(proc / "self/mountinfo", 1024**2).splitlines()
     if not any(
         " - cgroup2 " in line and line.split()[3:5] == ["/", str(mount)]
@@ -102,6 +139,12 @@ def observe_resources(
     Missing memory/capacity observations restrict calibration to one worker.
     Memory estimates include multiple decoder buffers and process overhead;
     sampled RSS can still miss short peaks, and available memory can change.
+
+    Args:
+        config: Fixed image transformation and dimensions.
+        pixels: Decoded size, measured in pixels.
+        compressed_bytes: Compressed input size used in feasibility estimates.
+        worker_counts: Candidate process counts in configuration order.
     """
     environment = capture_environment()
     quota = headroom = None

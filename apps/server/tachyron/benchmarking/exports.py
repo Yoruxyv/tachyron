@@ -43,21 +43,37 @@ from tachyron.processing.processor import publish_bytes
 
 
 def encode_document(value: object) -> bytes:
-    """Encode stable UTF-8 JSON, rejecting nonfinite numbers instead of emitting NaN."""
+    """Encode stable UTF-8 JSON, rejecting nonfinite numbers instead of emitting NaN.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Returns:
+        Encoded bytes ready for the caller to write or send.
+    """
     return (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode(
         "utf-8"
     )
 
 
 def baseline_document(config: BenchmarkSchedule) -> dict[str, str]:
-    """Identify the new baseline without changing the historical wire shapes."""
+    """Identify the new baseline without changing the historical wire shapes.
+
+    Args:
+        config: Versioned schedule and sampling configuration.
+    """
     return {"speedup_baseline": "sequential"} if config.schema_version == 3 else {}
 
 
 def record_document(
     record: RunRecord, *, include_parity: bool = False
 ) -> dict[str, object]:
-    """Include independently checkable throughput beside raw counts and duration."""
+    """Include independently checkable throughput beside raw counts and duration.
+
+    Args:
+        record: Benchmark record associated with the planned step.
+        include_parity: Whether the selected version includes output parity fields.
+    """
     raw = asdict(record)
     if not include_parity:
         del raw["parity"]
@@ -72,7 +88,11 @@ def record_document(
 
 
 def experiment_document(experiment: Experiment) -> dict[str, object]:
-    """Serialize one fixed context with all raw repetitions, including warm-ups."""
+    """Serialize one fixed context with all raw repetitions, including warm-ups.
+
+    Args:
+        experiment: Comparison context, frozen plan, and retained run records.
+    """
     return {
         **asdict(experiment),
         "schema_version": experiment.config.schema_version,
@@ -88,6 +108,16 @@ def experiment_document(experiment: Experiment) -> dict[str, object]:
 
 
 def _csv(rows: list[dict[str, object]], *, columns: list[str] | None = None) -> bytes:
+    """Encode flattened evidence as UTF-8 CSV, preserving an explicitly supplied column
+    order.
+
+    Args:
+        rows: Flattened CSV observations, in output order.
+        columns: Explicit ordered CSV header. None derives the header from the rows.
+
+    Returns:
+        Encoded bytes ready for the caller to write or send.
+    """
     stream = io.StringIO(newline="")
     writer = csv.DictWriter(
         stream,
@@ -100,6 +130,12 @@ def _csv(rows: list[dict[str, object]], *, columns: list[str] | None = None) -> 
 
 
 def _run_row(experiment: Experiment, record: RunRecord) -> dict[str, object]:
+    """Flatten one raw run alongside the context needed to interpret it independently.
+
+    Args:
+        experiment: Comparison context, frozen plan, and retained run records.
+        record: Benchmark record associated with the planned step.
+    """
     document = record_document(
         record, include_parity=experiment.config.schema_version == 3
     )
@@ -120,6 +156,13 @@ def _run_row(experiment: Experiment, record: RunRecord) -> dict[str, object]:
 
 
 def _summary_row(experiment: Experiment, summary: WorkerSummary) -> dict[str, object]:
+    """Flatten a worker summary while retaining the context identity and statistical
+    units.
+
+    Args:
+        experiment: Comparison context, frozen plan, and retained run records.
+        summary: Computed metrics for one worker configuration.
+    """
     document = asdict(summary)
     document.pop("elapsed")
     elapsed = summary.elapsed
@@ -221,6 +264,14 @@ def publish_exports(
 
 
 def _context(value: object) -> Context:
+    """Decode a comparison context and enforce the supported image transformation.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        BenchmarkError: Unsupported image transform.
+    """
     data = _exact(value, {field.name for field in fields(Context)})
     transform = _exact(
         data["transform"], {field.name for field in fields(TransformConfig)}
@@ -246,6 +297,11 @@ def _context(value: object) -> Context:
 
 
 def _step(value: object) -> Step:
+    """Decode one planned step, preserving its retained identifier and order.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+    """
     data = _exact(value, {field.name for field in fields(Step)})
     return Step(
         _string(data["run_id"]),
@@ -257,6 +313,11 @@ def _step(value: object) -> Step:
 
 
 def _output_issue(value: object) -> OutputIssue:
+    """Read one indexed output issue and validate its supported code.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+    """
     data = _exact(value, {"index", "code"})
     return OutputIssue(
         _integer(data["index"]), cast("OutputIssueCode", _string(data["code"]))
@@ -264,6 +325,11 @@ def _output_issue(value: object) -> OutputIssue:
 
 
 def _parity(value: object) -> OutputParity:
+    """Decode the coverage ledger and unexpected-output flag for one run.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+    """
     data = _exact(value, {field.name for field in fields(OutputParity)})
     pixel_digest = data["pixels_sha256"]
     return OutputParity(
@@ -275,6 +341,19 @@ def _parity(value: object) -> OutputParity:
 
 
 def _record(value: object, *, include_parity: bool) -> RunRecord:
+    """Reconstruct a versioned record and check its exported rate against its raw
+    evidence.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        include_parity: Whether the selected version includes output parity fields.
+
+    Returns:
+        Run evidence associated with the retained context and planned step.
+
+    Raises:
+        BenchmarkError: Exported throughput contradicts raw counts/duration.
+    """
     names = {field.name for field in fields(RunRecord)} | {
         "throughput_images_per_second"
     }
@@ -314,6 +393,15 @@ def _record(value: object, *, include_parity: bool) -> RunRecord:
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Build a JSON object while rejecting duplicate keys that would obscure its
+    evidence.
+
+    Args:
+        pairs: Ordered JSON member pairs before duplicate-key validation.
+
+    Raises:
+        BenchmarkError: Duplicate JSON object field.
+    """
     result: dict[str, object] = {}
     for key, value in pairs:
         if key in result:
@@ -323,6 +411,19 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _config(value: object, version: int) -> BenchmarkSchedule:
+    """Reconstruct the schedule represented by the export version and its exact fields.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        version: Supported schema version that determines the accepted evidence
+            fields.
+
+    Returns:
+        Schedule with its versioned comparison policy.
+
+    Raises:
+        BenchmarkError: Expected explicit sequential comparison policy.
+    """
     config_types: dict[int, type[BenchmarkSchedule]] = {
         1: BenchmarkConfig,
         2: CustomBenchmarkConfig,

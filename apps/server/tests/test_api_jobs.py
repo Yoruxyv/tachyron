@@ -31,6 +31,11 @@ from tests.job_helpers import BODY, local_client, terminal
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
+    """Provide settings behavior for the test.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "input")
     return Settings({"tiny": manifest.root}, tmp_path / "history", queue_capacity=1)
 
@@ -40,6 +45,15 @@ def service(
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Generator[tuple[TestClient, Coordinator]]:
+    """Provide service behavior for the test.
+
+    Args:
+        settings: Operator settings for directories, datasets, and admission bounds.
+        monkeypatch: Scoped fixture that restores changes after the test.
+
+    Yields:
+        Values produced by the iterator in observation order.
+    """
     monkeypatch.setattr(runner, "run_parallel", sequential_pool)
     with local_client(create_app(settings)) as client:
         yield client, cast("Coordinator", client.app_state["coordinator"])
@@ -49,6 +63,12 @@ def test_completed_job_matches_cli_core_and_survives_restart(
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check completed job matches CLI core and survives restart.
+
+    Args:
+        settings: Operator settings for directories, datasets, and admission bounds.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(runner, "run_parallel", sequential_pool)
     with local_client(create_app(settings)) as client:
         completed, metrics = _assert_completed(client)
@@ -66,6 +86,11 @@ def test_completed_job_matches_cli_core_and_survives_restart(
 
 
 def _assert_completed(client: TestClient) -> tuple[Job, object]:
+    """Provide assert completed behavior for the test.
+
+    Args:
+        client: Test client used to send requests without an external server.
+    """
     manager = cast("Coordinator", client.app_state["coordinator"])
     response = client.post(
         "/api/jobs", json=BODY, headers={"Idempotency-Key": "same-run"}
@@ -99,6 +124,12 @@ def test_bounded_admission_status_responsiveness_idempotency_and_cancellation(
     service: tuple[TestClient, Coordinator],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check bounded admission status responsiveness idempotency and cancellation.
+
+    Args:
+        service: Service supplied by the current test fixture.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     client, manager = service
     entered, release = Event(), Event()
 
@@ -108,6 +139,20 @@ def test_bounded_admission_status_responsiveness_idempotency_and_cancellation(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide blocked behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+
+        Raises:
+            WorkerExecutionError: test release timed out.
+        """
         entered.set()
         if not release.wait(10):
             raise WorkerExecutionError("test release timed out")
@@ -172,6 +217,14 @@ def test_failures_keep_known_partial_counts_and_never_publish_success_metrics(
     monkeypatch: pytest.MonkeyPatch,
     failure: str,
 ) -> None:
+    """Check failures keep known partial counts and never publish success metrics.
+
+    Args:
+        service: Service supplied by the current test fixture.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     client, manager = service
     if failure == "image":
         (manager.settings.datasets["tiny"] / "0.png").write_bytes(b"changed input")
@@ -232,6 +285,12 @@ def test_request_validation_does_not_leak_inputs_or_create_jobs(
     service: tuple[TestClient, Coordinator],
     updates: dict[str, object],
 ) -> None:
+    """Check request validation does not leak inputs or create jobs.
+
+    Args:
+        service: Service supplied by the current test fixture.
+        updates: Updates supplied by the current test fixture.
+    """
     client, manager = service
     response = client.post("/api/jobs", json={**BODY, **updates})
     assert response.status_code == (
@@ -245,6 +304,11 @@ def test_request_validation_does_not_leak_inputs_or_create_jobs(
 def test_missing_jobs_and_bounded_query_validation(
     service: tuple[TestClient, Coordinator],
 ) -> None:
+    """Check missing jobs and bounded query validation.
+
+    Args:
+        service: Service supplied by the current test fixture.
+    """
     client, _manager = service
     missing = "00000000-0000-4000-8000-000000000001"
     for suffix in ("", "/metrics"):
@@ -265,6 +329,11 @@ def test_missing_jobs_and_bounded_query_validation(
 @pytest.mark.spawn
 def test_api_real_spawn_comparison_and_pool_cleanup(settings: Settings) -> None:
     # Start POSIX's interpreter-owned resource tracker before measuring pool cleanup.
+    """Check API real spawn comparison and pool cleanup.
+
+    Args:
+        settings: Operator settings for directories, datasets, and admission bounds.
+    """
     with multiprocessing.get_context("spawn").Lock():
         before = {child.pid for child in psutil.Process().children(recursive=True)}
     with local_client(create_app(settings)) as client:
@@ -288,6 +357,11 @@ def test_api_real_spawn_comparison_and_pool_cleanup(settings: Settings) -> None:
 def test_openapi_documents_typed_contracts_without_starting_workers(
     settings: Settings,
 ) -> None:
+    """Check openapi documents typed contracts without starting workers.
+
+    Args:
+        settings: Operator settings for directories, datasets, and admission bounds.
+    """
     app = create_app(settings)
     schema = app.openapi()
     assert not settings.data_dir.exists()
@@ -308,6 +382,12 @@ def test_concurrent_retries_admit_exactly_one_job(
     service: tuple[TestClient, Coordinator],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check concurrent retries admit exactly one job.
+
+    Args:
+        service: Service supplied by the current test fixture.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     client, manager = service
     entered, release = Event(), Event()
 
@@ -317,6 +397,20 @@ def test_concurrent_retries_admit_exactly_one_job(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide blocked behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+
+        Raises:
+            WorkerExecutionError: test release timed out.
+        """
         entered.set()
         if not release.wait(10):
             raise WorkerExecutionError("test release timed out")
@@ -326,6 +420,11 @@ def test_concurrent_retries_admit_exactly_one_job(
     barrier = Barrier(4)
 
     def submit(_index: int) -> str:
+        """Provide submit behavior for the test.
+
+        Args:
+            _index: Index accepted for call compatibility and intentionally unused.
+        """
         barrier.wait(timeout=5)
         response = client.post(
             "/api/jobs", json=BODY, headers={"Idempotency-Key": "concurrent"}
@@ -351,6 +450,11 @@ def test_concurrent_retries_admit_exactly_one_job(
 def test_inconsistent_stored_metrics_fail_closed(
     service: tuple[TestClient, Coordinator],
 ) -> None:
+    """Check inconsistent stored metrics fail closed.
+
+    Args:
+        service: Service supplied by the current test fixture.
+    """
     client, manager = service
     accepted = client.post("/api/jobs", json=BODY)
     job = terminal(client, accepted.json()["id"])

@@ -3,6 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, getDetail, getHistory } from '@/api/benchmarks';
 import { type HistoryDetail, type HistoryItem } from '@/api/contracts';
 
+/**
+ * Choose safe history request failure text for the dashboard.
+ *
+ * @param error - Caught request, validation, or rendering failure.
+ */
 const failureText = (error: unknown) =>
   error instanceof ApiError
     ? error.message

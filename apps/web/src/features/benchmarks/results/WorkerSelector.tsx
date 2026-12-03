@@ -1,5 +1,14 @@
 import { workers } from '@/api/contracts';
 
+/**
+ * Select the configuration to inspect without changing the measured comparison.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.value - Raw value or current selection supplied to this operation.
+ * @param props.onChange - Callback that receives a committed control value.
+ * @param props.counts - Observed or requested counts used by this comparison.
+ * @returns The rendered view for the current inputs.
+ */
 export default function WorkerSelector({
   value,
   onChange,

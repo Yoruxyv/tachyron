@@ -21,6 +21,13 @@ def test_cancellation_preserves_completed_batches_and_never_truncates_one(
     monkeypatch: pytest.MonkeyPatch,
     stop_after: int,
 ) -> None:
+    """Check cancellation preserves completed batches and never truncates one.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        stop_after: Stop after supplied by the current test fixture.
+    """
     manifest = make_manifest(tmp_path / "input")
     signal = Event()
     observed: list[RunRecord] = []
@@ -30,6 +37,11 @@ def test_cancellation_preserves_completed_batches_and_never_truncates_one(
         signal.set()
 
     def progress(record: RunRecord) -> None:
+        """Provide progress behavior for the test.
+
+        Args:
+            record: Benchmark record associated with the planned step.
+        """
         assert (
             len(list((tmp_path / "output/records").glob("*.json"))) == len(observed) + 1
         )
@@ -60,6 +72,12 @@ def test_image_failure_wins_over_simultaneous_cancellation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check image failure wins over simultaneous cancellation.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input", corrupt=True)
     signal = Event()
     monkeypatch.setattr(runner, "run_parallel", sequential_pool)
@@ -80,6 +98,12 @@ def test_progress_observer_failure_stops_work_and_is_not_reported_as_success(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check progress observer failure stops work and is not reported as success.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     execute = Mock(side_effect=sequential_pool)
     monkeypatch.setattr(runner, "run_parallel", execute)

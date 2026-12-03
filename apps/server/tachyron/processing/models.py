@@ -22,6 +22,12 @@ class ProcessingError(ValueError):
     """An expected validation failure with a safe message and stable code."""
 
     def __init__(self, code: ErrorCode, message: str) -> None:
+        """Keep an allowlisted image-processing code alongside its message.
+
+        Args:
+            code: Machine-readable classification exposed by this result.
+            message: Public diagnostic text for the error.
+        """
         super().__init__(message)
         self.code: ErrorCode = code
 
@@ -30,11 +36,21 @@ class ProcessingError(ValueError):
 class TransformConfig:
     """Exact-size Lanczos resize followed by 8-bit grayscale PNG encoding."""
 
+    #: Output width in pixels, from 1 through 4096.
     width: int = 256
+    #: Output height in pixels, from 1 through 4096.
     height: int = 256
+    #: Lossless output format. Only PNG is accepted.
     output_format: Literal["PNG"] = "PNG"
 
     def __post_init__(self) -> None:
+        """Validate integer dimensions and the lossless PNG output contract.
+
+        Raises:
+            TypeError: Output dimensions must be integers.
+            ValueError: Output dimensions must be between 1 and 4096. Only lossless PNG
+                output is supported.
+        """
         for dimension in (self.width, self.height):
             if isinstance(dimension, bool) or not isinstance(dimension, int):
                 raise TypeError("Output dimensions must be integers")
@@ -61,6 +77,12 @@ class ResourceLimits:
     max_depth: int = 32
 
     def __post_init__(self) -> None:
+        """Require positive integer limits before processing any dataset.
+
+        Raises:
+            TypeError: Resource limits must be integers.
+            ValueError: Resource limits must be positive.
+        """
         for value in asdict(self).values():
             if isinstance(value, bool) or not isinstance(value, int):
                 raise TypeError("Resource limits must be integers")
@@ -68,7 +90,15 @@ class ResourceLimits:
                 raise ValueError("Resource limits must be positive")
 
     def check_output(self, config: TransformConfig, count: int = 1) -> None:
-        """Bound requested grayscale output pixels before allocating or writing."""
+        """Bound requested grayscale output pixels before allocating or writing.
+
+        Args:
+            config: Fixed image transformation and dimensions.
+            count: Number of output images to include in the pixel budget.
+
+        Raises:
+            ProcessingError: Batch output pixel limit exceeded.
+        """
         if config.width * config.height * count > self.max_output_pixels:
             raise ProcessingError("resource_limit", "Batch output pixel limit exceeded")
 
@@ -78,7 +108,13 @@ DEFAULT_LIMITS = ResourceLimits()
 
 @dataclass(frozen=True, slots=True)
 class ManifestEntry:
-    """One relative POSIX path and the identity of its compressed input bytes."""
+    """One relative POSIX path and the identity of its compressed input bytes.
+
+    Attributes:
+        relative_path: Input name relative to the dataset root, using POSIX separators.
+        size_bytes: Size of the compressed input when the manifest was built.
+        sha256: Hexadecimal SHA-256 digest of those same bytes.
+    """
 
     relative_path: str
     size_bytes: int
@@ -87,7 +123,14 @@ class ManifestEntry:
 
 @dataclass(frozen=True, slots=True)
 class DatasetManifest:
-    """Ordered workload snapshot; the digest excludes its machine-specific root."""
+    """Ordered workload snapshot with a portable content identity.
+
+    Attributes:
+        root: Local dataset directory, excluded from the digest.
+        entries: Frozen ordered inputs and their compressed-byte identities.
+        sha256: Digest identifying the ordered workload.
+        limits: Resource policy rechecked when consuming this manifest.
+    """
 
     root: Path
     entries: tuple[ManifestEntry, ...]

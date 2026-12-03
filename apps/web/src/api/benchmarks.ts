@@ -10,6 +10,14 @@ import type { RunRequest } from './contracts';
 
 /** A sanitized transport failure with HTTP status and retry delay in milliseconds. */
 export class ApiError extends Error {
+  /**
+   * Initialize the instance with the supplied dependencies.
+   *
+   * @param message - Safe feedback text to show to the user.
+   * @param status - Reported lifecycle or transport status.
+   * @param retryAfter - Server- or client-derived retry delay.
+   * @param code - Machine-readable event or failure code to validate or present.
+   */
   constructor(
     message: string,
     readonly status = 0,
@@ -27,6 +35,13 @@ const messages: Record<number, string> = {
   503: 'Benchmark storage or coordination is unavailable. Try again shortly.',
 };
 
+/**
+ * Read the allowlisted 503 code needed to distinguish a refused request from uncertain acceptance.
+ *
+ * @param response - HTTP response carrying the status, headers, or body to inspect.
+ * @param expected - Expected metadata used to match the retained evidence.
+ * @returns The recognized refusal code, or an unavailable value if the payload does not establish it.
+ */
 async function readUnavailableCode(response: Response, expected?: string) {
   if (response.status !== 503 || response.redirected || !expected) return '';
   try {
@@ -102,11 +117,18 @@ export async function request<T>(
     );
   }
 }
-/** Read the operator-owned frozen registry without sending filesystem paths. */
+/**
+ * Read the operator-owned frozen registry without sending filesystem paths.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export const getDatasets = (signal: AbortSignal) =>
   request('/api/datasets', (body) => array(body, parseDataset), signal);
 
-/** Read 20 terminal comparisons, keeping independent contexts separate. */
+/**
+ * Read 20 terminal comparisons, keeping independent contexts separate.
+ * @param signal - Abort signal owned by the caller or active request.
+ * @param offset - Number of retained records to skip.
+ */
 export const getHistory = (signal: AbortSignal, offset = 0) =>
   request(
     `/api/benchmarks?limit=20&offset=${offset}`,
@@ -114,6 +136,12 @@ export const getHistory = (signal: AbortSignal, offset = 0) =>
     signal,
   );
 
+/**
+ * Read one retained comparison with its available raw and summarized evidence.
+ *
+ * @param id - Stable identifier of the selected or retained entity.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export const getDetail = (id: string, signal: AbortSignal) =>
   request(
     `/api/benchmarks/${encodeURIComponent(id)}`,
@@ -125,6 +153,12 @@ export const getDetail = (id: string, signal: AbortSignal) =>
     signal,
   );
 
+/**
+ * Read the current benchmark job without starting, resuming, or cancelling it.
+ *
+ * @param id - Stable identifier of the selected or retained entity.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export const getJob = (id: string, signal: AbortSignal) =>
   request(`/api/jobs/${encodeURIComponent(id)}`, parseJob, signal);
 
@@ -143,7 +177,11 @@ export const startJob = (body: RunRequest, key: string, signal: AbortSignal) =>
     body: JSON.stringify(body),
   });
 
-/** Request cooperative cancellation; a running batch can still finish first. */
+/**
+ * Request cooperative cancellation; a running batch can still finish first.
+ * @param id - Stable identifier of the selected or retained entity.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export const cancelJob = (id: string, signal: AbortSignal) =>
   request(`/api/jobs/${encodeURIComponent(id)}/cancel`, parseJob, signal, {
     method: 'POST',

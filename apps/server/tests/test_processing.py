@@ -28,7 +28,15 @@ from tachyron.processing import (
 
 
 def png_chunk(kind: bytes, data: bytes) -> bytes:
-    """Build tiny PNG chunks with real CRCs for malformed-header regressions."""
+    """Build tiny PNG chunks with real CRCs for malformed-header regressions.
+
+    Args:
+        kind: Lifecycle or telemetry event category.
+        data: Bytes or decoded fields being consumed at this boundary.
+
+    Returns:
+        Encoded bytes ready for the caller to write or send.
+    """
     return (
         len(data).to_bytes(4, "big")
         + kind
@@ -40,13 +48,24 @@ def png_chunk(kind: bytes, data: bytes) -> bytes:
 def make_image(
     path: Path, *, color: str = "red", size: tuple[int, int] = (6, 4)
 ) -> None:
-    """Generate a miniature real image without checked-in binary fixtures."""
+    """Generate a miniature real image without checked-in binary fixtures.
+
+    Args:
+        path: Path supplied to the filesystem check or reader.
+        color: Color supplied by the current test fixture.
+        size: Size supplied by the current test fixture.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     with Image.new("RGB", size, color) as image:
         image.save(path)
 
 
 def test_sorted_manifest_is_relocatable_and_tracks_content(tmp_path: Path) -> None:
+    """Check sorted manifest is relocatable and tracks content.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "z.png")
     make_image(dataset / "nested/a.jpg")
@@ -67,6 +86,11 @@ def test_sorted_manifest_is_relocatable_and_tracks_content(tmp_path: Path) -> No
 
 
 def test_real_batch_is_deterministic_and_preserves_inputs(tmp_path: Path) -> None:
+    """Check real batch is deterministic and preserves inputs.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     for name in ("a.png", "a.jpg", "nested/a.png", "upper.PNG"):
         make_image(dataset / name)
@@ -103,6 +127,11 @@ def test_real_batch_is_deterministic_and_preserves_inputs(tmp_path: Path) -> Non
 
 
 def test_resize_uses_rgb_lanczos_before_grayscale(tmp_path: Path) -> None:
+    """Check resize uses rgb lanczos before grayscale.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     with Image.new("RGB", (4, 3)) as source:
@@ -131,6 +160,12 @@ def test_resize_uses_rgb_lanczos_before_grayscale(tmp_path: Path) -> None:
 def test_exif_orientation_is_applied_before_resize(
     tmp_path: Path, orientation: int
 ) -> None:
+    """Check exif orientation is applied before resize.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        orientation: Orientation supplied by the current test fixture.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     with Image.new("RGB", (4, 2)) as source:
@@ -160,6 +195,12 @@ def test_exif_orientation_is_applied_before_resize(
 def test_alpha_is_composited_on_white_and_metadata_discarded(
     tmp_path: Path, mode: str
 ) -> None:
+    """Check alpha is composited on white and metadata discarded.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        mode: Mode supplied by the current test fixture.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     with Image.new(mode, (2, 1)) as source:
@@ -189,6 +230,12 @@ def test_alpha_is_composited_on_white_and_metadata_discarded(
 
 @pytest.mark.parametrize("mode", ["1", "L", "CMYK"])
 def test_other_supported_modes(tmp_path: Path, mode: str) -> None:
+    """Check other supported modes.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        mode: Mode supplied by the current test fixture.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     name = "mode.jpg" if mode == "CMYK" else "mode.png"
@@ -206,6 +253,11 @@ def test_other_supported_modes(tmp_path: Path, mode: str) -> None:
 
 
 def test_partial_failures_are_explicit_and_do_not_stop_batch(tmp_path: Path) -> None:
+    """Check partial failures are explicit and do not stop batch.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     (dataset / "b.png").write_bytes(b"not an image")
@@ -227,6 +279,11 @@ def test_partial_failures_are_explicit_and_do_not_stop_batch(tmp_path: Path) -> 
 
 
 def test_animated_png_is_rejected(tmp_path: Path) -> None:
+    """Check animated PNG is rejected.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     with (
@@ -242,6 +299,11 @@ def test_animated_png_is_rejected(tmp_path: Path) -> None:
 
 
 def test_changed_or_missing_manifest_inputs_fail(tmp_path: Path) -> None:
+    """Check changed or missing manifest inputs fail.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     make_image(dataset / "b.png")
@@ -268,6 +330,12 @@ def test_changed_or_missing_manifest_inputs_fail(tmp_path: Path) -> None:
     ],
 )
 def test_forged_manifest_paths_cannot_escape(tmp_path: Path, relative: str) -> None:
+    """Check forged manifest paths cannot escape.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        relative: Relative supplied by the current test fixture.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset)
@@ -281,6 +349,12 @@ def test_forged_manifest_paths_cannot_escape(tmp_path: Path, relative: str) -> N
 
 @pytest.mark.parametrize("target", ["existing", "input", "input/nested"])
 def test_unsafe_run_directories_are_not_modified(tmp_path: Path, target: str) -> None:
+    """Check unsafe run directories are not modified.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        target: Target supplied by the current test fixture.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     (tmp_path / "existing").mkdir()
@@ -295,6 +369,11 @@ def test_unsafe_run_directories_are_not_modified(tmp_path: Path, target: str) ->
 
 
 def test_output_collision_preserves_existing_file(tmp_path: Path) -> None:
+    """Check output collision preserves existing file.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset)
@@ -316,6 +395,14 @@ def test_output_collision_preserves_existing_file(tmp_path: Path) -> None:
 def test_write_failures_leave_no_partial_images(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
+    """Check write failures leave no partial images.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset)
@@ -350,6 +437,12 @@ def test_write_failures_leave_no_partial_images(
 def test_dataset_limits_are_enforced_before_outputs(
     tmp_path: Path, limits: ResourceLimits
 ) -> None:
+    """Check dataset limits are enforced before outputs.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        limits: Resource policy applied to the workload.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     make_image(dataset / "nested/deep/b.png")
@@ -363,6 +456,13 @@ def test_dataset_limits_are_enforced_before_outputs(
 def test_header_limits_are_enforced_before_decode(
     tmp_path: Path, limits: ResourceLimits, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check header limits are enforced before decode.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        limits: Resource policy applied to the workload.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png", size=(3, 3))
     manifest = build_manifest(dataset, limits)
@@ -377,6 +477,13 @@ def test_header_limits_are_enforced_before_decode(
 def test_pillow_bomb_warnings_and_errors_fail_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bomb_limit: int
 ) -> None:
+    """Check pillow bomb warnings and errors fail closed.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        bomb_limit: Bomb limit supplied by the current test fixture.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png", size=(3, 3))
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", bomb_limit)
@@ -388,6 +495,11 @@ def test_pillow_bomb_warnings_and_errors_fail_closed(
 
 
 def test_symlink_escape_is_rejected_at_discovery_and_execution(tmp_path: Path) -> None:
+    """Check symlink escape is rejected at discovery and execution.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     make_image(tmp_path / "outside.png")
@@ -411,16 +523,31 @@ def test_symlink_escape_is_rejected_at_discovery_and_execution(tmp_path: Path) -
 
 @pytest.mark.parametrize("width", [0, -1, 4097, True])
 def test_invalid_transform_dimensions(width: int) -> None:
+    """Check invalid transform dimensions.
+
+    Args:
+        width: Width supplied by the current test fixture.
+    """
     with pytest.raises((ValueError, TypeError)):
         TransformConfig(width=width)
 
 
 def test_empty_dataset_is_rejected(tmp_path: Path) -> None:
+    """Check empty dataset is rejected.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     with pytest.raises(ProcessingError, match="empty"):
         build_manifest(tmp_path)
 
 
 def test_worker_callable_and_contracts_are_picklable(tmp_path: Path) -> None:
+    """Check worker callable and contracts are picklable.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     make_image(tmp_path / "a.png")
     assert pickle.dumps(process_image)
     assert pickle.dumps(build_manifest(tmp_path))
@@ -433,6 +560,12 @@ def test_worker_callable_and_contracts_are_picklable(tmp_path: Path) -> None:
 def test_malformed_and_unsupported_content_fails_without_outputs(
     tmp_path: Path, kind: str
 ) -> None:
+    """Check malformed and unsupported content fails without outputs.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        kind: Lifecycle or telemetry event category.
+    """
     dataset = tmp_path / "input"
     path = dataset / ("image.jpg" if kind == "truncated_jpeg" else "image.png")
     make_image(path)
@@ -458,6 +591,11 @@ def test_malformed_and_unsupported_content_fails_without_outputs(
 
 
 def test_rgb_color_key_transparency_uses_white_background(tmp_path: Path) -> None:
+    """Check rgb color key transparency uses white background.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     with Image.new("RGB", (1, 1), "red") as image:
@@ -474,11 +612,26 @@ def test_rgb_color_key_transparency_uses_white_background(tmp_path: Path) -> Non
 def test_report_failure_preserves_completed_images_and_cleans_temp(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check report failure preserves completed images and cleans temp.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     link = os.link
 
     def fail_report(source: Path, destination: Path) -> None:
+        """Inject the fail report scenario at this boundary.
+
+        Args:
+            source: Directory containing the source calibration and its linked receipts.
+            destination: Destination supplied by the current test fixture.
+
+        Raises:
+            OSError: sensitive internal error.
+        """
         if destination.name == "run.json":
             raise OSError("sensitive internal error")
         link(source, destination)
@@ -496,6 +649,12 @@ def test_report_failure_preserves_completed_images_and_cleans_temp(
 def test_interrupted_publication_cleans_only_its_temp_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check interrupted publication cleans only its temp file.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset)
@@ -514,6 +673,12 @@ def test_interrupted_publication_cleans_only_its_temp_file(
 def test_inconsistent_manifest_is_rejected_before_run_creation(
     tmp_path: Path, kind: str
 ) -> None:
+    """Check inconsistent manifest is rejected before run creation.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        kind: Lifecycle or telemetry event category.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     make_image(dataset / "b.png")
@@ -535,6 +700,11 @@ def test_inconsistent_manifest_is_rejected_before_run_creation(
 
 @pytest.mark.parametrize("value", [0, -1, True])
 def test_invalid_resource_limits_are_rejected(value: int) -> None:
+    """Check invalid resource limits are rejected.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+    """
     with pytest.raises((ValueError, TypeError)):
         ResourceLimits(max_files=value)
 
@@ -543,6 +713,11 @@ def test_invalid_resource_limits_are_rejected(value: int) -> None:
     sys.platform != "win32", reason="Windows directory junction semantics"
 )
 def test_windows_junctions_are_rejected_for_inputs_and_outputs(tmp_path: Path) -> None:
+    """Check windows junctions are rejected for inputs and outputs.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     executable = shutil.which("cmd.exe")
     assert executable is not None
     dataset = tmp_path / "input"
@@ -581,6 +756,12 @@ def test_windows_junctions_are_rejected_for_inputs_and_outputs(tmp_path: Path) -
 def test_partial_temporary_write_is_cleaned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check partial temporary write is cleaned.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset)
@@ -590,6 +771,14 @@ def test_partial_temporary_write_is_cleaned(
         original_write = stream.write
 
         def fail_write(data: bytes) -> int:
+            """Inject the fail write scenario at this boundary.
+
+            Args:
+                data: Bytes or decoded fields being consumed at this boundary.
+
+            Raises:
+                OSError: disk full.
+            """
             original_write(data[:3])
             raise OSError("disk full")
 
@@ -605,6 +794,12 @@ def test_partial_temporary_write_is_cleaned(
 def test_batch_interrupt_retains_completed_outputs_and_inputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check batch interrupt retains completed outputs and inputs.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     make_image(dataset / "b.png")
@@ -613,6 +808,15 @@ def test_batch_interrupt_retains_completed_outputs_and_inputs(
     calls = 0
 
     def interrupt_second(source: Path, destination: Path) -> None:
+        """Inject the interrupt second scenario at this boundary.
+
+        Args:
+            source: Directory containing the source calibration and its linked receipts.
+            destination: Destination supplied by the current test fixture.
+
+        Raises:
+            KeyboardInterrupt: Injected failure for this test path.
+        """
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -631,6 +835,11 @@ def test_batch_interrupt_retains_completed_outputs_and_inputs(
 
 
 def test_new_files_do_not_change_a_frozen_workload(tmp_path: Path) -> None:
+    """Check new files do not change a frozen workload.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset)
@@ -641,6 +850,11 @@ def test_new_files_do_not_change_a_frozen_workload(tmp_path: Path) -> None:
 
 
 def test_output_pixel_budget_is_checked_before_run_creation(tmp_path: Path) -> None:
+    """Check output pixel budget is checked before run creation.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset, ResourceLimits(max_output_pixels=4))
@@ -652,6 +866,11 @@ def test_output_pixel_budget_is_checked_before_run_creation(tmp_path: Path) -> N
 def test_16_bit_rgb_png_is_rejected_before_pillow_silently_reduces_precision(
     tmp_path: Path,
 ) -> None:
+    """Check 16 bit rgb PNG is rejected before pillow silently reduces precision.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
 
@@ -677,6 +896,12 @@ def test_16_bit_rgb_png_is_rejected_before_pillow_silently_reduces_precision(
 def test_descriptor_is_closed_if_stream_initialization_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check descriptor is closed if stream initialization fails.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset)
@@ -686,6 +911,12 @@ def test_descriptor_is_closed_if_stream_initialization_fails(
     descriptors: list[int] = []
 
     def track_open(path: Path, flags: int) -> int:
+        """Provide track open behavior for the test.
+
+        Args:
+            path: Path supplied to the filesystem check or reader.
+            flags: Flags supplied by the current test fixture.
+        """
         descriptor = original_open(path, flags)
         descriptors.append(descriptor)
         return descriptor
@@ -711,6 +942,12 @@ def test_descriptor_is_closed_if_stream_initialization_fails(
     "kind", ["conflicting_header", "duplicate_header", "leading_ancillary"]
 )
 def test_png_requires_one_leading_header(tmp_path: Path, kind: str) -> None:
+    """Check PNG requires one leading header.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        kind: Lifecycle or telemetry event category.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     header8 = (1).to_bytes(4, "big") * 2 + bytes([8, 2, 0, 0, 0])
@@ -743,6 +980,14 @@ def test_cleanup_warning_preserves_published_output_accounting(
     caplog: pytest.LogCaptureFixture,
     target: str,
 ) -> None:
+    """Check cleanup warning preserves published output accounting.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        caplog: Pytest capture fixture for log assertions.
+        target: Target supplied by the current test fixture.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset)
@@ -751,6 +996,14 @@ def test_cleanup_warning_preserves_published_output_accounting(
     calls = 0
 
     def deny_one_cleanup(path: Path) -> None:
+        """Inject the deny one cleanup scenario at this boundary.
+
+        Args:
+            path: Path supplied to the filesystem check or reader.
+
+        Raises:
+            PermissionError: private OS error.
+        """
         nonlocal calls
         if path.parent == output and path.name.startswith(".tachyron-"):
             calls += 1
@@ -781,6 +1034,13 @@ def test_cleanup_warning_preserves_published_output_accounting(
 def test_cleanup_failure_preserves_original_collision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Check cleanup failure preserves original collision.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        caplog: Pytest capture fixture for log assertions.
+    """
     dataset = tmp_path / "input"
     make_image(dataset / "a.png")
     manifest = build_manifest(dataset)

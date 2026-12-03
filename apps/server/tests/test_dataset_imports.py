@@ -22,7 +22,11 @@ from tests.job_helpers import terminal
 
 
 def png() -> bytes:
-    """Generate test-only deterministic lossless bytes."""
+    """Generate test-only deterministic lossless bytes.
+
+    Returns:
+        Encoded bytes ready for the caller to write or send.
+    """
     with Image.new("RGB", (4, 3), "red") as source, io.BytesIO() as stream:
         source.save(stream, format="PNG")
         return stream.getvalue()
@@ -31,7 +35,12 @@ def png() -> bytes:
 def payload(
     files: dict[str, bytes], key: str | None = None
 ) -> tuple[bytes, dict[str, str], str]:
-    """Encode the exact v1 protocol without relying on multipart client defaults."""
+    """Encode the exact v1 protocol without relying on multipart client defaults.
+
+    Args:
+        files: Files supplied by the current test fixture.
+        key: Lookup or idempotency key for the supplied record.
+    """
     identifier = key or str(uuid4())
     metadata = json.dumps(
         {
@@ -72,6 +81,12 @@ def payload(
 
 
 def settings(root: Path, **limits: int) -> Settings:
+    """Provide settings behavior for the test.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        **limits: Resource policy applied to the workload.
+    """
     return Settings(
         data_dir=root / "history",
         dataset_dir=root / "managed",
@@ -81,6 +96,11 @@ def settings(root: Path, **limits: int) -> Settings:
 
 @pytest.mark.spawn
 def test_import_restart_real_benchmark_and_original_manifest(tmp_path: Path) -> None:
+    """Check import restart real benchmark and original manifest.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     configuration = settings(tmp_path)
     files = {"nested/a.png": png(), "b.no-extension": png()}
     body, headers, identifier = payload(files)
@@ -137,6 +157,12 @@ def test_import_restart_real_benchmark_and_original_manifest(tmp_path: Path) -> 
 def test_failed_receipts_are_immutable_and_not_registered(
     tmp_path: Path, kind: str
 ) -> None:
+    """Check failed receipts are immutable and not registered.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        kind: Lifecycle or telemetry event category.
+    """
     body, headers, identifier = payload(
         {"a.png": b"broken" if kind == "corrupt" else png()}
     )
@@ -173,6 +199,12 @@ def test_failed_receipts_are_immutable_and_not_registered(
     ["../a.png", "CON.png", "trailing. /a.png", "a\\b.png", "/a.png", "C:/a.png"],
 )
 def test_unsafe_names_fail_before_file_writes(tmp_path: Path, name: str) -> None:
+    """Check unsafe names fail before file writes.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        name: Filename or key used at this boundary.
+    """
     body, headers, identifier = payload({name: png()})
     with TestClient(
         create_app(settings(tmp_path)), base_url="http://127.0.0.1"
@@ -186,6 +218,11 @@ def test_unsafe_names_fail_before_file_writes(tmp_path: Path, name: str) -> None
 
 
 def test_raw_body_limit_and_security_precede_storage(tmp_path: Path) -> None:
+    """Check raw body limit and security precede storage.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     body, headers, _ = payload({"a.png": png()})
     with TestClient(
         create_app(settings(tmp_path, max_body_bytes=10)), base_url="http://127.0.0.1"
@@ -214,6 +251,11 @@ def test_raw_body_limit_and_security_precede_storage(tmp_path: Path) -> None:
 def test_catalog_capacity_retains_readability_and_terminal_headroom(
     tmp_path: Path,
 ) -> None:
+    """Check catalog capacity retains readability and terminal headroom.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     catalog = Catalog(
         tmp_path / "managed", replace(ImportLimits(), catalog_bytes=4 * 1024 * 1024)
     )
@@ -247,6 +289,7 @@ def test_catalog_capacity_retains_readability_and_terminal_headroom(
 
 
 def test_envelope_covers_production_payload_and_every_header() -> None:
+    """Check envelope covers production payload and every header."""
     bound = 512 * 1024 * 1024 + 512 * 1024 + 1001 * (8192 + 76) + 76 + 65536
     assert 516 * 1024 * 1024 < bound <= ImportLimits().max_body_bytes
 
@@ -263,6 +306,11 @@ def test_envelope_covers_production_payload_and_every_header() -> None:
     ],
 )
 def test_ambiguous_trees_are_rejected(names: list[str]) -> None:
+    """Check ambiguous trees are rejected.
+
+    Args:
+        names: Exact allowed field names.
+    """
     raw: dict[str, object] = {
         "schema_version": 1,
         "display_name": "tree",

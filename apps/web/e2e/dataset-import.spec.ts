@@ -12,6 +12,13 @@ const jpeg = Buffer.from(
   'base64',
 );
 
+/**
+ * Populate the folder picker with deterministic browser test files.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ * @param folder - Folder supplied by the owning caller.
+ * @param another - Another supplied by the owning caller.
+ */
 async function choose(page: Page, folder: string, another = false) {
   const chooser = page.waitForEvent('filechooser');
   await page
@@ -26,6 +33,13 @@ async function choose(page: Page, folder: string, another = false) {
   ).toBeVisible();
 }
 
+/**
+ * Record the browser import request evidence used by layout and recovery assertions.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ * @param testInfo - Test info supplied by the owning caller.
+ * @param state - Current tracked lifecycle or feature state.
+ */
 async function capture(page: Page, testInfo: TestInfo, state: string) {
   for (const width of [1280, 375, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -49,7 +63,10 @@ async function capture(page: Page, testInfo: TestInfo, state: string) {
   }
 }
 
-/** Checks confirmation geometry when the import review controls are present. */
+/**
+ * Checks confirmation geometry when the import review controls are present.
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ */
 async function assertConfirmationLayout(page: Page) {
   const confirmation = page.locator('.import-confirmation');
   if (!(await confirmation.count())) return;
@@ -339,10 +356,21 @@ test('leaves full corrupt-image validation to the server and retains the previou
   ).toHaveCount(0);
 });
 
+/**
+ * Wrap the browser worker construction boundary to observe preparation ownership.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ */
 async function observeWorker(page: Page) {
   await page.addInitScript(() => {
     const NativeWorker = window.Worker;
     window.Worker = class extends NativeWorker {
+      /**
+       * Record construction of the real Worker while preserving browser behavior.
+       *
+       * @param scriptURL - Script url supplied by the owning caller.
+       * @param options - Options supplied by the owning caller.
+       */
       constructor(scriptURL: string | URL, options?: WorkerOptions) {
         super(scriptURL, options);
         this.addEventListener('message', (event: MessageEvent<unknown>) => {
@@ -361,6 +389,11 @@ async function observeWorker(page: Page) {
   });
 }
 
+/**
+ * Send forged window-level messages to exercise the worker message boundary.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ */
 async function forgeWindowMessages(page: Page) {
   await page.route('https://message-probe.invalid/', (route) =>
     route.fulfill({
@@ -373,6 +406,11 @@ async function forgeWindowMessages(page: Page) {
       new Promise<string>((resolve) => {
         const frame = document.createElement('iframe');
         frame.hidden = true;
+        /**
+         * Observe browser messages for the test's chosen route.
+         *
+         * @param event - Lifecycle observation or browser event being handled.
+         */
         const receive = (event: MessageEvent<unknown>) => {
           if (
             event.source !== frame.contentWindow ||

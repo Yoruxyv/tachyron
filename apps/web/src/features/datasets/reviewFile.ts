@@ -1,3 +1,4 @@
+/** Reviewed file metadata and any reason it cannot be included in the import. */
 export interface ReviewFile {
   file: File;
   path: string;
@@ -16,7 +17,11 @@ const fileTypes: Record<string, string> = {
   db: 'Database or sidecar file',
 };
 
-/** Header inspection is a folder preflight; only the server decodes images. */
+/**
+ * Header inspection is a folder preflight; only the server decodes images.
+ * @param file - File selected by the user or created by the test.
+ * @param maxBytes - Maximum compressed file size accepted by folder review.
+ */
 export async function reviewFile(
   file: File,
   maxBytes: number,

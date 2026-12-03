@@ -52,6 +52,13 @@ const lifecycleEvents = [
   { type: 'worker_exited', label: 'Exit' },
 ] as const;
 
+/**
+ * Display counts of observed worker lifecycle transitions.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.events - Bounded observations in the order supplied by the server.
+ * @returns The rendered view for the current inputs.
+ */
 function WorkerLifecycle({
   events,
 }: {
@@ -88,6 +95,13 @@ const phaseLabels = {
   execution: 'Final processing',
 };
 
+/**
+ * Present the verified current operational phase.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.phase - Current observed phase or progress phase to display.
+ * @returns The rendered view for the current inputs.
+ */
 export function OperationPhase({
   phase,
 }: {
@@ -104,12 +118,22 @@ const outcomeLabels = {
   pending: 'Pending',
 } as const;
 
+/**
+ * Format an observed event category for display.
+ *
+ * @param event - Lifecycle observation or browser event being handled.
+ */
 function label(event: OperationEvent) {
   return Object.hasOwn(eventLabels, event.type)
     ? eventLabels[event.type]
     : 'Execution observation';
 }
 
+/**
+ * Format a reported safe code for the monitor.
+ *
+ * @param code - Machine-readable event or failure code to validate or present.
+ */
 function readableCode(code: string) {
   return code.replaceAll('_', ' ');
 }
@@ -127,16 +151,34 @@ const calibrationErrors: Readonly<Partial<Record<string, string>>> = {
     'The source worker count is outside current resource limits.',
 };
 
+/**
+ * Describe the error evidence available in the current snapshot.
+ *
+ * @param code - Machine-readable event or failure code to validate or present.
+ */
 function reportedIssue(code: string) {
   return Object.hasOwn(calibrationErrors, code)
     ? calibrationErrors[code]
     : readableCode(code);
 }
 
+/**
+ * Check whether the monitor connection currently represents a verified snapshot.
+ *
+ * @param event - Lifecycle observation or browser event being handled.
+ * @param animateAfter - Latest verified sequence before new observations may animate, or null.
+ */
 function isFresh(event: OperationEvent, animateAfter: number | null) {
   return animateAfter !== null && event.sequence > animateAfter;
 }
 
+/**
+ * Present acknowledged and unknown image work in the final execution view.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.progress - Current backend accounting or upload progress shown by the view.
+ * @returns The rendered view for the current inputs.
+ */
 function FinalProgress({ progress }: { readonly progress: OperationProgress }) {
   const acknowledged = progress.succeeded + progress.failed;
   return (
@@ -170,6 +212,13 @@ function FinalProgress({ progress }: { readonly progress: OperationProgress }) {
   );
 }
 
+/**
+ * Display trial scope and the selection evidence retained by the adaptive run.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.snapshot - Verified operation snapshot consumed by the monitor.
+ * @returns The rendered view for the current inputs.
+ */
 function AdaptiveDetails({
   snapshot,
 }: {
@@ -222,10 +271,23 @@ function AdaptiveDetails({
   );
 }
 
+/**
+ * Check whether the adaptive run is still awaiting its selection decision.
+ *
+ * @param state - Current tracked lifecycle or feature state.
+ */
 function isBeforeDecision(state: OperationSnapshot['state']) {
   return state === 'QUEUED' || state === 'RUNNING';
 }
 
+/**
+ * Display the current pool and its supported worker observations.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.snapshot - Verified operation snapshot consumed by the monitor.
+ * @param props.animateAfter - Latest verified sequence before new observations may animate, or null.
+ * @returns The rendered view for the current inputs.
+ */
 function WorkerPool({
   snapshot,
   animateAfter,
@@ -332,6 +394,13 @@ function WorkerPool({
   );
 }
 
+/**
+ * Present the bounded event window without inferring unobserved transitions.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.snapshot - Verified operation snapshot consumed by the monitor.
+ * @returns The rendered view for the current inputs.
+ */
 function RecentEvents({ snapshot }: { readonly snapshot: OperationSnapshot }) {
   const [filter, setFilter] = useState('all');
   const events = snapshot.events
@@ -398,6 +467,13 @@ function RecentEvents({ snapshot }: { readonly snapshot: OperationSnapshot }) {
   );
 }
 
+/**
+ * Explain retained and incomplete worker observation coverage.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.snapshot - Verified operation snapshot consumed by the monitor.
+ * @returns The rendered view for the current inputs.
+ */
 function Coverage({ snapshot }: { readonly snapshot: OperationSnapshot }) {
   return (
     <aside className="monitor-coverage" aria-label="Telemetry coverage">
@@ -435,7 +511,14 @@ function Coverage({ snapshot }: { readonly snapshot: OperationSnapshot }) {
   );
 }
 
-/** Render current snapshots and independently label retained worker evidence. */
+/**
+ * Render current snapshots and independently label retained worker evidence.
+ * @param props - Inputs for this view or operation.
+ * @param props.snapshot - Verified operation snapshot consumed by the monitor.
+ * @param props.animateAfter - Latest verified sequence before new observations may animate, or null.
+ * @param props.stale - Whether the retained data is older than the current verification state.
+ * @returns The rendered view for the current inputs.
+ */
 export default function OperationDetails({
   snapshot,
   animateAfter,

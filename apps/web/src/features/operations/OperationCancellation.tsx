@@ -6,6 +6,14 @@ import {
   type OperationSnapshot,
 } from '@/api/operations';
 
+/**
+ * Present cancellation intent and errors for the attached run.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.snapshot - Verified operation snapshot consumed by the monitor.
+ * @param props.live - Whether the monitor currently has a verified active connection.
+ * @returns The rendered view for the current inputs.
+ */
 export default function OperationCancellation({
   snapshot,
   live,
@@ -21,6 +29,7 @@ export default function OperationCancellation({
   if (isOperationTerminal(snapshot.state) || snapshot.cancel_requested)
     return null;
 
+  /** Send a cooperative stop request for the attached run. */
   async function cancel() {
     if (!live || request.current || acknowledged) return;
     const owner = new AbortController();

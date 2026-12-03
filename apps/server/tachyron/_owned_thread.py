@@ -13,7 +13,13 @@ T = TypeVar("T")
 def raise_cancellation(
     cancellation: asyncio.CancelledError, failure: BaseException
 ) -> Never:
-    """Propagate the original cancellation with all observed failures as its cause."""
+    """Propagate the original cancellation with all observed failures as its cause.
+
+    Args:
+        cancellation: Cancellation already caught by the owner, if any.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     previous = cancellation.__cause__
     if previous is not None:
         failure = BaseExceptionGroup(
@@ -29,6 +35,10 @@ async def owned_thread(
 
     Supply an existing cancellation when calling from an unwinding scope.
     A failed thread remains visible as a cause if the owner was cancelled.
+
+    Args:
+        work: Synchronous callable to run in the owner's executor context.
+        cancellation: Cancellation already caught by the owner, if any.
     """
     # A loop-wide task cancellation must leave the thread's completion observable.
     in_context = partial(copy_context().run, work)

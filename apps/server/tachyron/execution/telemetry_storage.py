@@ -52,6 +52,18 @@ _COUNTERS = {
 
 
 def _validate_header(snapshot: dict[str, object], receipt: ExecutionResult) -> None:
+    """Match telemetry ownership, timing, and accounted totals to the execution
+    receipt.
+
+    Args:
+        snapshot: Point-in-time observation or retained snapshot being checked.
+        receipt: Validated execution receipt used as the owner and accounting
+            reference.
+
+    Raises:
+        ValueError: Telemetry receipt identity mismatch. Telemetry count mismatch.
+            Invalid telemetry observation time.
+    """
     expected: dict[str, object] = {
         "schema_version": 1,
         "mode": "operational-worker-telemetry-v1",
@@ -91,6 +103,16 @@ def _validate_header(snapshot: dict[str, object], receipt: ExecutionResult) -> N
 
 
 def _validate_workers(value: object, limit: int) -> dict[str, dict[str, object]]:
+    """Build a bounded map of valid worker observations indexed by worker instance.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        limit: Maximum number of items accepted or returned.
+
+    Raises:
+        ValueError: Excessive worker count. Invalid worker fields. Invalid worker
+            observation.
+    """
     raw = _array(value)
     if len(raw) > limit:
         raise ValueError("Excessive worker count")
@@ -133,6 +155,17 @@ def _validate_workers(value: object, limit: int) -> dict[str, dict[str, object]]
 def _validate_attempt(
     event: dict[str, object], kind: str, receipt: ExecutionResult
 ) -> None:
+    """Check a task attempt's index and derived identifier against its execution.
+
+    Args:
+        event: Retained or incoming telemetry event.
+        kind: Lifecycle or telemetry event category.
+        receipt: Validated execution receipt used as the owner and accounting
+            reference.
+
+    Raises:
+        ValueError: Invalid task attempt.
+    """
     index = _integer(event["index"])
     states = _TASK_STATES[kind]
     if (
@@ -146,6 +179,17 @@ def _validate_attempt(
 def _validate_event_worker(
     event: dict[str, object], workers: dict[str, dict[str, object]]
 ) -> None:
+    """Check event worker identity and reported exit evidence against the retained
+    worker map.
+
+    Args:
+        event: Retained or incoming telemetry event.
+        workers: Retained worker observations indexed by instance identifier.
+
+    Raises:
+        ValueError: Unrecognized event worker. Mismatched event worker. Mismatched
+            worker exit.
+    """
     identity = event["instance_id"]
     if not isinstance(identity, str) or identity not in workers:
         raise ValueError("Unrecognized event worker")
@@ -168,6 +212,18 @@ def _validate_event_payload(
     receipt: ExecutionResult,
     workers: dict[str, dict[str, object]],
 ) -> None:
+    """Validate the payload allowed by the event kind and its terminal accounting.
+
+    Args:
+        event: Retained or incoming telemetry event.
+        kind: Lifecycle or telemetry event category.
+        receipt: Validated execution receipt used as the owner and accounting
+            reference.
+        workers: Retained worker observations indexed by instance identifier.
+
+    Raises:
+        ValueError: Invalid telemetry event fields. Mismatched terminal observation.
+    """
     fields = _EVENT | _EVENT_PAYLOADS[kind]
     if kind in _RESULT_EVENTS and _IDENTITY & event.keys():
         fields |= _IDENTITY
@@ -191,6 +247,20 @@ def _validate_events(
     receipt: ExecutionResult,
     workers: dict[str, dict[str, object]],
 ) -> None:
+    """Validate event sequences and reject contradictory task or worker observations.
+
+    Args:
+        raw: Decoded reply or event records to validate against the protocol.
+        sequence: Latest retained event sequence number.
+        receipt: Validated execution receipt used as the owner and accounting
+            reference.
+        workers: Retained worker observations indexed by instance identifier.
+
+    Raises:
+        ValueError: Invalid retained event count. Unknown telemetry event. Invalid
+            telemetry event. Duplicate telemetry event. Conflicting task worker
+            observations.
+    """
     if not 1 <= len(raw) <= min(EVENT_WINDOW, sequence):
         raise ValueError("Invalid retained event count")
     previous_time = 0
@@ -229,6 +299,16 @@ def _validate_events(
 
 
 def _validate_coverage(snapshot: dict[str, object], evicted: int) -> None:
+    """Check that reported coverage reflects the retained event window and observation
+    gaps.
+
+    Args:
+        snapshot: Point-in-time observation or retained snapshot being checked.
+        evicted: Number of earlier events evicted from the retained window.
+
+    Raises:
+        ValueError: Invalid telemetry coverage.
+    """
     unquantified = snapshot["transport_loss_count_unquantified"]
     dropped = _integer(snapshot["transport_dropped_lower_bound"])
     coverage = (
@@ -246,6 +326,16 @@ def _validate_coverage(snapshot: dict[str, object], evicted: int) -> None:
 
 
 def _validated_telemetry(root: Path, receipt: ExecutionResult) -> dict[str, object]:
+    """Load telemetry only with terminal execution evidence and validate it before use.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        receipt: Validated execution receipt used as the owner and accounting
+            reference.
+
+    Raises:
+        ValueError: Terminal receipt unavailable.
+    """
     if receipt.state == "UNCONFIRMED":
         raise ValueError("Terminal receipt unavailable")
     snapshot = _read(root, "telemetry.json", MAX_SNAPSHOT_BYTES)

@@ -28,6 +28,14 @@ def experiment_lock() -> Generator[None]:
 
     The OS releases the lock after crashes. The file is never unlinked: replacing
     an inode while another caller holds it would admit two benchmark owners.
+
+    Yields:
+        Control to the caller while this context holds the acquired resources.
+
+    Raises:
+        BenchmarkError: Benchmark lock must be a regular file. Benchmark lock
+            belongs to another account. Another benchmark owns this account's
+            experiment lock.
     """
     account = hashlib.sha256(psutil.Process().username().encode()).hexdigest()[:24]
     path = Path(tempfile.gettempdir()) / f"tachyron-benchmark-{account}.lock"

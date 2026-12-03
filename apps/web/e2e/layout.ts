@@ -21,6 +21,11 @@ export async function controlResizeDelivery(page: Page) {
       pending.clear();
     });
     window.ResizeObserver = class extends NativeObserver {
+      /**
+       * Keep the supplied resize callback in the browser test observer.
+       *
+       * @param callback - Callback supplied by the owning caller.
+       */
       constructor(callback: ResizeObserverCallback) {
         super((entries, observer) => {
           if (held) {
@@ -31,6 +36,7 @@ export async function controlResizeDelivery(page: Page) {
         });
       }
 
+      /** Remove the observer from controlled resize delivery. */
       override disconnect() {
         pending.delete(this);
         super.disconnect();
@@ -52,6 +58,11 @@ export async function controlResizeDelivery(page: Page) {
 
 /** Capture CSS pixels, bitmap sizes and overflow without treating table scrolling as a page defect. */
 export function inspectLayout() {
+  /**
+   * Summarize the dimensions and visibility of one element under inspection.
+   *
+   * @param element - Element supplied by the owning caller.
+   */
   function describe(element: Element) {
     const rect = element.getBoundingClientRect();
     const style = getComputedStyle(element);
@@ -109,7 +120,10 @@ export function inspectLayout() {
   };
 }
 
-/** Wait for bitmap redraw after observer delivery; CSS containment must hold before this wait. */
+/**
+ * Wait for bitmap redraw after observer delivery; CSS containment must hold before this wait.
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ */
 export async function expectChartsResized(page: Page) {
   await expect
     .poll(() =>
@@ -126,7 +140,11 @@ export async function expectChartsResized(page: Page) {
     .toBe(true);
 }
 
-/** Exercise populated views and retain viewport/overflow evidence for each supported width. */
+/**
+ * Exercise populated views and retain viewport/overflow evidence for each supported width.
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ * @param testInfo - Test info supplied by the owning caller.
+ */
 export async function checkResponsiveViews(page: Page, testInfo: TestInfo) {
   const evidence: ReturnType<typeof inspectLayout>[] = [];
   const views = { overview: 2, compare: 6, history: 6, experiments: 0, api: 0 };

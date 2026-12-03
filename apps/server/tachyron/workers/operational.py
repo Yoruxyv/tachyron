@@ -63,6 +63,15 @@ class _Collection:
         on_outcome: Callable[[int, ImageOutcome], None],
         telemetry: WorkerTelemetry | None,
     ) -> None:
+        """Initialize the controller-owned task ledger and optional observation sink.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            on_outcome: Callback that durably acknowledges a validated image result.
+            telemetry: Optional observation sink owned by this execution.
+        """
         self.manifest = manifest
         self.directory = directory
         self.config = config
@@ -77,10 +86,16 @@ class _Collection:
 
     @property
     def stopping(self) -> bool:
+        """Report whether cancellation or failure has stopped further submission."""
         return self.cancel_requested or self.error_code is not None
 
     def submit(self, pool: ProcessPoolExecutor, window: int) -> None:
-        """Bound uncollected futures; a failed submission may have dispatched work."""
+        """Bound uncollected futures; a failed submission may have dispatched work.
+
+        Args:
+            pool: Owned process executor for the current batch.
+            window: Bound on outstanding work or retained observations.
+        """
         while self.cursor < len(self.outcomes) and len(self.pending) < window:
             with defer_startup_interrupt():
                 index = self.cursor
@@ -90,6 +105,13 @@ class _Collection:
     def _submit_task(
         self, pool: ProcessPoolExecutor, index: int
     ) -> Future[ImageOutcome | ObservedOutcome]:
+        """Submit one manifest item and record only the transport evidence available to the
+        controller.
+
+        Args:
+            pool: Owned process executor for the current batch.
+            index: Zero-based position within the manifest or retained sequence.
+        """
         inputs = (
             self.manifest.root,
             self.manifest.entries[index],
@@ -137,7 +159,16 @@ class _Collection:
     def _receive(
         self, future: Future[ImageOutcome | ObservedOutcome], index: int
     ) -> tuple[ImageOutcome, ObservedOutcome | None]:
-        """Read and validate one reply before it can enter the controller's ledger."""
+        """Read and validate one reply before it can enter the controller's ledger.
+
+        Args:
+            future: Submitted future from the owned pool.
+            index: Zero-based position within the manifest or retained sequence.
+
+        Raises:
+            WorkerExecutionError: Worker result was unavailable. Worker task failed.
+                Worker outcome identity is invalid.
+        """
         try:
             failure = future.exception()
         except CancelledError as error:
@@ -163,7 +194,14 @@ class _Collection:
     def _acknowledge(
         self, index: int, outcome: ImageOutcome, observation: ObservedOutcome | None
     ) -> None:
-        """Keep received outcomes even after durable acknowledgement fails."""
+        """Keep received outcomes even after durable acknowledgement fails.
+
+        Args:
+            index: Zero-based position within the manifest or retained sequence.
+            outcome: Validated image result, including its success or failure evidence.
+            observation: Worker observation associated with the validated outcome, if
+                available.
+        """
         self.outcomes[index] = outcome
         if self.telemetry is not None:
             self.telemetry.task("task_result_received", index, observation)
@@ -182,6 +220,7 @@ class _Collection:
                 )
 
     def request_cancel(self) -> None:
+        """Latch cooperative cancellation and publish the request to the observation sink."""
         self.cancel_requested = True
         if self.telemetry is not None:
             self.telemetry.request_cancel()
@@ -192,7 +231,13 @@ class _Collection:
         window: int,
         cancelled: Callable[[], bool],
     ) -> None:
-        """Drive the bounded work queue; the caller owns pool startup and shutdown."""
+        """Drive the bounded work queue; the caller owns pool startup and shutdown.
+
+        Args:
+            pool: Owned process executor for the current batch.
+            window: Bound on outstanding work or retained observations.
+            cancelled: Cooperative stop callback. A true result requests cancellation.
+        """
         while self.cursor < len(self.manifest.entries) or self.pending:
             try:
                 if cancelled():
@@ -213,7 +258,11 @@ class _Collection:
                 break
 
     def snapshot(self) -> PoolAccounting:
-        """Leave all unacknowledged attempted submissions unknown."""
+        """Leave all unacknowledged attempted submissions unknown.
+
+        Returns:
+            Ordered outcomes, proven unstarted indices, and observed pool state.
+        """
         return PoolAccounting(
             tuple(self.outcomes),
             frozenset(self.not_started | set(range(self.cursor, len(self.outcomes)))),

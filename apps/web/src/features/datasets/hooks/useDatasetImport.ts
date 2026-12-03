@@ -21,6 +21,7 @@ import {
 import { reviewFile, type ReviewFile } from '../reviewFile';
 
 export type { ReviewFile } from '../reviewFile';
+/** State used by the review dialog to explain import progress and recovery. */
 export interface ImportFeedback {
   readonly id: number;
   readonly kind: 'failure' | 'recovery';
@@ -41,12 +42,19 @@ const preAdmissionErrors = new Set([
   'invalid_multipart',
 ]);
 
+/** Owner of one preparation and upload attempt and its cancellation signal. */
 interface ImportAttempt {
   readonly id: string;
   readonly controller: AbortController;
   phase: 'preparing' | 'uploading';
 }
 
+/**
+ * Review the chosen files and retain only inputs allowed by current policy.
+ *
+ * @param files - Files included in the reviewed folder selection.
+ * @param policy - Server-provided limits used to review an import.
+ */
 function reviewSelection(files: ReviewFile[], policy: ImportPolicy | null) {
   const included = files.filter((entry) => entry.included);
   const bytes = included.reduce((total, entry) => total + entry.file.size, 0);
@@ -62,6 +70,7 @@ function reviewSelection(files: ReviewFile[], policy: ImportPolicy | null) {
   };
 }
 
+/** Recover the current tab's import ID only when it has the expected format. */
 function restore(): string {
   try {
     const value = sessionStorage.getItem(key) ?? '';
@@ -72,7 +81,11 @@ function restore(): string {
     return '';
   }
 }
-/** Own one import attempt through preparation, upload, and receipt recovery. */
+/**
+ * Own one import attempt through preparation, upload, and receipt recovery.
+ * @param onReady - Callback invoked when the API confirms a registered dataset.
+ * @returns Folder review, progress and recovery state, and choose, start, and cancel actions.
+ */
 export function useDatasetImport(onReady: (dataset: Dataset) => void) {
   const [files, setFiles] = useState<ReviewFile[]>([]);
   const [open, setOpen] = useState(false);
@@ -170,6 +183,7 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
+    /** Poll the owned import receipt while the effect remains current. */
     async function poll() {
       try {
         const value = await getImport(identifier, controller.signal);
@@ -208,6 +222,11 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
     [],
   );
 
+  /**
+   * Review a new folder and replace the previous local selection.
+   *
+   * @param selected - Current selection held by the owning feature.
+   */
   async function choose(selected: File[]) {
     if (attempt.current || phase !== null || hasUnfinishedOperation) return;
     const current = ++generation.current;
@@ -266,6 +285,7 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
     }
   }
 
+  /** Reserve a local attempt before preparation can interleave with another submission. */
   function start() {
     if (!policy || reviewing || phase || identifier || attempt.current) return;
     const { included, overLimit, unsupported, problems } = selection;
@@ -299,6 +319,13 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
     });
   }
 
+  /**
+   * Prepare metadata then send the upload under the same attempt owner.
+   *
+   * @param pending - Submission awaiting confirmation or the next recovery action.
+   * @param policy - Server-provided limits used to review an import.
+   * @param input - Input supplied by the feature or its test fixture.
+   */
   async function prepareAndUpload(
     pending: ImportAttempt,
     policy: ImportPolicy,
@@ -342,6 +369,14 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
     }
   }
 
+  /**
+   * Persist the operation ID and send the exact reviewed files and digest.
+   *
+   * @param pending - Submission awaiting confirmation or the next recovery action.
+   * @param body - Validated request payload for this operation.
+   * @param digest - SHA-256 digest linking the reviewed import metadata to admission.
+   * @param timeout - Maximum duration allowed before signalling a timeout.
+   */
   async function sendPreparedImport(
     pending: ImportAttempt,
     body: FormData,
@@ -378,12 +413,20 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
     }
   }
 
+  /**
+   * Read existing receipt evidence before deciding whether an upload failed.
+   *
+   * @param failure - Failure received from the current request.
+   * @param id - Stable identifier of the selected or retained entity.
+   * @param signal - Abort signal owned by the caller or active request.
+   */
   async function reconcileUploadFailure(
     failure: unknown,
     id: string,
     signal: AbortSignal,
   ) {
     // A status poll can confirm the outcome while the upload's own lookup is in flight.
+    /** Check whether the current attempt has reconciled its outcome. */
     const outcomeKnown = () =>
       observed.current !== null && importTerminal(observed.current);
     if (signal.aborted || outcomeKnown()) return;
@@ -415,6 +458,7 @@ export function useDatasetImport(onReady: (dataset: Dataset) => void) {
     }
   }
 
+  /** Stop local preparation or request cancellation of owned server work. */
   async function cancel() {
     if (cancelling) return;
     const pending = attempt.current;

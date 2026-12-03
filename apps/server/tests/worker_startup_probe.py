@@ -29,10 +29,15 @@ from tachyron.workers import WorkerExecutionError
 
 
 def initialize_probe(ready: Event) -> None:
-    """Signal genuine child readiness and bound its life if the parent regresses."""
+    """Signal genuine child readiness and bound its life if the parent regresses.
+
+    Args:
+        ready: Ready supplied by the current test fixture.
+    """
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
     def safety_exit() -> None:
+        """Terminate the probe child if synchronization stalls."""
         threading.Event().wait(25)
         os._exit(91)
 
@@ -41,20 +46,36 @@ def initialize_probe(ready: Event) -> None:
 
 
 def unrelated_child(ready: Event, release: Event) -> None:
-    """Remain alive independently until the probe releases this unrelated child."""
+    """Remain alive independently until the probe releases this unrelated child.
+
+    Args:
+        ready: Ready supplied by the current test fixture.
+        release: Release supplied by the current test fixture.
+    """
     ready.set()
     release.wait(25)
 
 
 def registered_children(pool: ProcessPoolExecutor) -> tuple[BaseProcess, ...]:
-    """Capture exact ownership before ordinary shutdown can discard its registry."""
+    """Capture exact ownership before ordinary shutdown can discard its registry.
+
+    Args:
+        pool: Owned process executor for the current batch.
+    """
     # The audited CPython registry is used only to inject/check this regression.
     processes = cast("dict[int, BaseProcess]", getattr(pool, "_processes", None))
     return tuple(processes.values())
 
 
 def stop_probe_child(process: BaseProcess) -> None:
-    """Bound fallback cleanup even when the application fails to reap its child."""
+    """Bound fallback cleanup even when the application fails to reap its child.
+
+    Args:
+        process: Process whose identity or lifetime is being observed.
+
+    Raises:
+        AssertionError: Probe fallback could not stop its child.
+    """
     if process.is_alive():
         process.kill()
     process.join(5)
@@ -64,7 +85,11 @@ def stop_probe_child(process: BaseProcess) -> None:
 
 
 def main() -> None:
-    """Exercise one fault with safe fallback cleanup and print portable evidence."""
+    """Exercise one fault with safe fallback cleanup and print portable evidence.
+
+    Raises:
+        AssertionError: Unrelated child never initialized.
+    """
     root = Path(sys.argv[1])
     kind, stage = sys.argv[2:4]
     context = multiprocessing.get_context("spawn")
@@ -83,6 +108,11 @@ def main() -> None:
 
     def factory(**options: object) -> ProcessPoolExecutor:
         # Keep the production lifetime initializer around the probe's readiness hook.
+        """Provide factory behavior for the test.
+
+        Args:
+            **options: Options supplied by the current test fixture.
+        """
         pool = ProcessPoolExecutor(
             max_workers=1,
             mp_context=context,
@@ -92,6 +122,16 @@ def main() -> None:
         return pool
 
     def fail_startup(pool: ProcessPoolExecutor) -> None:
+        """Inject the fail startup scenario at this boundary.
+
+        Args:
+            pool: Owned process executor for the current batch.
+
+        Raises:
+            AssertionError: Probe child never initialized.
+            KeyboardInterrupt: Injected failure for this test path.
+            OSError: Injected failure for this test path.
+        """
         owned.extend(registered_children(pool))
         if not ready.wait(10):
             raise AssertionError("Probe child never initialized")
@@ -101,6 +141,11 @@ def main() -> None:
         raise OSError("startup-regression-evidence")
 
     def fail_manager_start(thread: threading.Thread) -> None:
+        """Inject the fail manager start scenario at this boundary.
+
+        Args:
+            thread: Thread supplied by the current test fixture.
+        """
         if (
             type(thread).__module__ == "concurrent.futures.process"
             and type(thread).__name__ == "_ExecutorManagerThread"
@@ -109,6 +154,14 @@ def main() -> None:
         original_start(thread)
 
     def interrupt_registration(process: BaseProcess) -> None:
+        """Inject the interrupt registration scenario at this boundary.
+
+        Args:
+            process: Process whose identity or lifetime is being observed.
+
+        Raises:
+            AssertionError: Probe child never initialized.
+        """
         original_process_start(process)
         owned.append(process)
         if not ready.wait(10):

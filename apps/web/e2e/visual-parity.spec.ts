@@ -175,6 +175,11 @@ test('keeps reference geometry, truthful CPU scaling, shared controls and narrow
     await document.fonts.ready;
   });
   const dimensions = await page.evaluate(() => {
+    /**
+     * Read geometry for a selected fixture element under the current layout.
+     *
+     * @param selector - Selector supplied by the owning caller.
+     */
     const rect = (selector: string) => {
       const element = document.querySelector(selector);
       if (!element) throw new Error(`Missing ${selector}`);
@@ -340,6 +345,13 @@ test('retries slowly and repeatedly without moving, remounting or clearing the d
     HTMLCanvasElement.prototype.getContext = new Proxy(
       HTMLCanvasElement.prototype.getContext,
       {
+        /**
+         * Apply the configured view and screenshot fixture settings.
+         *
+         * @param target - Target supplied by the owning caller.
+         * @param canvas - Canvas supplied by the owning caller.
+         * @param args - Args supplied by the owning caller.
+         */
         apply(target, canvas: HTMLCanvasElement, args: [string, unknown?]) {
           if (args[0] === '2d')
             canvas.dataset.contextReads = String(
@@ -389,6 +401,7 @@ test('retries slowly and repeatedly without moving, remounting or clearing the d
   await expect(failure).toBeVisible();
   await page.evaluate(() => scrollTo(0, 200));
   const canvases = await page.locator('canvas').elementHandles();
+  /** Capture the expected dashboard visual state for comparison. */
   const snapshot = () =>
     page.evaluate(() => ({
       scrollY,

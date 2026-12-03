@@ -7,8 +7,10 @@ import ApiNotifications from '@/features/diagnostics/ApiNotifications';
 
 import { job, request } from './fixtures';
 
+/** Inputs for the notification hook test harness. */
 type Props = ComponentProps<typeof ApiNotifications>;
 
+/** Build the feature state used to exercise notifications. */
 function sources(): Props {
   return {
     health: {

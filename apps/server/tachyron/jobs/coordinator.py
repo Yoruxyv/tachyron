@@ -49,7 +49,11 @@ logger = logging.getLogger(__name__)
 
 
 def stamp() -> str:
-    """Use timezone-aware UTC for durable lifecycle timestamps."""
+    """Use timezone-aware UTC for durable lifecycle timestamps.
+
+    Returns:
+        UTC timestamp formatted as ISO 8601.
+    """
     return datetime.now(UTC).isoformat()
 
 
@@ -57,13 +61,28 @@ class AdmissionError(ValueError):
     """A safe admission/cancellation rejection, separate from core failures."""
 
     def __init__(self, code: str, status: int) -> None:
+        """Initialize an admission refusal with its safe public code and HTTP status.
+
+        Args:
+            code: Machine-readable classification exposed by this result.
+            status: HTTP response status or code expected by the caller.
+        """
         super().__init__(code)
         self.code = code
         self.status = status
 
 
 def _benchmark_batch_count(request: RunRequest, manifest: DatasetManifest) -> int:
-    """Check output and comparison budgets before reserving the queue slot."""
+    """Check output and comparison budgets before reserving the queue slot.
+
+    Args:
+        request: Incoming request or validated submission handled by this entry
+            point.
+        manifest: Frozen ordered input entries and their resource limits.
+
+    Raises:
+        AdmissionError: The operation cannot proceed under the above contract.
+    """
     input_count = len(manifest.entries)
     transform = request.transform()
     manifest.limits.check_output(transform, input_count)
@@ -79,7 +98,12 @@ def _benchmark_batch_count(request: RunRequest, manifest: DatasetManifest) -> in
 def _benchmark_outcome(
     result: Metrics | None, error_code: str | None
 ) -> tuple[JobState, str | None]:
-    """Resolve the durable job state while retaining any execution error."""
+    """Resolve the durable job state while retaining any execution error.
+
+    Args:
+        result: Result received from the execution or validation step.
+        error_code: Stable terminal error code, or None when absent.
+    """
     if error_code is not None or result is None:
         return "FAILED", error_code
     experiment = result.experiment
@@ -95,6 +119,12 @@ class Coordinator:
     """Own one benchmark consumer and only queued/active cancellation signals."""
 
     def __init__(self, settings: Settings) -> None:
+        """Initialize coordination state with storage and workload ownership deferred to
+        startup.
+
+        Args:
+            settings: Operator settings for directories, datasets, and admission bounds.
+        """
         self.settings = settings
         self._condition = Condition()
         self._queue: deque[str] = deque()
@@ -146,7 +176,16 @@ class Coordinator:
             raise
 
     def _check_storage_paths(self, managed_path: Path) -> None:
-        """Reject overlapping storage namespaces before opening or creating stores."""
+        """Reject overlapping storage namespaces before opening or creating stores.
+
+        Args:
+            managed_path: Resolved managed dataset storage path to compare with history
+                and registered input roots.
+
+        Raises:
+            ValueError: Managed datasets, history and inputs must not overlap. History
+                and datasets must not overlap.
+        """
         candidate = self.settings.data_dir.resolve()
         managed = managed_path.resolve()
         roots = tuple(root.resolve() for root in self.settings.datasets.values())
@@ -183,7 +222,19 @@ class Coordinator:
             )
 
     def submit(self, request: RunRequest, key: str | None = None) -> Job:
-        """Persist admission before returning 202; never start an unqueued job."""
+        """Persist admission before returning 202; never start an unqueued job.
+
+        Args:
+            request: Incoming request or validated submission handled by this entry
+                point.
+            key: Lookup or idempotency key for the supplied record.
+
+        Returns:
+            The accepted, updated, or retained job document.
+
+        Raises:
+            AdmissionError: The operation cannot proceed under the above contract.
+        """
         with self._condition:
             if not self._healthy or self._closing:
                 raise AdmissionError("coordinator_unavailable", 503)
@@ -219,7 +270,18 @@ class Coordinator:
             return job
 
     def submit_operation(self, request: OperationRequest) -> LiveSnapshot:
-        """Reserve the sole operational slot without overlapping other work."""
+        """Reserve the sole operational slot without overlapping other work.
+
+        Args:
+            request: Incoming request or validated submission handled by this entry
+                point.
+
+        Returns:
+            Bounded operation state and retained worker observations.
+
+        Raises:
+            AdmissionError: The operation cannot proceed under the above contract.
+        """
         with self._condition:
             if self._closing or not self._healthy:
                 raise AdmissionError("coordinator_unavailable", 503)
@@ -246,6 +308,14 @@ class Coordinator:
             return live.snapshot()
 
     def _get_operation(self, identifier: str) -> LiveTelemetry:
+        """Find a retained live operation or report why no snapshot can be served.
+
+        Args:
+            identifier: ID of the active or retained operational run.
+
+        Raises:
+            AdmissionError: The operation cannot proceed under the above contract.
+        """
         live = self._operational_snapshots.get(identifier)
         if live is None:
             raise AdmissionError("operation_unavailable", 404)
@@ -258,13 +328,29 @@ class Coordinator:
         return live
 
     def operation(self, identifier: str, after: int | None) -> LiveSnapshot:
-        """Poll a retained execution without reserving resources for the reader."""
+        """Poll a retained execution without reserving resources for the reader.
+
+        Args:
+            identifier: ID of the operational run to poll.
+            after: Last observed sequence cursor. None requests the current retained
+                view.
+
+        Returns:
+            Bounded operation state and retained worker observations.
+        """
         with self._condition:
             live = self._get_operation(identifier)
         return live.snapshot(after)
 
     def cancel_operation(self, identifier: str) -> LiveSnapshot:
-        """Cancel a queued operation or request cooperative drain of active work."""
+        """Cancel a queued operation or request cooperative drain of active work.
+
+        Args:
+            identifier: ID of the operational run to request cancellation for.
+
+        Returns:
+            Bounded operation state and retained worker observations.
+        """
         with self._condition:
             live = self._get_operation(identifier)
             if live.request_cancel():
@@ -272,7 +358,18 @@ class Coordinator:
         return live.snapshot()
 
     def get(self, identifier: str) -> Job:
-        """Read durable status, reporting an unavailable consumer honestly."""
+        """Read durable status, reporting an unavailable consumer honestly.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+
+        Returns:
+            The accepted, updated, or retained job document.
+
+        Raises:
+            AdmissionError: The operation cannot proceed under the above contract.
+        """
         with self._condition:
             job = self.store.get(identifier)
             if job is None:
@@ -282,7 +379,18 @@ class Coordinator:
             return job
 
     def cancel(self, identifier: str) -> Job:
-        """Cancel queued work immediately, or request a stop after the active batch."""
+        """Cancel queued work immediately, or request a stop after the active batch.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+
+        Returns:
+            The accepted, updated, or retained job document.
+
+        Raises:
+            AdmissionError: The operation cannot proceed under the above contract.
+        """
         with self._condition:
             job = self.store.get(identifier)
             if job is None:
@@ -307,7 +415,11 @@ class Coordinator:
             return updated
 
     def close(self) -> None:
-        """Stop admission, cancel waiting jobs, then drain the active child pool."""
+        """Stop admission, cancel waiting jobs, then drain the active child pool.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         with self._condition:
             self._closing = True
             for signal in self._signals.values():
@@ -348,7 +460,16 @@ class Coordinator:
     def begin_import(
         self, identifier: str, digest: str, boundary: str
     ) -> Session | Operation:
-        """Persist and attach the owner before helper startup can block or fail."""
+        """Persist and attach the owner before helper startup can block or fail.
+
+        Args:
+            identifier: Operation ID supplied by the uploader for reservation or replay.
+            digest: Expected SHA-256 digest for the bytes or metadata under validation.
+            boundary: Multipart framing boundary for the admitted upload.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         with self._condition:
             previous = self.catalog.replay(identifier, digest)
             if previous is not None:
@@ -367,7 +488,14 @@ class Coordinator:
             return session
 
     def release_import(self, session: Session) -> None:
-        """Fail closed when the request finishes without confirming helper exit."""
+        """Fail closed when the request finishes without confirming helper exit.
+
+        Args:
+            session: Owned import helper session for the operation.
+
+        Raises:
+            RuntimeError: Import owner does not match.
+        """
         with self._condition:
             if self.import_session is not session:
                 raise RuntimeError("Import owner does not match")
@@ -380,7 +508,14 @@ class Coordinator:
             self._condition.notify_all()
 
     def cancel_import(self, identifier: str) -> Operation:
-        """Serialize cancellation with durable admission and session attachment."""
+        """Serialize cancellation with durable admission and session attachment.
+
+        Args:
+            identifier: Operation ID of the managed import to request cancellation for.
+
+        Returns:
+            Import state and the evidence retained for that operation.
+        """
         with self._condition:
             session = self.import_session
             if session is not None and session.identifier == identifier:
@@ -395,13 +530,32 @@ class Coordinator:
     def resolve_manifest(
         self, identifier: str, expected: str | None = None
     ) -> DatasetManifest:
-        """Resolve frozen environment or durable managed identity, never rediscover."""
+        """Resolve frozen environment or durable managed identity, never rediscover.
+
+        Args:
+            identifier: Allowlisted or catalog dataset ID to resolve.
+            expected: Expected identity or comparison value for validation.
+
+        Returns:
+            The validated ordered manifest and its input identity.
+
+        Raises:
+            AdmissionError: The operation cannot proceed under the above contract.
+        """
         manifest = self._manifests.get(identifier) or self.catalog.manifest(identifier)
         if manifest is None or (expected is not None and manifest.sha256 != expected):
             raise AdmissionError("dataset_unavailable", 404)
         return manifest
 
     def _next_job(self) -> OperationalJob | tuple[Job, Event] | None:
+        """Choose and mark work for the consumer while it owns the condition lock.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+
+        Raises:
+            RuntimeError: Accepted job disappeared.
+        """
         with self._condition:
             self._condition.wait_for(
                 lambda: (
@@ -423,6 +577,14 @@ class Coordinator:
             return job, self._signals[identifier]
 
     def _execute_operation(self, job: OperationalJob) -> bool:
+        """Drive the accepted operational run and settle its coordinator slot.
+
+        Args:
+            job: Admitted job and its frozen request.
+
+        Returns:
+            True when the check described above succeeds, otherwise False.
+        """
         state, error = job.execute(self.directory)
         with self._condition:
             job.telemetry.finish(state, error)
@@ -447,7 +609,15 @@ class Coordinator:
                 self._healthy = False
 
     def _progress(self, identifier: str, record: RunRecord) -> None:
-        """Commit only batch evidence already published outside the measured region."""
+        """Commit only batch evidence already published outside the measured region.
+
+        Args:
+            identifier: Benchmark job ID that owns this retained batch record.
+            record: Benchmark record associated with the planned step.
+
+        Raises:
+            RuntimeError: Active job disappeared.
+        """
         with self._condition:
             job = self.store.get(identifier)
             if job is None:
@@ -466,7 +636,15 @@ class Coordinator:
             )
 
     def _execute(self, job: Job, signal: Event) -> None:
-        """Call the CLI's core, retaining safe failures and partial evidence."""
+        """Call the CLI's core, retaining safe failures and partial evidence.
+
+        Args:
+            job: Admitted job and its frozen request.
+            signal: Settable cancellation event for the accepted job.
+
+        Raises:
+            RuntimeError: Active job disappeared.
+        """
         parent = self.directory / job.id
         directory = parent / "experiment"
         owned = False
@@ -512,7 +690,15 @@ class Coordinator:
             del self._signals[job.id]
 
     def _recover_result(self, job: Job, directory: Path) -> Metrics | None:
-        """Recover only matching evidence inside this attempt's owned namespace."""
+        """Recover only matching evidence inside this attempt's owned namespace.
+
+        Args:
+            job: Admitted job and its frozen request.
+            directory: Run or receipt directory associated with this operation.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+        """
         with suppress(BenchmarkError, OSError):
             experiment = read_experiment(directory / "runs.json")
             context = experiment.context

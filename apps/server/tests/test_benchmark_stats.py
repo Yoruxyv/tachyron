@@ -18,6 +18,7 @@ from tests.benchmark_helpers import example_experiment
 
 
 def test_formulas_use_means_sample_deviation_and_completed_image_units() -> None:
+    """Check formulas use means sample deviation and completed image units."""
     result = {row.workers: row for row in summarize(example_experiment())}
     baseline = result[1]
     assert baseline.measured_count == 2
@@ -33,6 +34,7 @@ def test_formulas_use_means_sample_deviation_and_completed_image_units() -> None
 
 
 def test_single_sample_stddev_and_absent_telemetry_remain_unavailable() -> None:
+    """Check single sample stddev and absent telemetry remain unavailable."""
     experiment = example_experiment(1)
     assert all(
         record.telemetry.cpu_mean_core_percent is None for record in experiment.records
@@ -48,6 +50,11 @@ def test_single_sample_stddev_and_absent_telemetry_remain_unavailable() -> None:
 def test_incomplete_comparisons_keep_counts_but_reject_partial_statistics(
     status: Literal["failed", "interrupted"],
 ) -> None:
+    """Check incomplete comparisons keep counts but reject partial statistics.
+
+    Args:
+        status: HTTP response status or code expected by the caller.
+    """
     original = example_experiment()
     last = replace(
         original.records[5],
@@ -81,10 +88,16 @@ def test_incomplete_comparisons_keep_counts_but_reject_partial_statistics(
 
 @pytest.mark.parametrize("seconds", [0.0, -1.0, math.nan, math.inf, 1e-320])
 def test_invalid_or_unrepresentable_rates_are_unavailable(seconds: float) -> None:
+    """Check invalid or unrepresentable rates are unavailable.
+
+    Args:
+        seconds: Elapsed duration in seconds.
+    """
     assert throughput(10, seconds) is None
 
 
 def test_zero_success_and_small_representable_duration_are_not_fabricated() -> None:
+    """Check zero success and small representable duration are not fabricated."""
     assert throughput(0, 1.0) == pytest.approx(0.0)
     assert throughput(1, 1e-100) == pytest.approx(1e100)
     with pytest.raises(BenchmarkError):
@@ -93,11 +106,17 @@ def test_zero_success_and_small_representable_duration_are_not_fabricated() -> N
 
 @pytest.mark.parametrize("invalid", [-1.0, math.nan, math.inf, True])
 def test_invalid_statistical_inputs_are_rejected(invalid: float) -> None:
+    """Check invalid statistical inputs are rejected.
+
+    Args:
+        invalid: Invalid supplied by the current test fixture.
+    """
     with pytest.raises(BenchmarkError):
         describe((invalid,))
 
 
 def test_complete_accounting_and_compatible_context_are_required() -> None:
+    """Check complete accounting and compatible context are required."""
     original = example_experiment()
     for changed in (
         replace(original, records=original.records[:-1], status="failed"),
@@ -129,6 +148,7 @@ def test_complete_accounting_and_compatible_context_are_required() -> None:
 
 
 def test_seeded_interleaving_has_one_warmup_and_exact_repetition_accounting() -> None:
+    """Check seeded interleaving has one warmup and exact repetition accounting."""
     experiment = example_experiment()
     assert make_plan(experiment.config, experiment.experiment_id) == experiment.plan
     assert [
@@ -162,6 +182,11 @@ def test_seeded_interleaving_has_one_warmup_and_exact_repetition_accounting() ->
 def test_invalid_configuration_rejects_before_execution(
     options: dict[str, object],
 ) -> None:
+    """Check invalid configuration rejects before execution.
+
+    Args:
+        options: Options supplied by the current test fixture.
+    """
     with pytest.raises((ValueError, TypeError)):
         # Deliberately exercise invalid values crossing an untyped caller boundary.
         BenchmarkConfig(
@@ -173,6 +198,7 @@ def test_invalid_configuration_rejects_before_execution(
 
 
 def test_efficiency_overflow_is_rejected_before_export() -> None:
+    """Check efficiency overflow is rejected before export."""
     original = example_experiment(1)
     changed = replace(
         original,
@@ -186,6 +212,7 @@ def test_efficiency_overflow_is_rejected_before_export() -> None:
 
 
 def test_failed_run_cannot_be_followed_by_silently_included_work() -> None:
+    """Check failed run cannot be followed by silently included work."""
     original = example_experiment()
     first = replace(
         original.records[0],
@@ -200,6 +227,7 @@ def test_failed_run_cannot_be_followed_by_silently_included_work() -> None:
 
 
 def test_default_schedule_has_four_warmups_and_twenty_measurements() -> None:
+    """Check default schedule has four warmups and twenty measurements."""
     plan = make_plan(BenchmarkConfig(), "00000000-0000-4000-8000-000000000001")
     assert len(plan) == 24
     assert sum(step.warmup for step in plan) == 4
@@ -210,6 +238,7 @@ def test_default_schedule_has_four_warmups_and_twenty_measurements() -> None:
 def test_resource_summaries_weight_available_cpu_intervals_and_exclude_warmups() -> (
     None
 ):
+    """Check resource summaries weight available CPU intervals and exclude warmups."""
     original = example_experiment()
     records = tuple(
         replace(
@@ -235,6 +264,7 @@ def test_resource_summaries_weight_available_cpu_intervals_and_exclude_warmups()
 
 
 def test_resource_availability_counts_cpu_and_memory_independently() -> None:
+    """Check resource availability counts CPU and memory independently."""
     original = example_experiment()
     records = tuple(
         replace(
@@ -292,6 +322,12 @@ def test_resource_availability_counts_cpu_and_memory_independently() -> None:
 def test_workload_validation_preserves_error_precedence(
     changes: dict[str, object], message: str
 ) -> None:
+    """Check workload validation preserves error precedence.
+
+    Args:
+        changes: Changes supplied by the current test fixture.
+        message: Public diagnostic text for the error.
+    """
     original = example_experiment()
     record = replace(original.records[0], **changes)
     experiment = replace(original, records=(record,), status="failed")
@@ -304,6 +340,11 @@ def test_workload_validation_preserves_error_precedence(
 def test_incomplete_attempts_validate_cpu_coverage_even_without_counts(
     elapsed: float | None,
 ) -> None:
+    """Check incomplete attempts validate CPU coverage even without counts.
+
+    Args:
+        elapsed: Elapsed supplied by the current test fixture.
+    """
     original = example_experiment()
     record = replace(
         original.records[0],
@@ -334,6 +375,11 @@ def test_incomplete_attempts_validate_cpu_coverage_even_without_counts(
 def test_scaling_preserves_small_large_and_slower_worker_comparisons(
     baseline: float,
 ) -> None:
+    """Check scaling preserves small large and slower worker comparisons.
+
+    Args:
+        baseline: Baseline supplied by the current test fixture.
+    """
     original = example_experiment(1)
     experiment = replace(
         original,

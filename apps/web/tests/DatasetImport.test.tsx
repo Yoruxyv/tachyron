@@ -20,6 +20,13 @@ import { imageFile } from './importFixtures';
 const guidance = 'PNG, JPG, JPEG only. Files must be valid and uncorrupted.';
 const identifier = '12345678-1234-4234-8234-123456789abc';
 const ready = vi.fn();
+/**
+ * Render dataset import with the controlled test owner and catalog handoff.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.locked - Locked supplied by the owning caller.
+ * @returns The rendered view for the current inputs.
+ */
 function Harness({ locked = false }: { readonly locked?: boolean }) {
   const importer = useDatasetImport(ready);
   return (
@@ -35,11 +42,21 @@ function Harness({ locked = false }: { readonly locked?: boolean }) {
     </>
   );
 }
+/**
+ * Choose the deterministic folder files through the review input.
+ *
+ * @param files - Files included in the reviewed folder selection.
+ */
 function select(files: File[]) {
   fireEvent.change(screen.getByLabelText('Choose image folder'), {
     target: { files },
   });
 }
+/**
+ * Build a mock import receipt with the requested state or overrides.
+ *
+ * @param state - Current tracked lifecycle or feature state.
+ */
 function operation(state: ImportOperation['state']): ImportOperation {
   return {
     operation_id: identifier,
@@ -366,12 +383,14 @@ describe('native folder import workflow', () => {
   });
 
   it('separates preparation, transfer, validation and confirmed cancellation without abandoning the modal', async () => {
+    /** Controlled replacement for the hashing worker in the import test. */
     class WorkerFixture {
       static readonly instances: WorkerFixture[] = [];
       onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
       onerror: (() => void) | null = null;
       postMessage = vi.fn();
       terminate = vi.fn();
+      /** Create a controlled worker instance for the current import scenario. */
       constructor() {
         WorkerFixture.instances.push(this);
       }

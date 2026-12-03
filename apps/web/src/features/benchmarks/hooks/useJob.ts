@@ -4,10 +4,12 @@ import { ApiError, cancelJob, getJob, startJob } from '@/api/benchmarks';
 import { isTerminal, type Job, type RunRequest } from '@/api/contracts';
 import { parseRequest } from '@/api/decode';
 
+/** Frozen benchmark request and its replay-safe idempotency key. */
 interface Submission {
   key: string;
   request: RunRequest;
 }
+/** Session recovery hint for an accepted job or an unconfirmed submission. */
 interface Recovery {
   id: string | null;
   submission: Submission | null;
@@ -15,6 +17,11 @@ interface Recovery {
 const storageKey = 'tachyron.active.v1';
 const emptyRecovery: Recovery = { id: null, submission: null };
 
+/**
+ * Validate session storage before accepting a benchmark recovery hint.
+ *
+ * @param stored - Session storage text, or null when no recovery hint was retained.
+ */
 function decodeRecovery(stored: string | null): Recovery {
   try {
     const value: unknown = JSON.parse(stored ?? 'null');
@@ -41,6 +48,11 @@ function decodeRecovery(stored: string | null): Recovery {
   return emptyRecovery;
 }
 
+/**
+ * Read the current tab's recovery hint without depending on storage availability.
+ *
+ * @returns The validated local recovery hint, or an empty or absent value when it cannot be read.
+ */
 function recover(): Recovery {
   try {
     return decodeRecovery(sessionStorage.getItem(storageKey));
@@ -49,6 +61,11 @@ function recover(): Recovery {
   }
 }
 
+/**
+ * Translate a request failure into a safe dashboard message.
+ *
+ * @param error - Caught request, validation, or rendering failure.
+ */
 const message = (error: unknown) =>
   error instanceof ApiError
     ? error.message
@@ -97,6 +114,11 @@ export function useJob() {
     };
   }, []);
 
+  /**
+   * Best-effort persist an accepted job ID or replay-safe submission for this tab.
+   *
+   * @param value - Raw value or current selection supplied to this operation.
+   */
   function persist(value: Submission | { id: string }) {
     try {
       sessionStorage.setItem(storageKey, JSON.stringify(value));
@@ -115,6 +137,7 @@ export function useJob() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
 
+    /** Clear only the saved benchmark matching a definitively missing job. */
     function releaseMissingJob() {
       try {
         const saved = decodeRecovery(sessionStorage.getItem(storageKey));
@@ -127,6 +150,7 @@ export function useJob() {
       setJob(null);
     }
 
+    /** Poll one job and stop scheduling on terminal state or ownership loss. */
     async function poll() {
       let wait = 1000;
       try {
@@ -168,6 +192,7 @@ export function useJob() {
       timer = setTimeout(requestPoll, wait);
     }
 
+    /** Schedule polling with a user-visible handler for unexpected rejection. */
     function requestPoll() {
       poll().catch(() => setError('Unable to poll this experiment.'));
     }
@@ -179,7 +204,10 @@ export function useJob() {
     };
   }, [id, polling, revision]);
 
-  /** Preserve ambiguous acceptance; only explicit client rejections release the key. */
+  /**
+   * Preserve ambiguous acceptance; only explicit client rejections release the key.
+   * @param failure - Failure received from the current request.
+   */
   function recordSubmissionFailure(failure: unknown) {
     setVerifiedAt(0);
     setError(message(failure));
@@ -195,6 +223,11 @@ export function useJob() {
     }
   }
 
+  /**
+   * Persist the idempotent input before sending it and retain uncertain acceptance for recovery.
+   *
+   * @param request - Current request and its options.
+   */
   async function submit(request: RunRequest) {
     if (
       action.current ||
@@ -239,6 +272,7 @@ export function useJob() {
     }
   }
 
+  /** Ask the API to cancel the current job without inferring completion from acceptance. */
   async function cancel() {
     if (!job || isTerminal(job.state) || action.current) return;
     const controller = new AbortController();
@@ -263,6 +297,7 @@ export function useJob() {
     }
   }
 
+  /** Start a fresh polling attempt for the retained job. */
   function resume() {
     setVerifiedAt(0);
     setError('');
@@ -285,7 +320,11 @@ export function useJob() {
   };
 }
 
-/** Retains a newer terminal/progress/cancellation acknowledgement over an older reply. */
+/**
+ * Retains a newer terminal/progress/cancellation acknowledgement over an older reply.
+ * @param previous - Previously verified evidence or selection, if available.
+ * @param current - Current verified evidence or selection.
+ */
 function latestSnapshot(previous: Job | null, current: Job): Job {
   if (previous?.id !== current.id) return current;
   if (

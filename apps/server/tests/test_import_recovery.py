@@ -23,6 +23,12 @@ from tests.test_dataset_imports import payload, png
 def test_recovery_reaps_only_verified_helper_and_retains_ready(
     tmp_path: Path, stage: str
 ) -> None:
+    """Check recovery reaps only verified helper and retains ready.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        stage: Stage supplied by the current test fixture.
+    """
     body, headers, identifier = payload({"nested/a.png": png()})
     catalog = Catalog(tmp_path / "managed", ImportLimits())
     session = Session(
@@ -71,6 +77,13 @@ def test_recovery_reaps_only_verified_helper_and_retains_ready(
 def test_unconfirmed_helper_exit_retains_receipt_and_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, denied: bool
 ) -> None:
+    """Check unconfirmed helper exit retains receipt and staging.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        denied: Whether to exercise the denied case.
+    """
     catalog = Catalog(tmp_path / "managed", ImportLimits())
     identifier = str(uuid4())
     nonce = catalog.create(identifier, "0" * 64)
@@ -110,6 +123,11 @@ def unrelated_process() -> None:
 
 
 def test_recovery_never_kills_unverified_process(tmp_path: Path) -> None:
+    """Check recovery never kills unverified process.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     catalog = Catalog(tmp_path / "managed", ImportLimits())
     identifier = str(uuid4())
     catalog.create(identifier, "0" * 64)
@@ -139,6 +157,12 @@ def test_recovery_never_kills_unverified_process(tmp_path: Path) -> None:
 def test_publication_failure_rolls_back_registration_and_preserves_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check publication failure rolls back registration and preserves receipt.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     body, headers, identifier = payload({"a.png": png()})
     catalog = Catalog(tmp_path / "managed", ImportLimits())
     session = Session(
@@ -150,6 +174,15 @@ def test_publication_failure_rolls_back_registration_and_preserves_receipt(
         document = session.validate()
 
         def fail_save(_operation: object) -> None:
+            """Inject the fail save scenario at this boundary.
+
+            Args:
+                _operation: Operation accepted for call compatibility and intentionally
+                    unused.
+
+            Raises:
+                OSError: Storage unavailable after registration insert.
+            """
             raise OSError("Storage unavailable after registration insert")
 
         with monkeypatch.context() as fault:
@@ -166,6 +199,11 @@ def test_publication_failure_rolls_back_registration_and_preserves_receipt(
 
 
 def test_cancellation_at_publication_cannot_become_ready(tmp_path: Path) -> None:
+    """Check cancellation at publication cannot become ready.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     body, headers, identifier = payload({"a.png": png()})
     catalog = Catalog(tmp_path / "managed", ImportLimits())
     session = Session(

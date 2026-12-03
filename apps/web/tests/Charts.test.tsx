@@ -22,6 +22,12 @@ vi.mock('chart.js', async () => {
       static readonly register = vi.fn();
       destroy = lifecycle.destroy;
 
+      /**
+       * Capture chart constructor inputs for rendering and cleanup assertions.
+       *
+       * @param _canvas -  canvas supplied by the owning caller.
+       * @param config - Config supplied by the owning caller.
+       */
       constructor(
         _canvas: HTMLCanvasElement,
         config: ChartJs.ChartConfiguration<'bar' | 'line', (number | null)[]>,

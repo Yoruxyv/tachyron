@@ -57,10 +57,24 @@ _PoolRunner = Callable[[DatasetManifest, Path, TransformConfig, int], BatchResul
 
 
 def _stamp() -> str:
+    """Return a timezone-aware UTC timestamp for retained benchmark evidence.
+
+    Returns:
+        UTC timestamp formatted as ISO 8601.
+    """
     return datetime.now(UTC).isoformat()
 
 
 def _check_environment(context: Context) -> None:
+    """Reject a change in comparison provenance during the experiment.
+
+    Args:
+        context: Frozen comparison context, including workload and provenance.
+
+    Raises:
+        BenchmarkError: Loaded code or machine configuration changed during the
+            experiment.
+    """
     current = capture_environment()
     # Free memory and unrelated working-tree changes vary without changing code.
     if replace(current, available_memory_mib=None, git_dirty=None) != replace(
@@ -76,6 +90,17 @@ def _finish_sampler(
     start: float | None,
     stop: float,
 ) -> Telemetry:
+    """Settle the sampler and retain telemetry within the processing interval when
+    available.
+
+    Args:
+        sampler: Owned process-tree sampler for the batch.
+        start: Timer start, or None if processing did not reach the timed phase.
+        stop: End of the measured interval.
+
+    Returns:
+        Resource observations with explicit availability and sample accounting.
+    """
     pending = sys.exception()
     try:
         telemetry = sampler.stop(start if start is not None else stop, stop)
@@ -90,6 +115,14 @@ def _finish_sampler(
 
 
 def _remove_successful_images(batch: BatchResult) -> None:
+    """Delete only successful outputs with the expected owned names after verification.
+
+    Args:
+        batch: Completed processing batch and its image accounting.
+
+    Raises:
+        BenchmarkError: Completed output does not match the owned filename mapping.
+    """
     for outcome in batch.outcomes:
         expected = output_filename(outcome.relative_path)
         if outcome.output_name != expected:
@@ -102,6 +135,13 @@ def _remove_successful_images(batch: BatchResult) -> None:
 
 
 def _save_record(directory: Path, record: RunRecord, *, include_parity: bool) -> None:
+    """Publish one retained run record using the selected evidence version.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        record: Benchmark record associated with the planned step.
+        include_parity: Whether the selected version includes output parity fields.
+    """
     publish_bytes(
         directory / "records",
         f"{record.step.run_id}.json",
@@ -110,7 +150,14 @@ def _save_record(directory: Path, record: RunRecord, *, include_parity: bool) ->
 
 
 def _batch_failure(record: RunRecord) -> str | None:
-    """Classify completed processing and verification before output cleanup."""
+    """Classify completed processing and verification before output cleanup.
+
+    Args:
+        record: Benchmark record associated with the planned step.
+
+    Returns:
+        The matching text or code, or None when unavailable.
+    """
     if record.failed:
         return "image_failure"
     if record.parity is not None and record.parity.pixels_sha256 is None:
@@ -121,7 +168,13 @@ def _batch_failure(record: RunRecord) -> str | None:
 def _publish_failed_attempt(
     experiment: Experiment, directory: Path, *, include_parity: bool
 ) -> None:
-    """Retain partial evidence while preserving the active execution error."""
+    """Retain partial evidence while preserving the active execution error.
+
+    Args:
+        experiment: Comparison context, frozen plan, and retained run records.
+        directory: Run or receipt directory associated with this operation.
+        include_parity: Whether the selected version includes output parity fields.
+    """
     try:
         _save_record(directory, experiment.records[-1], include_parity=include_parity)
         publish_exports(experiment, directory)
@@ -137,7 +190,14 @@ def _prepare_experiment(
     transform: TransformConfig,
     config: BenchmarkSchedule,
 ) -> tuple[Path, Context, str, tuple[Step, ...]]:
-    """Prepare owned storage and publish the immutable schedule before execution."""
+    """Prepare owned storage and publish the immutable schedule before execution.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        output_dir: New output directory for this run.
+        transform: Shared output dimensions and PNG transformation.
+        config: Versioned schedule and sampling configuration.
+    """
     directory = prepare_run(manifest, output_dir, transform)
     verify = isinstance(config, ParityBenchmarkConfig)
     context = Context(
@@ -178,6 +238,13 @@ class _BatchAttempt:
     """Own one sampler and preserve the latest batch evidence if a phase raises."""
 
     def __init__(self, step: Step, context: Context) -> None:
+        """Own one sampler and initialize failed-by-default batch evidence until processing
+        settles.
+
+        Args:
+            step: Planned configuration, repetition, and execution order.
+            context: Frozen comparison context, including workload and provenance.
+        """
         self._context = context
         self._sampler = Sampler(context.sampling_interval)
         stamp = _stamp()
@@ -198,7 +265,20 @@ class _BatchAttempt:
     def _measure(
         self, manifest: DatasetManifest, directory: Path, batch_runner: _PoolRunner
     ) -> BatchResult:
-        """Time processing and settle the sampler even when processing raises."""
+        """Time processing and settle the sampler even when processing raises.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            batch_runner: Callable that runs the fixed manifest through a process pool.
+
+        Returns:
+            Batch outcomes and the owned output location.
+
+        Raises:
+            BenchmarkError: Pool returned no completed batch. Elapsed duration cannot
+                produce a finite image rate.
+        """
         batch: BatchResult | None = None
         start: float | None = None
         step = self.record.step
@@ -245,7 +325,14 @@ class _BatchAttempt:
         batch_runner: _PoolRunner,
         reference: tuple[str | None, ...] | None,
     ) -> tuple[str | None, tuple[str | None, ...] | None]:
-        """Verify and clean up outside timing, keeping outputs on batch failure."""
+        """Verify and clean up outside timing, keeping outputs on batch failure.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            batch_runner: Callable that runs the fixed manifest through a process pool.
+            reference: Decoded sequential digests indexed by manifest position.
+        """
         batch = self._measure(manifest, directory, batch_runner)
         self._error_code = "provenance_changed"
         _check_environment(self._context)
@@ -262,6 +349,14 @@ class _BatchAttempt:
         return failure, reference
 
     def failed_record(self, error: BaseException) -> RunRecord:
+        """Retain measured evidence and classify the last phase as failed or interrupted.
+
+        Args:
+            error: Exception or error evidence handled at this boundary.
+
+        Returns:
+            Run evidence associated with the retained context and planned step.
+        """
         return replace(
             self.record,
             status="interrupted" if isinstance(error, KeyboardInterrupt) else "failed",

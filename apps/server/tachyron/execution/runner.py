@@ -45,7 +45,16 @@ logger = logging.getLogger(__name__)
 
 
 def _admit(manifest: DatasetManifest, output: Path, config: TransformConfig) -> None:
-    """Reject excessive local policy, ambiguous input identity and low disk space."""
+    """Reject excessive local policy, ambiguous input identity and low disk space.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+
+    Raises:
+        ProcessingError: Insufficient observed output disk headroom.
+    """
     validate_names(manifest)
     manifest.limits.check_output(config, len(manifest.entries))
     # Conservative admission headroom, not a disk reservation or encoded-byte quota.
@@ -57,7 +66,12 @@ def _admit(manifest: DatasetManifest, output: Path, config: TransformConfig) -> 
 
 
 def _item_state(outcome: ImageOutcome | None, not_started: bool) -> ItemState:
-    """Classify received results separately from proof that work never started."""
+    """Classify received results separately from proof that work never started.
+
+    Args:
+        outcome: Validated image result, including its success or failure evidence.
+        not_started: Whether the controller can prove work did not start.
+    """
     if outcome is not None and outcome.success:
         return "SUCCEEDED"
     if outcome is not None:
@@ -68,7 +82,16 @@ def _item_state(outcome: ImageOutcome | None, not_started: bool) -> ItemState:
 def _terminal_state(
     items: list[ItemResult], accounting: PoolAccounting
 ) -> tuple[ExecutionState, str | None]:
-    """Give execution/image failures precedence over cooperative cancellation."""
+    """Give execution/image failures precedence over cooperative cancellation.
+
+    Args:
+        items: Manifest-ordered operational item states and known outcomes.
+        accounting: Manifest-ordered outcomes, confirmed unstarted indices, and
+            terminal pool state.
+
+    Returns:
+        Observed terminal state and its safe error code, if present.
+    """
     error = accounting.error_code
     if error is None and any(item.state == "FAILED" for item in items):
         error = "image_failure"
@@ -88,6 +111,20 @@ def _result(
     accounting: PoolAccounting,
     seconds: float,
 ) -> ExecutionResult:
+    """Build ordered terminal accounting from outcomes and work proven not to have
+    started.
+
+    Args:
+        execution_id: Identifier of the owning execution receipt.
+        manifest: Frozen ordered input entries and their resource limits.
+        workers: Requested process count.
+        accounting: Manifest-ordered outcomes, confirmed unstarted indices, and
+            terminal pool state.
+        seconds: Elapsed duration in seconds.
+
+    Returns:
+        Known outcomes in manifest order and the observed execution state.
+    """
     items = [
         ItemResult(
             entry.relative_path,
@@ -169,7 +206,23 @@ def _run_manifest(
     trial: TrialScope | None = None,
     calibration_reuse: CalibrationReuse | None = None,
 ) -> ExecutionResult:
-    """Run a frozen manifest while the caller owns the cooperative workload lock."""
+    """Run a frozen manifest while the caller owns the cooperative workload lock.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        workers: Requested process count.
+        cancelled: Cooperative stop callback. A true result requests cancellation.
+        telemetry: Whether to retain observation evidence for this execution.
+        live: Optional live telemetry owner for the active operation.
+        trial: Scope identifying a calibration measurement in the live view.
+        calibration_reuse: Validated link to a source calibration for reuse, when
+            applicable.
+
+    Returns:
+        Known outcomes in manifest order and the observed execution state.
+    """
     _admit(manifest, output, config)
     directory = prepare_run(manifest, output, config)
     (directory / "records").mkdir()
@@ -211,6 +264,12 @@ def _run_manifest(
     terminal = None
 
     def acknowledge(index: int, outcome: ImageOutcome) -> None:
+        """Persist one validated acknowledgement before publishing it to the live view.
+
+        Args:
+            index: Zero-based position within the manifest or retained sequence.
+            outcome: Validated image result, including its success or failure evidence.
+        """
         publish_outcome(directory, execution_id, index, outcome)
         if live is not None:
             live.acknowledge(outcome)
@@ -246,6 +305,18 @@ def _start_observations(
     persist: bool,
     live: LiveTelemetry | None,
 ) -> WorkerTelemetry | None:
+    """Create an observation channel only if persistence or live monitoring needs it.
+
+    Args:
+        execution_id: Identifier of the owning execution receipt.
+        manifest: Frozen ordered input entries and their resource limits.
+        workers: Requested process count.
+        persist: Whether the caller requested a persisted telemetry artifact.
+        live: Optional live telemetry owner for the active operation.
+
+    Returns:
+        The matching result, or None when evidence is unavailable.
+    """
     if not persist and live is None:
         return None
     observer = None
@@ -270,6 +341,15 @@ def _finish_observations(
     *,
     publish: bool,
 ) -> None:
+    """Finalize observations against the settled receipt and persist telemetry when
+    requested.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        observer: Worker telemetry collector owned by the run.
+        result: Result received from the execution or validation step.
+        publish: Whether retained telemetry should be written to the run directory.
+    """
     for index, item in enumerate(result.items):
         if item.state == "UNKNOWN":
             observer.task("task_unknown", index)

@@ -26,6 +26,7 @@ const modeLabels = {
   reuse: 'Reused calibration',
 };
 
+/** Recorded calibration choice available to the Reuse control. */
 type ReuseSelection = (id: string, dataset: string) => void;
 
 const runLabels = {
@@ -37,6 +38,17 @@ const runLabels = {
   UNCONFIRMED: 'Outcome unconfirmed',
 };
 
+/**
+ * Monitor one run identity and render its supported observations and actions.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.runId - Operational run identifier for admission recovery or monitoring.
+ * @param props.onState - Callback notified of an observed run state or unavailability.
+ * @param props.owned - Cancellation or identity state owned by this request attempt.
+ * @param props.onReuse - Callback invoked for reuse.
+ * @param props.reuseDisabled - Reason Reuse is unavailable or a flag disabling that control.
+ * @returns The rendered view for the current inputs.
+ */
 function AttachedRun({
   runId,
   onState,
@@ -112,9 +124,17 @@ function AttachedRun({
   );
 }
 
+/**
+ * Present the attached run identifier and its copy control.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.runId - Operational run identifier for admission recovery or monitoring.
+ * @returns The rendered view for the current inputs.
+ */
 function RunIdentity({ runId }: { readonly runId: string }) {
   const [feedback, setFeedback] = useState('');
 
+  /** Copy the run identifier when browser clipboard access is available. */
   async function copy() {
     try {
       await navigator.clipboard.writeText(runId);
@@ -135,6 +155,7 @@ function RunIdentity({ runId }: { readonly runId: string }) {
   );
 }
 
+/** Operational submission state, dataset context, and callbacks for the monitor. */
 interface Props {
   readonly acceptedRunId?: string | null;
   readonly locked?: boolean;
@@ -143,7 +164,16 @@ interface Props {
   readonly onState?: (id: string, state: OperationalState) => void;
 }
 
-/** Follow an accepted run or attach to an existing one for observation. */
+/**
+ * Follow an accepted run or attach to an existing one for observation.
+ * @param props - Inputs for this view or operation.
+ * @param props.acceptedRunId - Identifier confirmed by the backend when admission succeeds.
+ * @param props.locked - Whether current workload ownership disables editing.
+ * @param props.onState - Callback notified of an observed run state or unavailability.
+ * @param props.onReuse - Callback invoked for reuse.
+ * @param props.reuseDisabled - Reason Reuse is unavailable or a flag disabling that control.
+ * @returns The rendered view for the current inputs.
+ */
 export default function LiveWorkerMonitor({
   acceptedRunId = null,
   locked = false,
@@ -157,6 +187,11 @@ export default function LiveWorkerMonitor({
   const [invalid, setInvalid] = useState(false);
   const normalized = draft.trim().toLowerCase();
 
+  /**
+   * Validate a run identifier before attaching to its snapshot stream.
+   *
+   * @param event - Lifecycle observation or browser event being handled.
+   */
   function attach(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (locked) return;

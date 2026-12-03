@@ -17,6 +17,7 @@ afterEach(async () => {
   }
 });
 
+/** Create an isolated assets directory used by the bundle measurement tool. */
 async function assetsDirectory(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'tachyron-bundle-'));
   directories.push(directory);

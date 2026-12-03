@@ -15,6 +15,11 @@ from tests.benchmark_helpers import example_experiment
 
 
 def test_json_roundtrip_csv_units_and_exclusive_publication(tmp_path: Path) -> None:
+    """Check JSON roundtrip CSV units and exclusive publication.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     experiment = example_experiment()
     publish_exports(experiment, tmp_path)
     assert read_experiment(tmp_path / "runs.json") == experiment
@@ -40,6 +45,12 @@ def test_json_roundtrip_csv_units_and_exclusive_publication(tmp_path: Path) -> N
 def test_import_rejects_incompatible_or_dishonest_evidence(
     tmp_path: Path, changed: str
 ) -> None:
+    """Check import rejects incompatible or dishonest evidence.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        changed: Changed supplied by the current test fixture.
+    """
     publish_exports(example_experiment(), tmp_path)
     path = tmp_path / "runs.json"
     data = json.loads(path.read_text())
@@ -63,9 +74,25 @@ def test_import_rejects_incompatible_or_dishonest_evidence(
 def test_failed_export_never_publishes_a_completion_marker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check failed export never publishes a completion marker.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     publish = exports.publish_bytes
 
     def fail(directory: Path, name: str, data: bytes) -> None:
+        """Inject the fail scenario at this boundary.
+
+        Args:
+            directory: Run or receipt directory associated with this operation.
+            name: Filename or key used at this boundary.
+            data: Bytes or decoded fields being consumed at this boundary.
+
+        Raises:
+            OSError: private write failure.
+        """
         if name == "workers.csv":
             raise OSError("private write failure")
         publish(directory, name, data)
@@ -79,6 +106,11 @@ def test_failed_export_never_publishes_a_completion_marker(
 def test_empty_failed_evidence_produces_headers_without_a_fake_raw_run(
     tmp_path: Path,
 ) -> None:
+    """Check empty failed evidence produces headers without a fake raw run.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     publish_exports(
         replace(example_experiment(), records=(), status="failed"), tmp_path
     )
@@ -90,6 +122,11 @@ def test_empty_failed_evidence_produces_headers_without_a_fake_raw_run(
 
 
 def test_integer_numeric_metadata_roundtrips_without_hash_drift(tmp_path: Path) -> None:
+    """Check integer numeric metadata roundtrips without hash drift.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     original = example_experiment()
     context = replace(
         original.context,

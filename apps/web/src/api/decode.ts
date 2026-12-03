@@ -14,39 +14,82 @@ import {
   type WorkerSummary,
 } from './contracts';
 
+/** Create the safe error used for malformed or incompatible API payloads. */
 export const invalid = () => new Error('The API returned an invalid response.');
 
+/**
+ * Identify nonnull JSON objects while excluding arrays.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Require a plain decoded object before reading fields.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function object(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) throw invalid();
   return value;
 }
 
+/**
+ * Read a JSON string without value coercion.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function string(value: unknown): string {
   if (typeof value !== 'string') throw invalid();
   return value;
 }
 
+/**
+ * Read a finite numeric measurement.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function number(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
     throw invalid();
   return value;
 }
 
+/**
+ * Read a safe nonnegative integer for identifiers or accounting.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function integer(value: unknown): number {
   const result = number(value);
   if (!Number.isInteger(result)) throw invalid();
   return result;
 }
 
+/**
+ * Read a JSON boolean without truthiness conversion.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @returns Whether the stated predicate holds for the supplied values.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function boolean(value: unknown): boolean {
   if (typeof value !== 'boolean') throw invalid();
   return value;
 }
 
+/**
+ * Apply the element decoder only to a present value.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @param parse - Decoder invoked for the supplied wire value.
+ */
 export function nullable<T>(
   value: unknown,
   parse: (value: unknown) => T,
@@ -54,21 +97,46 @@ export function nullable<T>(
   return value === null ? null : parse(value);
 }
 
+/**
+ * Decode every entry in an ordered API array.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @param parse - Decoder invoked for the supplied wire value.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function array<T>(value: unknown, parse: (value: unknown) => T): T[] {
   if (!Array.isArray(value)) throw invalid();
   return value.map((item: unknown) => parse(item));
 }
 
+/**
+ * Check the string form accepted for benchmark identifiers.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ */
 export function isBenchmarkId(value: string) {
   return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(value);
 }
 
+/**
+ * Require a valid benchmark identifier before it can be used in a URL or record.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function benchmarkId(value: unknown) {
   const id = string(value);
   if (!isBenchmarkId(id)) throw invalid();
   return id;
 }
 
+/**
+ * Validate ordered distinct process counts within the custom schedule bounds.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @returns Validated worker counts evidence.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function parseWorkerCounts(value: unknown): number[] {
   if (
     !Array.isArray(value) ||
@@ -85,6 +153,12 @@ export function parseWorkerCounts(value: unknown): number[] {
   return counts;
 }
 
+/**
+ * Validate timestamp text before displaying API lifecycle times.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function timestamp(value: unknown): string {
   const result = string(value);
   if (!Number.isFinite(Date.parse(result))) throw invalid();
@@ -160,11 +234,23 @@ export function parseRequest(value: unknown): RunRequest {
   return request;
 }
 
+/**
+ * Resolve the scheduled configurations including the sequential baseline when requested.
+ *
+ * @param request - Current request and its options.
+ * @returns The ordered benchmark configuration counts, including worker zero for a sequential comparison.
+ */
 function requestedCounts(request: RunRequest): readonly number[] {
   const counts = request.worker_counts ?? workers;
   return request.include_sequential ? [0, ...counts] : counts;
 }
 
+/**
+ * Require one of the supported benchmark lifecycle states.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function state(value: unknown): JobState {
   if (
     value === 'QUEUED' ||
@@ -214,6 +300,11 @@ export function parseJob(value: unknown): Job {
   return job;
 }
 
+/**
+ * Decode the aggregate duration statistics reported by the server.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ */
 function distribution(value: unknown): Distribution {
   const data = object(value);
   return {
@@ -226,6 +317,11 @@ function distribution(value: unknown): Distribution {
   };
 }
 
+/**
+ * Decode one configuration's measurements and availability.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ */
 function summary(value: unknown): WorkerSummary {
   const data = object(value);
   const worker = integer(data.workers);
@@ -266,6 +362,12 @@ export function parseSummaries(
   return summaries;
 }
 
+/**
+ * Check that retained records form complete compatible measurement rounds.
+ *
+ * @param summary - Worker configuration summary supplied by the server.
+ * @param repetitions - Requested number of measured benchmark repetitions for each setting.
+ */
 function validMeasuredRounds(summary: WorkerSummary, repetitions: number) {
   const { measured_count: count, elapsed } = summary;
   if (
@@ -279,6 +381,12 @@ function validMeasuredRounds(summary: WorkerSummary, repetitions: number) {
   return elapsed?.count === count && (elapsed.mean ?? 0) > 0;
 }
 
+/**
+ * Read run-level output parity evidence with version-specific validation.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @returns Validated verification evidence.
+ */
 function parseVerification(value: unknown): VerificationRecord {
   const data = object(value);
   const step = object(data.step);
@@ -310,6 +418,13 @@ function parseVerification(value: unknown): VerificationRecord {
   };
 }
 
+/**
+ * Check configuration summaries against requested workers and the recorded baseline.
+ *
+ * @param version - Schema version governing the expected evidence fields.
+ * @param experiment - Selected benchmark experiment and its retained context.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function metricCounts(
   version: 1 | 2 | 3,
   experiment: Record<string, unknown>,
@@ -379,6 +494,12 @@ export function parseMetrics(value: unknown): Metrics {
   };
 }
 
+/**
+ * Decode the job and available metrics used in the history list.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @returns Validated history item evidence.
+ */
 export function parseHistoryItem(value: unknown): HistoryItem {
   const data = object(value);
   const job = parseJob(data.job);
@@ -390,6 +511,14 @@ export function parseHistoryItem(value: unknown): HistoryItem {
   };
 }
 
+/**
+ * Match decoded verification records to the retained comparison schedule.
+ *
+ * @param result - Current observed or computed result for this boundary.
+ * @param job - Verified benchmark job, when the caller has one.
+ * @param counts - Observed or requested counts used by this comparison.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function validateVerification(
   result: Metrics,
   job: Job,
@@ -435,6 +564,13 @@ function validateVerification(
   }
 }
 
+/**
+ * Decode retained raw evidence without assuming an unsuccessful job has complete results.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @returns Validated history detail evidence.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function parseHistoryDetail(value: unknown): HistoryDetail {
   const data = object(value);
   const job = parseJob(data.job);

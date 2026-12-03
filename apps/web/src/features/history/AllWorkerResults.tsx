@@ -29,6 +29,13 @@ const metricOptions = chartDefinitions.map(({ id, title }) => ({
   label: title,
 }));
 
+/**
+ * Describe the retained experiment and the provenance available in its results.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.detail - Retained detail for the selected benchmark, when available.
+ * @returns The rendered view for the current inputs.
+ */
 function EvidenceHeader({ detail }: { readonly detail: HistoryDetail }) {
   const { job, result } = detail;
   const environment = result?.experiment.context.environment;
@@ -99,6 +106,15 @@ function EvidenceHeader({ detail }: { readonly detail: HistoryDetail }) {
   );
 }
 
+/**
+ * Display the full worker comparison and metric context for retained evidence.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.detail - Retained detail for the selected benchmark, when available.
+ * @param props.selected - Current selection held by the owning feature.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @returns The rendered view for the current inputs.
+ */
 function FullComparison({
   detail,
   selected: preferred,
@@ -210,6 +226,16 @@ function FullComparison({
   );
 }
 
+/**
+ * Display the worker drilldown for one retained experiment.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.id - Stable identifier of the selected or retained entity.
+ * @param props.history - Retained benchmark history state and its navigation actions.
+ * @param props.selected - Current selection held by the owning feature.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @returns The rendered view for the current inputs.
+ */
 export default function AllWorkerResults({
   id,
   history,

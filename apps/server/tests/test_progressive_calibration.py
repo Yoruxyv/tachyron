@@ -52,6 +52,7 @@ controlled = test_adaptive_execution.controlled
 
 
 def test_progressive_order_and_budgets_preserve_all_default_candidates() -> None:
+    """Check progressive order and budgets preserve all default candidates."""
     policy = CalibrationPolicy()
     schedule = candidate_schedule(WORKERS, policy)
     assert WORKERS == (1, 2, 4, 8)
@@ -68,11 +69,17 @@ def test_progressive_order_and_budgets_preserve_all_default_candidates() -> None
 
 @pytest.mark.parametrize("value", [0, True, 1921])
 def test_invalid_image_work_budget_is_rejected(value: int) -> None:
+    """Check invalid image work budget is rejected.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+    """
     with pytest.raises(ValueError, match="max_trial_images"):
         CalibrationPolicy(max_trial_images=value)
 
 
 def test_partial_candidates_cannot_win_but_sunk_cost_does_not_force_slow_work() -> None:
+    """Check partial candidates cannot win but sunk cost does not force slow work."""
     policy = CalibrationPolicy()
     evidence = tuple(t for t in trials(policy) if t.workers in (1, 8))
     partial = tuple(t for t in trials(policy) if t.workers == 4)[:-1]
@@ -93,6 +100,12 @@ def test_partial_candidates_cannot_win_but_sunk_cost_does_not_force_slow_work() 
     "failure", ["missing", "noisy", "rss", "memory_budget", "failed"]
 )
 def test_progressive_selection_preserves_evidence_thresholds(failure: str) -> None:
+    """Check progressive selection preserves evidence thresholds.
+
+    Args:
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     policy = CalibrationPolicy()
     evidence = [t for t in trials(policy) if t.workers in (1, 8)]
     if failure == "missing":
@@ -128,6 +141,15 @@ def test_automatic_samples_stay_within_profile_and_trial_boundaries(
     overflow: bool,
     expected: int,
 ) -> None:
+    """Check automatic samples stay within profile and trial boundaries.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        files: Files supplied by the current test fixture.
+        overflow: Whether to exercise the overflow case.
+        expected: Expected identity or comparison value for validation.
+    """
     seed = make_manifest(tmp_path / "input")
     manifest = replace(seed, entries=(seed.entries[0],) * files)
     monkeypatch.setattr(adaptive, "PROFILE_BYTES", manifest.total_bytes - int(overflow))
@@ -139,6 +161,15 @@ def test_automatic_samples_stay_within_profile_and_trial_boundaries(
 def test_small_work_bypasses_profiling_and_trials(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch, fallback: int
 ) -> None:
+    """Check small work bypasses profiling and trials.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        fallback: Worker count to use when measurements do not support a selection.
+    """
     root = image_dataset(tmp_path / "input", 96)
     profile = Mock(side_effect=AssertionError("Preflight bypass must not profile"))
     monkeypatch.setattr(adaptive, "profile_adaptive_images", profile)
@@ -161,12 +192,23 @@ def test_small_work_bypasses_profiling_and_trials(
 
 
 def four_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Expose identical synthetic hardware for budget tests, without predicting speed."""
+    """Expose identical synthetic hardware for budget tests, without predicting speed.
+
+    Args:
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     observe = adaptive.observe_resources
 
     def current(
         config: TransformConfig, pixels: int, compressed_bytes: int
     ) -> Resources:
+        """Provide current behavior for the test.
+
+        Args:
+            config: Fixed image transformation and dimensions.
+            pixels: Decoded size, measured in pixels.
+            compressed_bytes: Compressed input size used in feasibility estimates.
+        """
         return replace(observe(config, pixels, compressed_bytes), candidates=WORKERS)
 
     monkeypatch.setattr(adaptive, "observe_resources", current)
@@ -175,6 +217,14 @@ def four_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_predominantly_unique_overflow_runs_the_explicit_fallback(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check predominantly unique overflow runs the explicit fallback.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     root = image_dataset(tmp_path / "input", 288)
     (root / "copy.jpg").write_bytes((root / "image-0000.jpg").read_bytes())
     manifest = build_manifest(root)
@@ -210,6 +260,16 @@ def test_complete_measured_gain_survives_early_stopping(
     limit: str,
     stop: str,
 ) -> None:
+    """Check complete measured gain survives early stopping.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        limit: Maximum number of items accepted or returned.
+        stop: End of the measured interval.
+    """
     four_candidates(monkeypatch)
     root = image_dataset(tmp_path / "input", 512)
     policy = (
@@ -233,6 +293,14 @@ def test_complete_measured_gain_survives_early_stopping(
 def test_bad_baseline_stops_before_testing_alternatives(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check bad baseline stops before testing alternatives.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     root = image_dataset(tmp_path / "input", 512)
     measure = adaptive._measure
 
@@ -243,6 +311,18 @@ def test_bad_baseline_stops_before_testing_alternatives(
         workers: int,
         cancelled: Callable[[], bool],
     ) -> tuple[ExecutionResult, float, Telemetry]:
+        """Provide constant behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            workers: Requested process count.
+            cancelled: Cooperative stop callback. A true result requests cancellation.
+
+        Returns:
+            Execution result, elapsed wall time in seconds, and sampled resources.
+        """
         result, seconds, resources = measure(
             manifest, directory, config, workers, cancelled
         )
@@ -270,6 +350,14 @@ def test_bad_baseline_stops_before_testing_alternatives(
 def test_rss_uses_current_memory_budget_after_headroom_declines(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check RSS uses current memory budget after headroom declines.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     root = image_dataset(tmp_path / "input", 512)
     observe = adaptive.observe_resources
     calls = 0
@@ -277,6 +365,13 @@ def test_rss_uses_current_memory_budget_after_headroom_declines(
     def declining(
         config: TransformConfig, pixels: int, compressed_bytes: int
     ) -> Resources:
+        """Provide declining behavior for the test.
+
+        Args:
+            config: Fixed image transformation and dimensions.
+            pixels: Decoded size, measured in pixels.
+            compressed_bytes: Compressed input size used in feasibility estimates.
+        """
         nonlocal calls
         calls += 1
         current = observe(config, pixels, compressed_bytes)
@@ -302,7 +397,12 @@ def test_rss_uses_current_memory_budget_after_headroom_declines(
 
 
 def resign(directory: Path, report: dict[str, object]) -> None:
-    """Keep the footer valid so corrupt field tests exercise semantic validation."""
+    """Keep the footer valid so corrupt field tests exercise semantic validation.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        report: Report supplied by the current test fixture.
+    """
     (directory / "adaptive.json").write_bytes(encode(report))
     path = directory / "timing.json"
     timing = json.loads(path.read_text())
@@ -317,6 +417,14 @@ def resign(directory: Path, report: dict[str, object]) -> None:
 def test_progressive_receipts_reject_semantic_corruption_even_with_valid_hash(
     tmp_path: Path, controlled: Clock, corruption: str
 ) -> None:
+    """Check progressive receipts reject semantic corruption even with valid hash.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        corruption: Corruption supplied by the current test fixture.
+    """
     root = image_dataset(tmp_path / "input", 512 if corruption == "order" else 3)
     directory = tmp_path / "output"
     run_adaptive(
@@ -350,6 +458,15 @@ def test_progressive_receipts_reject_semantic_corruption_even_with_valid_hash(
 def test_legacy_schemas_remain_inspectable(
     tmp_path: Path, controlled: Clock, version: int
 ) -> None:
+    """Check legacy schemas remain inspectable.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        version: Supported schema version that determines the accepted evidence
+            fields.
+    """
     root = image_dataset(tmp_path / "input", 3)
     directory = tmp_path / "output"
     run_adaptive(root, directory, TransformConfig(2, 2))
@@ -380,6 +497,12 @@ def test_legacy_schemas_remain_inspectable(
 def test_child_interrupt_during_calibration_is_failure_without_full_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check child interrupt during calibration is failure without full retry.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     root = image_dataset(tmp_path / "input", 512)
     monkeypatch.setattr(operational, "process_image", interrupt_in_worker)
     result = run_adaptive(
@@ -397,6 +520,7 @@ def test_child_interrupt_during_calibration_is_failure_without_full_retry(
 
 
 def test_unmeasured_interior_can_be_faster_than_the_observed_extreme() -> None:
+    """Check unmeasured interior can be faster than the observed extreme."""
     policy = CalibrationPolicy()
     evidence = tuple(
         replace(t, seconds=0.25 + 0.2 * t.sample_count) if t.workers == 8 else t
@@ -414,11 +538,25 @@ def test_unmeasured_interior_can_be_faster_than_the_observed_extreme() -> None:
 def test_fractional_cap_cannot_strand_a_valid_baseline_without_a_comparison(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check fractional cap cannot strand a valid baseline without a comparison.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     four_candidates(monkeypatch)
     root = image_dataset(tmp_path / "input", 512)
     profile = adaptive.profile_adaptive_images
 
     def costly_profile(manifest: DatasetManifest, stopped: Callable[[], bool]):
+        """Provide costly profile behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            stopped: Callback reporting whether trial admission should stop.
+        """
         result = profile(manifest, stopped)
         controlled.now += 10
         return result
@@ -440,6 +578,7 @@ def test_fractional_cap_cannot_strand_a_valid_baseline_without_a_comparison(
 
 
 def test_cancelled_last_trial_cannot_mask_an_earlier_supported_policy() -> None:
+    """Check cancelled last trial cannot mask an earlier supported policy."""
     policy = CalibrationPolicy()
     valid = tuple(t for t in trials(policy) if t.workers in (1, 8))
     interrupted = [t for t in trials(policy) if t.workers == 4]
@@ -461,6 +600,7 @@ def test_cancelled_last_trial_cannot_mask_an_earlier_supported_policy() -> None:
 
 
 def test_cancelled_baseline_cannot_support_automatic_selection() -> None:
+    """Check cancelled baseline cannot support automatic selection."""
     policy = CalibrationPolicy()
     evidence = tuple(
         replace(t, state="CANCELLED")

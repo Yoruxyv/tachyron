@@ -18,6 +18,13 @@ from tachyron.workers import WorkerExecutionError
 def test_cli_workers_are_opt_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check CLI workers are opt in.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     with Image.new("RGB", (2, 2), "red") as image:
@@ -32,6 +39,13 @@ def test_cli_workers_are_opt_in(
 def test_cli_pool_failure_is_sanitized(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check CLI pool failure is sanitized.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     with Image.new("RGB", (2, 2), "red") as image:
@@ -60,6 +74,15 @@ def test_cli_counts_success_partial_and_total_failure(
     invalid: int,
     status: int,
 ) -> None:
+    """Check CLI counts success partial and total failure.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+        valid: Valid supplied by the current test fixture.
+        invalid: Invalid supplied by the current test fixture.
+        status: HTTP response status or code expected by the caller.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     for index in range(valid):
@@ -87,6 +110,12 @@ def test_cli_counts_success_partial_and_total_failure(
 def test_cli_validation_has_no_output_side_effects(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check CLI validation has no output side effects.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     output = tmp_path / "run"
     assert main([str(tmp_path / "missing"), "--output", str(output)]) == 2
     captured = capsys.readouterr()
@@ -96,6 +125,11 @@ def test_cli_validation_has_no_output_side_effects(
 
 
 def test_module_invocation_and_bad_arguments(tmp_path: Path) -> None:
+    """Check module invocation and bad arguments.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     result = subprocess.run(  # noqa: S603 -- Fixed installed module, argument list, no shell.
         [
             sys.executable,
@@ -121,6 +155,13 @@ def test_module_invocation_and_bad_arguments(tmp_path: Path) -> None:
 def test_cli_interrupt_has_explicit_exit_and_no_traceback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check CLI interrupt has explicit exit and no traceback.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     monkeypatch.setattr(cli, "build_manifest", Mock(side_effect=KeyboardInterrupt))
     assert main([str(tmp_path), "--output", str(tmp_path / "run")]) == 130
     assert "interrupted" in capsys.readouterr().err
@@ -137,6 +178,16 @@ def test_cli_output_failure_keeps_report_and_returns_status(
     failure: type[BaseException],
     expected: int,
 ) -> None:
+    """Check CLI output failure keeps report and returns status.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+        expected: Expected identity or comparison value for validation.
+    """
     dataset = tmp_path / "input"
     dataset.mkdir()
     with Image.new("RGB", (2, 2), "red") as image:

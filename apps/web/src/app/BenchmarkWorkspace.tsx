@@ -24,6 +24,7 @@ import {
 } from '@/features/operations/OperationControls';
 import { useOperationalExecution } from '@/features/operations/useOperationalExecution';
 
+/** Feature state and handlers shared by the workspace views. */
 interface Props {
   readonly importAction?: ReactNode;
   readonly importing?: boolean;
@@ -48,6 +49,26 @@ interface Props {
 /**
  * Compose view content without owning requests or persistent selection.
  * App keeps lifecycle hooks and worker inspection mounted across navigation.
+ * @param props - Inputs for this view or operation.
+ * @param props.view - Current workspace destination selected by routing.
+ * @param props.workerResults - Whether the route opens the full worker result view.
+ * @param props.comparisonId - Identifier of the experiment selected by the URL.
+ * @param props.navigate - Callback that changes the current workspace route.
+ * @param props.datasets - Currently available registered datasets.
+ * @param props.datasetError - Safe message from the current dataset catalog request.
+ * @param props.retryDatasets - Action that reloads the current registered dataset catalog.
+ * @param props.execution - Benchmark request state and actions owned by the job hook.
+ * @param props.active - Whether a benchmark still owns the workspace configuration.
+ * @param props.history - Retained benchmark history state and its navigation actions.
+ * @param props.selected - Current selection held by the owning feature.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @param props.datasetId - Identifier of the registered dataset.
+ * @param props.selectDataset - Callback that changes the selected registered dataset.
+ * @param props.health - Current API health observations and their freshness.
+ * @param props.jobVerified - Whether the current job response is verified against recent connectivity evidence.
+ * @param props.importAction - UI action that opens the dataset import workflow.
+ * @param props.importing - Whether a dataset import currently owns the workflow.
+ * @returns The rendered view for the current inputs.
  */
 export default function BenchmarkWorkspace({
   view,
@@ -86,6 +107,12 @@ export default function BenchmarkWorkspace({
     execution.coolingDown ||
     importing ||
     (view === 'experiments' && (operations.sending || operations.running));
+  /**
+   * Populate Reuse controls and move focus to configuration for operator review.
+   *
+   * @param source - Identifier of the selected calibration.
+   * @param dataset - Registered dataset identifier associated with that calibration.
+   */
   function reuseSelection(source: string, dataset: string) {
     setCalibrationId(source);
     selectDataset(dataset);

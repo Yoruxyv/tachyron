@@ -18,7 +18,14 @@ from tachyron.processing.models import (
 
 
 def reject_link(info: os.stat_result) -> None:
-    """Reject symlinks and Windows reparse points, including directory junctions."""
+    """Reject symlinks and Windows reparse points, including directory junctions.
+
+    Args:
+        info: Filesystem metadata used to detect links or reparse points.
+
+    Raises:
+        ProcessingError: Dataset and output links are not allowed.
+    """
     if (
         stat.S_ISLNK(info.st_mode)
         or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -29,7 +36,14 @@ def reject_link(info: os.stat_result) -> None:
 
 
 def dataset_root(path: Path) -> Path:
-    """Resolve an explicitly selected root, rejecting links and non-directories."""
+    """Resolve an explicitly selected root, rejecting links and non-directories.
+
+    Args:
+        path: Path supplied to the filesystem check or reader.
+
+    Raises:
+        ProcessingError: Dataset root must be a directory.
+    """
     reject_link(path.lstat())
     root = path.resolve(strict=True)
     if not root.is_dir():
@@ -38,7 +52,15 @@ def dataset_root(path: Path) -> Path:
 
 
 def validate_relative(name: str) -> tuple[str, ...]:
-    """Validate a manifest name using the same portable policy on every OS."""
+    """Validate a manifest name using the same portable policy on every OS.
+
+    Args:
+        name: Filename or key used at this boundary.
+
+    Raises:
+        ProcessingError: Manifest paths must be valid UTF-8. Manifest path is not a
+            safe relative path.
+    """
     try:
         name.encode("utf-8")
     except UnicodeEncodeError as error:
@@ -123,7 +145,11 @@ def read_input(root: Path, name: str, limits: ResourceLimits) -> bytes:
 
 
 def manifest_digest(entries: tuple[ManifestEntry, ...]) -> str:
-    """Hash ordered path, byte-size, and content identities independently of root."""
+    """Hash ordered path, byte-size, and content identities independently of root.
+
+    Args:
+        entries: Manifest entries in their retained order.
+    """
     encoded = json.dumps(
         [asdict(entry) for entry in entries], sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
@@ -131,6 +157,18 @@ def manifest_digest(entries: tuple[ManifestEntry, ...]) -> str:
 
 
 def _discover(root: Path, limits: ResourceLimits) -> list[str]:
+    """Discover regular entries within resource bounds and return stable relative-path
+    ordering.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        limits: Resource policy applied to the workload.
+
+    Raises:
+        ProcessingError: Dataset entry limit exceeded. Dataset depth limit exceeded.
+            Dataset contains a non-regular file. Dataset file or byte limit
+            exceeded.
+    """
     pending = [(root, 0)]
     names: list[str] = []
     entries = total_bytes = 0
@@ -210,7 +248,15 @@ def build_manifest(
 
 
 def validate_manifest(manifest: DatasetManifest) -> None:
-    """Reject forged or inconsistent manifests before creating a run directory."""
+    """Reject forged or inconsistent manifests before creating a run directory.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+
+    Raises:
+        ProcessingError: Manifest file or byte limit exceeded. Manifest identity or
+            order is invalid. Manifest input byte limit exceeded.
+    """
     entries = manifest.entries
     if (
         not entries

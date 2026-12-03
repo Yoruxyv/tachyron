@@ -23,7 +23,11 @@ Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
 def stamp() -> str:
-    """Return a portable UTC lifecycle timestamp."""
+    """Return a portable UTC lifecycle timestamp.
+
+    Returns:
+        UTC timestamp formatted as ISO 8601.
+    """
     return datetime.now(UTC).isoformat()
 
 
@@ -31,6 +35,13 @@ class DatasetImportError(ValueError):
     """A stable public code; decoder and operating-system details stay private."""
 
     def __init__(self, code: str, status: int = 422, index: int | None = None) -> None:
+        """Create a sanitized import failure with its HTTP status and optional file index.
+
+        Args:
+            code: Machine-readable classification exposed by this result.
+            status: HTTP response status or code expected by the caller.
+            index: Zero-based position within the manifest or retained sequence.
+        """
         super().__init__(code)
         self.code = code
         self.status = status
@@ -76,7 +87,11 @@ class Selection(Document):
 
     @model_validator(mode="after")
     def consistent(self) -> "Selection":
-        """Require explicit subset intent when exclusions are declared."""
+        """Require explicit subset intent when exclusions are declared.
+
+        Raises:
+            ValueError: Inconsistent selection.
+        """
         if (self.mode == "whole-folder") != (self.excluded_count == 0):
             raise ValueError("Inconsistent selection")
         return self
@@ -93,7 +108,14 @@ class Metadata(Document):
     )
 
     def check(self, limits: ImportLimits) -> None:
-        """Reject excessive or ambiguous trees before writing any file."""
+        """Reject excessive or ambiguous trees before writing any file.
+
+        Args:
+            limits: Resource policy applied to the workload.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         if any(unicodedata.category(c).startswith("C") for c in self.display_name):
             raise DatasetImportError("invalid_request")
         if (
@@ -113,7 +135,16 @@ class Metadata(Document):
 def _register_path(
     nodes: dict[str, tuple[str, bool]], relative_path: str, index: int
 ) -> None:
-    """Reject file/directory and portable-name collisions across every prefix."""
+    """Reject file/directory and portable-name collisions across every prefix.
+
+    Args:
+        nodes: Scanned paths and their stored identity or directory markers.
+        relative_path: Manifest-relative input path.
+        index: Zero-based position within the manifest or retained sequence.
+
+    Raises:
+        DatasetImportError: The operation cannot proceed under the above contract.
+    """
     parts = portable_parts(relative_path)
     if len(parts) - 1 > DEFAULT_LIMITS.max_depth:
         raise DatasetImportError("invalid_path", index=index)
@@ -128,7 +159,14 @@ def _register_path(
 
 
 def portable_parts(name: str) -> tuple[str, ...]:
-    """Preserve accepted names while rejecting Windows/Unicode ambiguities."""
+    """Preserve accepted names while rejecting Windows/Unicode ambiguities.
+
+    Args:
+        name: Filename or key used at this boundary.
+
+    Raises:
+        DatasetImportError: The operation cannot proceed under the above contract.
+    """
     try:
         parts = validate_relative(name)
     except ProcessingError as error:
@@ -174,7 +212,14 @@ class Operation(Document):
 
 
 def unique_json(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """Reject duplicate JSON members rather than accepting parser-dependent values."""
+    """Reject duplicate JSON members rather than accepting parser-dependent values.
+
+    Args:
+        pairs: Ordered JSON member pairs before duplicate-key validation.
+
+    Raises:
+        DatasetImportError: The operation cannot proceed under the above contract.
+    """
     result: dict[str, object] = {}
     for key, value in pairs:
         if key in result:
@@ -184,7 +229,12 @@ def unique_json(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def metadata_document(data: bytes, limits: ImportLimits) -> Metadata:
-    """Decode strict UTF-8 and reject duplicate fields before typed validation."""
+    """Decode strict UTF-8 and reject duplicate fields before typed validation.
+
+    Args:
+        data: Bytes or decoded fields being consumed at this boundary.
+        limits: Resource policy applied to the workload.
+    """
     json.loads(data.decode("utf-8"), object_pairs_hook=unique_json)
     metadata = Metadata.model_validate_json(data)
     metadata.check(limits)

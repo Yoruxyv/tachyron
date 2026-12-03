@@ -15,6 +15,12 @@ from tachyron.processing import TransformConfig
 def test_cli_diagnoses_legacy_receipt_and_exclusively_writes_json(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check CLI diagnoses legacy receipt and exclusively writes JSON.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     dataset = tmp_path / "private-dataset"
     dataset.mkdir()
     (dataset / "api-key-secret.png").write_bytes(b"not an image")

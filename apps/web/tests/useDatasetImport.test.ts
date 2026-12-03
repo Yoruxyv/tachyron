@@ -8,6 +8,11 @@ import { dataset } from './fixtures';
 import { imageFile } from './importFixtures';
 
 const id = '12345678-1234-4234-8234-123456789abc';
+/**
+ * Build the import receipt returned to the hook in this scenario.
+ *
+ * @param state - Current tracked lifecycle or feature state.
+ */
 function receipt(state: ImportOperation['state']): ImportOperation {
   return {
     operation_id: id,
@@ -18,11 +23,14 @@ function receipt(state: ImportOperation['state']): ImportOperation {
     error_code: null,
   };
 }
+/** Create a folder input File with metadata expected by the import tests. */
 function selectedFile() {
   return imageFile('a.png');
 }
+/** Test double for the attempt-owned folder hashing worker. */
 class PreparationWorker {
   static readonly instances: PreparationWorker[] = [];
+  /** Return the currently created worker fixture for test assertions. */
   static get current() {
     return this.instances.at(-1);
   }
@@ -30,9 +38,11 @@ class PreparationWorker {
   onerror: (() => void) | null = null;
   postMessage = vi.fn();
   terminate = vi.fn();
+  /** Capture the created worker fixture for the current test. */
   constructor() {
     PreparationWorker.instances.push(this);
   }
+  /** Deliver the successful preparation message to the registered handler. */
   complete() {
     this.onmessage?.(
       new MessageEvent('message', {
@@ -194,6 +204,7 @@ it('releases preparation state if the browser cannot construct its worker', asyn
   vi.stubGlobal(
     'Worker',
     class {
+      /** Capture the created worker fixture for the current test. */
       constructor() {
         throw new DOMException('Blocked by browser', 'SecurityError');
       }
@@ -253,6 +264,7 @@ it('cleans up a worker when posting selected files fails', async () => {
   vi.stubGlobal(
     'Worker',
     class extends PreparationWorker {
+      /** Capture the created worker fixture for the current test. */
       constructor() {
         super();
         this.postMessage.mockImplementation(() => {

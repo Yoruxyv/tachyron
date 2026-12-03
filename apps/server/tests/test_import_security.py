@@ -19,6 +19,11 @@ from tests.test_dataset_imports import payload, png, settings
 
 
 def test_import_identity_cannot_shadow_an_environment_dataset(tmp_path: Path) -> None:
+    """Check import identity cannot shadow an environment dataset.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     body, headers, identifier = payload({"imported.png": png()})
     dataset_id = "import-" + identifier.replace("-", "")
     source = tmp_path / "environment"
@@ -50,6 +55,15 @@ def test_import_identity_cannot_shadow_an_environment_dataset(tmp_path: Path) ->
 def test_storage_overlap_fails_before_creating_any_store(
     tmp_path: Path, history: str, managed: str, source: str, message: str
 ) -> None:
+    """Check storage overlap fails before creating any store.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        history: History supplied by the current test fixture.
+        managed: Managed supplied by the current test fixture.
+        source: Directory containing the source calibration and its linked receipts.
+        message: Public diagnostic text for the error.
+    """
     configuration = replace(
         settings(tmp_path),
         data_dir=tmp_path / history,
@@ -65,6 +79,11 @@ def test_storage_overlap_fails_before_creating_any_store(
     "name", ["NUL .png", "con .jpg", "COM1 .jpeg", "nested/LPT9 .png"]
 )
 def test_space_padded_windows_device_names_are_rejected(name: str) -> None:
+    """Check space padded windows device names are rejected.
+
+    Args:
+        name: Filename or key used at this boundary.
+    """
     with pytest.raises(DatasetImportError, match="invalid_path"):
         portable_parts(name)
 
@@ -85,6 +104,12 @@ def test_space_padded_windows_device_names_are_rejected(name: str) -> None:
 def test_invalid_host_cannot_bypass_mutation_protection(
     tmp_path: Path, host: str
 ) -> None:
+    """Check invalid host cannot bypass mutation protection.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        host: Host supplied by the current test fixture.
+    """
     with TestClient(
         create_app(settings(tmp_path)), base_url="http://127.0.0.1"
     ) as client:
@@ -105,6 +130,12 @@ def test_invalid_host_cannot_bypass_mutation_protection(
 def test_browser_mutations_reject_unsafe_requests(
     tmp_path: Path, headers: dict[str, str]
 ) -> None:
+    """Check browser mutations reject unsafe requests.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        headers: Headers supplied by the current test fixture.
+    """
     with TestClient(
         create_app(settings(tmp_path)), base_url="http://127.0.0.1"
     ) as client:
@@ -120,6 +151,12 @@ def test_browser_mutations_reject_unsafe_requests(
 def test_native_and_approved_browser_clients_remain_compatible(
     tmp_path: Path, origin: str | None
 ) -> None:
+    """Check native and approved browser clients remain compatible.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        origin: Source of the observation within the controller or worker.
+    """
     headers = {"X-Tachyron-Request": "1"}
     if origin is not None:
         headers["Origin"] = origin
@@ -137,6 +174,12 @@ def test_native_and_approved_browser_clients_remain_compatible(
 def test_capacity_rejections_preserve_existing_datasets_and_history(
     tmp_path: Path, quota: str
 ) -> None:
+    """Check capacity rejections preserve existing datasets and history.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        quota: Quota supplied by the current test fixture.
+    """
     limits = {quota: 1 if quota == "registrations" else len(png())}
     body, headers, identifier = payload({"a.png": png()})
     with TestClient(
@@ -168,6 +211,11 @@ def test_capacity_rejections_preserve_existing_datasets_and_history(
 def test_headroom_allows_ready_at_page_cap_and_later_full_catalog_is_readable(
     tmp_path: Path,
 ) -> None:
+    """Check headroom allows ready at page cap and later full catalog is readable.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     body, headers, identifier = payload({"a.png": png()})
     root = tmp_path / "managed"
     catalog = Catalog(root, ImportLimits())
@@ -197,6 +245,11 @@ def test_headroom_allows_ready_at_page_cap_and_later_full_catalog_is_readable(
 
 
 def test_cleanup_never_deletes_an_unknown_or_active_namespace(tmp_path: Path) -> None:
+    """Check cleanup never deletes an unknown or active namespace.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     catalog = Catalog(tmp_path / "managed", ImportLimits())
     identifier = str(uuid4())
     catalog.create(identifier, "0" * 64)
@@ -216,6 +269,11 @@ def test_cleanup_never_deletes_an_unknown_or_active_namespace(tmp_path: Path) ->
 
 
 def test_symlinked_managed_root_is_rejected_before_resolution(tmp_path: Path) -> None:
+    """Check symlinked managed root is rejected before resolution.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     actual = tmp_path / "actual"
     actual.mkdir()
     link = tmp_path / "link"
@@ -232,6 +290,11 @@ def test_symlinked_managed_root_is_rejected_before_resolution(tmp_path: Path) ->
 def test_corrupt_managed_manifest_never_refreshes_workload_identity(
     tmp_path: Path,
 ) -> None:
+    """Check corrupt managed manifest never refreshes workload identity.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     body, headers, _ = payload({"a.png": png()})
     with TestClient(
         create_app(settings(tmp_path)), base_url="http://127.0.0.1"

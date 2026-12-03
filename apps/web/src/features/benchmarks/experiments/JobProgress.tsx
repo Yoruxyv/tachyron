@@ -2,6 +2,20 @@ import { isTerminal, type Job } from '@/api/contracts';
 
 import { timestamp } from '@/lib/format';
 
+/**
+ * Render current benchmark progress and cancellation controls from job state.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.job - Verified benchmark job, when the caller has one.
+ * @param props.busy - Whether the owning feature is currently performing an action.
+ * @param props.cancel - Action that requests cancellation through the owning feature.
+ * @param props.verified - Whether the evidence came from a successful validated response.
+ * @param props.recovering - Whether the feature is reconciling saved request or operation state.
+ * @param props.pending - Submission awaiting confirmation or the next recovery action.
+ * @param props.error - Caught request, validation, or rendering failure.
+ * @param props.retryStatus - Action that checks current request or connection status again.
+ * @returns The rendered view for the current inputs.
+ */
 export default function JobProgress({
   job,
   busy,
@@ -107,6 +121,16 @@ export default function JobProgress({
   );
 }
 
+/**
+ * Render the experiment state when no verified active job is displayed.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.recovering - Whether the feature is reconciling saved request or operation state.
+ * @param props.pending - Submission awaiting confirmation or the next recovery action.
+ * @param props.error - Caught request, validation, or rendering failure.
+ * @param props.retryStatus - Action that checks current request or connection status again.
+ * @returns The rendered view for the current inputs.
+ */
 function InactiveExperiment({
   recovering,
   pending,
@@ -159,6 +183,14 @@ function InactiveExperiment({
   );
 }
 
+/**
+ * Show a request error and available recovery action.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.error - Caught request, validation, or rendering failure.
+ * @param props.retryStatus - Action that checks current request or connection status again.
+ * @returns The rendered view for the current inputs.
+ */
 function JobRequestError({
   error,
   retryStatus,

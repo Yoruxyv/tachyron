@@ -43,6 +43,13 @@ class CalibrationReuseError(ValueError):
     """An explicit reuse request cannot safely use the referenced evidence."""
 
     def __init__(self, code: CalibrationErrorCode, message: str) -> None:
+        """Initialize a public calibration error with its stable classification and safe
+        message.
+
+        Args:
+            code: Machine-readable classification exposed by this result.
+            message: Public diagnostic text for the error.
+        """
         super().__init__(message)
         self.code = code
 
@@ -52,6 +59,22 @@ def _load_reusable_calibration(
     manifest: DatasetManifest,
     expected_id: str | None,
 ) -> CalibrationReuse:
+    """Validate a completed adaptive report and its linked execution evidence for
+    reuse.
+
+    Args:
+        source: Directory containing the source calibration and its linked receipts.
+        manifest: Frozen ordered input entries and their resource limits.
+        expected_id: Required owner identifier, when supplied.
+
+    Returns:
+        Validated choice and provenance linking the source calibration.
+
+    Raises:
+        CalibrationReuseError: No adaptive receipt is available for this source. The
+            adaptive receipt source cannot be read safely. The adaptive receipt or
+            its linked execution evidence is invalid.
+    """
     try:
         source = dataset_root(source)
         (source / ADAPTIVE_ADMISSION_FILENAME).lstat()
@@ -130,6 +153,25 @@ def _run_reused_manifest(
     telemetry: bool = False,
     live: LiveTelemetry | None = None,
 ) -> ExecutionResult:
+    """Recheck runtime identity and worker feasibility before applying the recorded
+    selection.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        output: Destination under the caller's output namespace.
+        source: Directory containing the source calibration and its linked receipts.
+        expected_id: Required owner identifier, when supplied.
+        cancelled: Cooperative stop callback. A true result requests cancellation.
+        telemetry: Whether to retain observation evidence for this execution.
+        live: Optional live telemetry owner for the active operation.
+
+    Returns:
+        Known outcomes in manifest order and the observed execution state.
+
+    Raises:
+        CalibrationReuseError: The calibrated machine or runtime has changed. The
+            selected worker count is no longer feasible.
+    """
     evidence = _load_reusable_calibration(source, manifest, expected_id)
     # Receipts cannot lower the memory estimate. Every image still passes the
     # active limits in the worker, so use the active worst-case decoded size.
@@ -172,7 +214,19 @@ def run_reusing_calibration(
     cancelled: Callable[[], bool] | None = None,
     telemetry: bool = False,
 ) -> ExecutionResult:
-    """Revalidate a local dataset and run the measured fixed policy under one lock."""
+    """Revalidate a local dataset and run the measured fixed policy under one lock.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        output: Destination under the caller's output namespace.
+        source: Directory containing the source calibration and its linked receipts.
+        limits: Resource policy applied to the workload.
+        cancelled: Cooperative stop callback. A true result requests cancellation.
+        telemetry: Whether to retain observation evidence for this execution.
+
+    Returns:
+        Known outcomes in manifest order and the observed execution state.
+    """
     validate_limits(limits)
     with experiment_lock():
         return _run_reused_manifest(

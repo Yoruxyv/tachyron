@@ -11,6 +11,16 @@ import type { useApiHealth } from './hooks/useApiHealth';
 const startCommand =
   'uv run --locked --project apps/server uvicorn tachyron.api:app --host 127.0.0.1 --port 8000';
 
+/**
+ * Show local recovery instructions in an accessible dialog.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.health - Current API health observations and their freshness.
+ * @param props.connection - Status of the active request or monitor connection.
+ * @param props.onClose - Callback that dismisses the containing view.
+ * @param props.restoreFocus - Callback or element used to restore focus after dismissal.
+ * @returns The rendered view for the current inputs.
+ */
 export default function ConnectionTroubleshooting({
   health,
   connection,
@@ -50,6 +60,7 @@ export default function ConnectionTroubleshooting({
     };
   }, [restoreFocus]);
 
+  /** Copy the local recovery command and update feedback for the user. */
   async function copyCommand() {
     if (copying.current) return;
     copying.current = true;
@@ -64,6 +75,11 @@ export default function ConnectionTroubleshooting({
     }
   }
 
+  /**
+   * Keep focus within the current troubleshooting dialog.
+   *
+   * @param event - Lifecycle observation or browser event being handled.
+   */
   function containFocus(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.key !== 'Tab') return;
     const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>(

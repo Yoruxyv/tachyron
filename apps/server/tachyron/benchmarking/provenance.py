@@ -29,6 +29,12 @@ def source_hash() -> str:
 
 
 def _git_identity() -> tuple[str | None, bool | None]:
+    """Read commit and dirty state only when Git can identify the loaded source
+    checkout.
+
+    Returns:
+        Commit and dirty flag, or two None values when unavailable.
+    """
     package = Path(__file__).resolve().parents[1]
     root = package.parents[2]
     git = shutil.which("git")
@@ -68,7 +74,11 @@ def _git_identity() -> tuple[str | None, bool | None]:
 
 
 def capture_environment() -> Environment:
-    """Record obtainable hardware/runtime facts without inventing unavailable data."""
+    """Record obtainable hardware/runtime facts without inventing unavailable data.
+
+    Returns:
+        Recorded host and runtime identity. Unavailable facts remain None.
+    """
     try:
         memory = psutil.virtual_memory()
         total_memory, available_memory = (

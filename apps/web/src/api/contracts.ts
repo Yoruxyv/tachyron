@@ -1,9 +1,12 @@
 export const workers = [1, 2, 4, 8] as const;
+/** Worker counts supported by fixed comparisons and manual execution. */
 export type WorkerCount = (typeof workers)[number];
 export const maxCustomWorkerCount = 16;
 export const maxCustomConfigurations = 10;
+/** Backend benchmark lifecycle states transported to the dashboard. */
 export type JobState =
   'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
+/** Benchmark submission options, including the requested pool sizes and optional sequential baseline. */
 export interface RunRequest {
   dataset_id: string;
   operation: 'resize-grayscale-v1';
@@ -16,6 +19,7 @@ export interface RunRequest {
   worker_counts?: readonly number[];
   include_sequential?: boolean;
 }
+/** Registered dataset metadata or an entry carrying a discovery error. */
 export interface Dataset {
   display_name?: string | null;
   source?: string;
@@ -27,6 +31,7 @@ export interface Dataset {
   manifest_sha256: string | null;
   error_code: string | null;
 }
+/** Durable benchmark state with acknowledged work counts and a stable identifier. */
 export interface Job {
   id: string;
   request: RunRequest;
@@ -44,6 +49,7 @@ export interface Job {
   unknown_batches: number;
   error_code: string | null;
 }
+/** Measured batch duration distribution with unavailable values represented explicitly. */
 export interface Distribution {
   count: number;
   mean: number | null;
@@ -52,6 +58,7 @@ export interface Distribution {
   maximum: number | null;
   sample_stddev: number | null;
 }
+/** Server-computed summary for one execution configuration. */
 export interface WorkerSummary {
   workers: number;
   measured_count: number;
@@ -65,6 +72,7 @@ export interface WorkerSummary {
   cpu_runs_available: number;
   memory_runs_available: number;
 }
+/** Run-level decoded-output coverage included in a sequential comparison. */
 export interface VerificationRecord {
   workers: number;
   repetition: number;
@@ -74,6 +82,7 @@ export interface VerificationRecord {
     unexpected_output: boolean;
   } | null;
 }
+/** Validated benchmark evidence, comparison baseline, and configuration summaries. */
 export interface Metrics {
   schema_version: 1 | 2 | 3;
   speedup_baseline?: 'sequential';
@@ -94,13 +103,21 @@ export interface Metrics {
     };
   };
 }
+/** Retained job and available summary for the history list. */
 export interface HistoryItem {
   job: Job;
   summaries: WorkerSummary[] | null;
 }
+/** Retained job and any detailed benchmark evidence. */
 export interface HistoryDetail {
   job: Job;
   result: Metrics | null;
 }
+/**
+ * Check whether the benchmark status can no longer make progress.
+ *
+ * @param state - Current tracked lifecycle or feature state.
+ * @returns Whether the job is in a terminal state.
+ */
 export const isTerminal = (state: JobState) =>
   state !== 'QUEUED' && state !== 'RUNNING';

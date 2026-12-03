@@ -9,6 +9,13 @@ const paths = {
   cpu: 'M5 5h14v14H5ZM9 1v4m6-4v4M9 19v4m6-4v4M1 9h4m-4 6h4m14-6h4m-4 6h4',
   efficiency: 'm8 12 3 3 5-6M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
 };
+/**
+ * Render the requested icon with its caller-supplied presentation attributes.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.name - Name or identifier supplied by the current caller.
+ * @returns The rendered view for the current inputs.
+ */
 export default function Icon({ name }: { readonly name: keyof typeof paths }) {
   return (
     <svg

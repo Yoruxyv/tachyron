@@ -132,7 +132,11 @@ def check_repository(root: Path) -> list[str]:
 
 
 def main() -> int:
-    """Run read-only quality checks, failing closed on discovery/read errors."""
+    """Run read-only quality checks, failing closed on discovery/read errors.
+
+    Returns:
+        Process exit status for the requested command.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         failures = check_repository(Path(__file__).resolve().parents[1])

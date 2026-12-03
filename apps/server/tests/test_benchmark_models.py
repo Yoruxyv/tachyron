@@ -65,6 +65,12 @@ from tests.benchmark_helpers import example_experiment
 def test_environment_rejects_invalid_provenance_in_original_order(
     changes: dict[str, object], message: str
 ) -> None:
+    """Check environment rejects invalid provenance in original order.
+
+    Args:
+        changes: Changes supplied by the current test fixture.
+        message: Public diagnostic text for the error.
+    """
     with pytest.raises(BenchmarkError) as caught:
         replace(example_experiment().context.environment, **changes)
     assert str(caught.value) == message
@@ -83,6 +89,11 @@ def test_environment_rejects_invalid_provenance_in_original_order(
 def test_environment_preserves_supported_optional_and_boundary_values(
     changes: dict[str, object],
 ) -> None:
+    """Check environment preserves supported optional and boundary values.
+
+    Args:
+        changes: Changes supplied by the current test fixture.
+    """
     result = replace(example_experiment().context.environment, **changes)
     assert all(getattr(result, key) is value for key, value in changes.items())
 
@@ -159,6 +170,13 @@ def test_environment_preserves_supported_optional_and_boundary_values(
 def test_run_record_rejects_invalid_evidence_in_original_order(
     changes: dict[str, object], error: type[ValueError], message: str
 ) -> None:
+    """Check run record rejects invalid evidence in original order.
+
+    Args:
+        changes: Changes supplied by the current test fixture.
+        error: Exception or error evidence handled at this boundary.
+        message: Public diagnostic text for the error.
+    """
     with pytest.raises(error) as caught:
         replace(example_experiment().records[0], **changes)
     assert type(caught.value) is error
@@ -189,5 +207,10 @@ def test_run_record_rejects_invalid_evidence_in_original_order(
 def test_run_record_retains_evidence_without_claiming_a_valid_comparison(
     changes: dict[str, object],
 ) -> None:
+    """Check run record retains evidence without claiming a valid comparison.
+
+    Args:
+        changes: Changes supplied by the current test fixture.
+    """
     result = replace(example_experiment().records[0], **changes)
     assert all(getattr(result, key) is value for key, value in changes.items())

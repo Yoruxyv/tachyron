@@ -39,6 +39,7 @@ Chart.register(
   Tooltip,
   Legend,
 );
+/** Validated series, chart metric, and presentation controls. */
 interface Props {
   readonly summaries: readonly WorkerSummary[];
   readonly selected: number;
@@ -47,7 +48,19 @@ interface Props {
   readonly sequentialBaseline?: boolean;
   readonly resultsHref?: string | undefined;
 }
-/** Own one Chart.js instance; destroy it before replacing its data or selection. */
+/**
+ * Own one Chart.js instance; destroy it before replacing its data or selection.
+ * @param props - Inputs for this view or operation.
+ * @param props.summaries - Server-computed measurements by configuration.
+ * @param props.selected - Current selection held by the owning feature.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @param props.kind - Allowlisted operation or event category.
+ * @param props.overview - Whether the results are rendered in the overview layout.
+ * @param props.full - Whether the current view shows all retained comparison evidence.
+ * @param props.sequentialBaseline - Whether direct sequential execution is the reported baseline.
+ * @param props.resultsHref - Link to the retained result or worker drilldown.
+ * @returns The rendered view for the current inputs.
+ */
 export function MetricChart({
   summaries,
   selected,
@@ -235,6 +248,7 @@ export function MetricChart({
         },
       },
     });
+    /** Refresh Chart.js text after the browser has resolved the application fonts. */
     const refreshFonts = () => chart.update('none');
     document.fonts?.addEventListener('loadingdone', refreshFonts);
     return () => {
@@ -276,6 +290,12 @@ export function MetricChart({
   );
 }
 
+/**
+ * Present the selected experiment charts from reported benchmark summaries.
+ *
+ * @param props - Component or hook inputs described by the parameter's shape.
+ * @returns The rendered view for the current inputs.
+ */
 export default function Charts(props: Props) {
   const definitions = props.overview
     ? chartDefinitions.slice(0, 2)

@@ -30,6 +30,7 @@ beforeEach(() => {
   );
 });
 
+/** Trigger the dashboard retry path after a controlled disconnect. */
 function reconnect() {
   vi.mocked(healthApi.getHealth).mockResolvedValue({ status: 'ok' });
   vi.mocked(api.getDatasets).mockResolvedValue([dataset]);

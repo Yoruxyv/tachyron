@@ -61,13 +61,24 @@ class RunRequest(BaseModel):
     @field_validator("worker_counts")
     @classmethod
     def order_counts(cls, value: tuple[int, ...] | None) -> tuple[int, ...] | None:
-        """Canonicalize order while preserving duplicates for rejection."""
+        """Canonicalize order while preserving duplicates for rejection.
+
+        Args:
+            value: Untrusted decoded value or candidate to validate.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+        """
         return tuple(sorted(value)) if value is not None else None
 
     # Infer the return type to retain the typed RunRequest schema for input and output.
     @model_serializer(mode="wrap")
     def _serialize(self, serialize: SerializerFunctionWrapHandler):
-        """Keep the historical request wire shape when using the fixed schedule."""
+        """Keep the historical request wire shape when using the fixed schedule.
+
+        Args:
+            serialize: Pydantic continuation that serializes the declared metrics model.
+        """
         data: dict[str, object] = serialize(self)
         if self.worker_counts is None:
             data.pop("worker_counts", None)
@@ -80,7 +91,11 @@ class RunRequest(BaseModel):
         return self
 
     def benchmark_config(self) -> BenchmarkSchedule:
-        """Return the shared core configuration without changing its defaults."""
+        """Return the shared core configuration without changing its defaults.
+
+        Returns:
+            Schedule with its versioned comparison policy.
+        """
         if self.include_sequential:
             return ParityBenchmarkConfig(
                 worker_counts=self.worker_counts or WORKERS,
@@ -103,7 +118,11 @@ class RunRequest(BaseModel):
         )
 
     def transform(self) -> TransformConfig:
-        """Return the established lossless image pipeline configuration."""
+        """Return the established lossless image pipeline configuration.
+
+        Returns:
+            Validated output dimensions and format.
+        """
         return TransformConfig(self.width, self.height)
 
 
@@ -156,6 +175,11 @@ class Metrics(BaseModel):
 
     @model_serializer(mode="wrap")
     def _serialize(self, serialize: SerializerFunctionWrapHandler):
+        """Preserve the applicable evidence fields when serializing metrics for clients.
+
+        Args:
+            serialize: Pydantic continuation that serializes the declared metrics model.
+        """
         data = serialize(self)
         if self.schema_version != 3:
             for record in data.get("experiment", {}).get("records", ()):
@@ -164,7 +188,11 @@ class Metrics(BaseModel):
 
     @model_validator(mode="after")
     def validate_evidence(self) -> "Metrics":
-        """Reject inconsistent stored contexts/statistics rather than serving them."""
+        """Reject inconsistent stored contexts/statistics rather than serving them.
+
+        Raises:
+            ValueError: Stored metrics contradict their raw evidence.
+        """
         if (
             self.schema_version != self.experiment.config.schema_version
             or (self.speedup_baseline == "sequential") != (self.schema_version == 3)
@@ -176,7 +204,11 @@ class Metrics(BaseModel):
 
     @classmethod
     def from_experiment(cls, experiment: Experiment) -> "Metrics":
-        """Preserve incomplete evidence without promoting it to a comparison."""
+        """Preserve incomplete evidence without promoting it to a comparison.
+
+        Args:
+            experiment: Comparison context, frozen plan, and retained run records.
+        """
         return cls(
             schema_version=experiment.config.schema_version,
             speedup_baseline="sequential"

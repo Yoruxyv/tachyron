@@ -46,7 +46,13 @@ class OperationRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_workers(self) -> "OperationRequest":
-        """Only fixed mode accepts a supported explicit worker cap."""
+        """Only fixed mode accepts a supported explicit worker cap.
+
+        Raises:
+            ValueError: Manual mode requires 1, 2, 4 or 8 workers. Only manual mode
+                accepts an explicit worker count. Reuse requires a calibration ID and
+                uses its recorded transform. Only reuse mode accepts a calibration ID.
+        """
         if self.mode == "manual" and self.workers not in WORKERS:
             raise ValueError("Manual mode requires 1, 2, 4 or 8 workers")
         if self.mode != "manual" and self.workers is not None:
@@ -64,7 +70,11 @@ class OperationRequest(BaseModel):
         return self
 
     def transform(self) -> TransformConfig:
-        """Use the existing image transform with validated dimensions."""
+        """Use the existing image transform with validated dimensions.
+
+        Returns:
+            Validated output dimensions and format.
+        """
         return TransformConfig(self.width, self.height)
 
 
@@ -77,7 +87,14 @@ class OperationalJob:
     telemetry: LiveTelemetry
 
     def execute(self, data_dir: Path) -> tuple[ExecutionState, str | None]:
-        """Run inside the reserved slot and reconcile the actual receipt."""
+        """Run inside the reserved slot and reconcile the actual receipt.
+
+        Args:
+            data_dir: Operator-owned application storage directory.
+
+        Returns:
+            Observed terminal state and its safe error code, if present.
+        """
         started = perf_counter()
         try:
             with experiment_lock():
@@ -98,6 +115,16 @@ class OperationalJob:
     def _execute_reuse(
         self, directory: Path, calibration_id: str
     ) -> tuple[ExecutionState, str | None]:
+        """Resolve a retained calibration and start reuse only if the current run is
+        admissible.
+
+        Args:
+            directory: Run or receipt directory associated with this operation.
+            calibration_id: Identifier of the source or in-progress calibration.
+
+        Returns:
+            Observed terminal state and its safe error code, if present.
+        """
         live = self.telemetry
         if live.cancelled():
             return "CANCELLED", None
@@ -120,6 +147,15 @@ class OperationalJob:
     def _execute_manifest(
         self, directory: Path, started: float
     ) -> tuple[ExecutionState, str | None]:
+        """Dispatch Manual or Adaptive execution and reconcile its observed terminal state.
+
+        Args:
+            directory: Run or receipt directory associated with this operation.
+            started: Monotonic workflow start used to calculate adaptive elapsed time.
+
+        Returns:
+            Observed terminal state and its safe error code, if present.
+        """
         config = self.request.transform()
         live = self.telemetry
         if self.request.workers is not None:

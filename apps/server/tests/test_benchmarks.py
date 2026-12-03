@@ -27,11 +27,18 @@ from tests.benchmark_helpers import example_experiment, make_manifest
 def test_cooperative_lock_rejects_a_second_owner_and_releases_after_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check cooperative lock rejects a second owner and releases after error.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(
         ownership.tempfile, "gettempdir", Mock(return_value=str(tmp_path))
     )
 
     def second_owner() -> None:
+        """Provide second owner behavior for the test."""
         with experiment_lock():
             pytest.fail("Concurrent owner admitted")
 
@@ -39,6 +46,11 @@ def test_cooperative_lock_rejects_a_second_owner_and_releases_after_error(
         second_owner()
 
     def fail_owner() -> None:
+        """Inject the fail owner scenario at this boundary.
+
+        Raises:
+            RuntimeError: owner failed.
+        """
         with experiment_lock():
             raise RuntimeError("owner failed")
 
@@ -51,6 +63,12 @@ def test_cooperative_lock_rejects_a_second_owner_and_releases_after_error(
 def test_runner_accounts_warmups_keeps_unknown_files_and_bounds_retained_images(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check runner accounts warmups keeps unknown files and bounds retained images.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     calls: list[int] = []
 
@@ -60,6 +78,17 @@ def test_runner_accounts_warmups_keeps_unknown_files_and_bounds_retained_images(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide execute behavior for the test.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         calls.append(workers)
         assert workload == manifest
         result = run_sequential(workload, directory, transform)
@@ -92,6 +121,12 @@ def test_runner_accounts_warmups_keeps_unknown_files_and_bounds_retained_images(
 def test_image_failure_stops_without_presenting_successful_subset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check image failure stops without presenting successful subset.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input", corrupt=True)
 
     def execute(
@@ -100,6 +135,17 @@ def test_image_failure_stops_without_presenting_successful_subset(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide execute behavior for the test.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         return run_sequential(workload, directory, transform)
 
     monkeypatch.setattr(runner, "run_parallel", execute)
@@ -122,6 +168,14 @@ def test_image_failure_stops_without_presenting_successful_subset(
 def test_catastrophic_run_is_recorded_and_original_exception_propagates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: type[BaseException]
 ) -> None:
+    """Check catastrophic run is recorded and original exception propagates.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     manifest = make_manifest(tmp_path / "input")
     original = failure("private failure detail")
     monkeypatch.setattr(runner, "run_parallel", Mock(side_effect=original))
@@ -150,6 +204,13 @@ def test_catastrophic_run_is_recorded_and_original_exception_propagates(
 def test_benchmark_directory_rejection_does_not_start_pool(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
 ) -> None:
+    """Check benchmark directory rejection does not start pool.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        target: Target supplied by the current test fixture.
+    """
     manifest = make_manifest(tmp_path / "input")
     (tmp_path / "exists").mkdir()
     execute = Mock(side_effect=AssertionError("unexpected pool"))
@@ -165,6 +226,12 @@ def test_benchmark_directory_rejection_does_not_start_pool(
 def test_real_tiny_experiment_preserves_spawn_output_parity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check real tiny experiment preserves spawn output parity.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     transform = TransformConfig(2, 2)
     sequential = run_sequential(manifest, tmp_path / "sequential", transform)
@@ -179,6 +246,17 @@ def test_real_tiny_experiment_preserves_spawn_output_parity(
         config: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide verify behavior for the test.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         result = execute(workload, directory, config, workers)
         assert {
             path.name: path.read_bytes() for path in result.output_dir.glob("*.png")
@@ -207,12 +285,19 @@ def test_real_tiny_experiment_preserves_spawn_output_parity(
 def test_lock_excludes_another_python_process_and_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check lock excludes another python process and recovers.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(
         ownership.tempfile, "gettempdir", Mock(return_value=str(tmp_path))
     )
     script = "import sys,tempfile; tempfile.tempdir=sys.argv[1]; from tachyron.benchmarking.ownership import experiment_lock; from tachyron.benchmarking.models import BenchmarkError\ntry:\n with experiment_lock(): pass\nexcept BenchmarkError: sys.exit(3)"
 
     def attempt() -> subprocess.CompletedProcess[str]:
+        """Provide attempt behavior for the test."""
         return subprocess.run(  # noqa: S603 -- Fixed Python program and generated temp path, no shell.
             [sys.executable, "-I", "-c", script, str(tmp_path)],
             capture_output=True,
@@ -229,6 +314,12 @@ def test_lock_excludes_another_python_process_and_recovers(
 def test_zero_duration_is_recorded_as_failure_not_a_successful_measurement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check zero duration is recorded as failure not a successful measurement.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     monkeypatch.setattr(runner, "perf_counter", Mock(return_value=10.0))
 
@@ -238,6 +329,17 @@ def test_zero_duration_is_recorded_as_failure_not_a_successful_measurement(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide execute behavior for the test.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         return run_sequential(workload, directory, transform)
 
     monkeypatch.setattr(runner, "run_parallel", execute)
@@ -256,6 +358,12 @@ def test_zero_duration_is_recorded_as_failure_not_a_successful_measurement(
 def test_source_change_after_processing_invalidates_comparison(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check source change after processing invalidates comparison.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     environment = example_experiment().context.environment
     monkeypatch.setattr(
@@ -276,6 +384,17 @@ def test_source_change_after_processing_invalidates_comparison(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide execute behavior for the test.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         return run_sequential(workload, directory, transform)
 
     monkeypatch.setattr(runner, "run_parallel", execute)
@@ -295,6 +414,12 @@ def test_source_change_after_processing_invalidates_comparison(
 def test_cleanup_denial_stops_without_changing_image_accounting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check cleanup denial stops without changing image accounting.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
 
     def execute(
@@ -303,6 +428,17 @@ def test_cleanup_denial_stops_without_changing_image_accounting(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide execute behavior for the test.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         return run_sequential(workload, directory, transform)
 
     monkeypatch.setattr(runner, "run_parallel", execute)
@@ -327,6 +463,12 @@ def test_cleanup_denial_stops_without_changing_image_accounting(
 def test_monitor_shutdown_error_does_not_mask_execution_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check monitor shutdown error does not mask execution failure.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     original = WorkerExecutionError("original executor failure")
     monkeypatch.setattr(runner, "run_parallel", Mock(side_effect=original))
@@ -351,6 +493,12 @@ def test_monitor_shutdown_error_does_not_mask_execution_failure(
 def test_failure_in_final_planned_run_is_still_an_image_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check failure in final planned run is still an image failure.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     calls = 0
 
@@ -360,6 +508,17 @@ def test_failure_in_final_planned_run_is_still_an_image_failure(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide execute behavior for the test.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         nonlocal calls
         calls += 1
         if calls == 8:
@@ -384,6 +543,12 @@ def test_failure_in_final_planned_run_is_still_an_image_failure(
 def test_monitor_stop_failure_retains_known_completed_counts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check monitor stop failure retains known completed counts.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
 
     def execute(
@@ -392,6 +557,17 @@ def test_monitor_stop_failure_retains_known_completed_counts(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide execute behavior for the test.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         return run_sequential(workload, directory, transform)
 
     monkeypatch.setattr(runner, "run_parallel", execute)

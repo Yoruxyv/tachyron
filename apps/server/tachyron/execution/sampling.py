@@ -45,6 +45,13 @@ def profile_images(
 
     Partial profiles are insufficient for calibration. Reads reuse the same
     filesystem protections and recheck frozen content before trusting headers.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        stopped: Callback reporting whether trial admission should stop.
+
+    Raises:
+        ProcessingError: Input changed during profiling.
     """
     if manifest.total_bytes > PROFILE_BYTES:
         return (), "profile_byte_budget"
@@ -83,6 +90,10 @@ def profile_adaptive_images(
 
     Each distinct frozen identity needs a verified header. Keep every path in
     the population and leave per-path identity checks to trials and final work.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        stopped: Callback reporting whether trial admission should stop.
     """
     if manifest.total_bytes <= PROFILE_BYTES:
         return profile_images(manifest, stopped)
@@ -111,6 +122,10 @@ def choose_sample(
 
     Sort strata by format, decoded pixels and compressed bytes. Abstain if either
     sample misses an observed format/pixel category, or exceeds the pixel budget.
+
+    Args:
+        profiles: Observed image profiles eligible for deterministic sample selection.
+        policy: Calibration settings and resource budget for this selection.
     """
     count = policy.sample_files
     if len(profiles) < 2 * count:
@@ -155,7 +170,15 @@ def choose_sample(
 def sample_manifest(
     manifest: DatasetManifest, entries: tuple[ManifestEntry, ...]
 ) -> DatasetManifest:
-    """Create a valid subset identity without copying or mutating originals."""
+    """Create a valid subset identity without copying or mutating originals.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        entries: Manifest entries in their retained order.
+
+    Returns:
+        The validated ordered manifest and its input identity.
+    """
     ordered = tuple(sorted(entries, key=lambda entry: entry.relative_path))
     return DatasetManifest(
         manifest.root, ordered, manifest_digest(ordered), manifest.limits

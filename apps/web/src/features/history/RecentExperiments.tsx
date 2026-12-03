@@ -2,6 +2,16 @@ import type { HistoryItem } from '@/api/contracts';
 
 import { metric } from '@/lib/format';
 
+/**
+ * Show the current page of retained experiments with selection actions.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.items - Available records or rows ordered for the currently displayed page.
+ * @param props.worker - Observed worker record used for identity or display.
+ * @param props.selectedId - Identifier of the currently selected record.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @returns The rendered view for the current inputs.
+ */
 export default function RecentExperiments({
   items,
   worker,

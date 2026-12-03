@@ -19,6 +19,16 @@ if sys.platform == "win32":
     def _initialize_windows_worker(
         slots: tuple[tuple[str, Semaphore], ...], initialize: Callable[[], None]
     ) -> None:
+        """Claim a private Windows job slot before running the worker initializer.
+
+        Args:
+            slots: Controller-created job names and their enrollment semaphores.
+            initialize: Worker initializer invoked only after process containment is
+                established.
+
+        Raises:
+            RuntimeError: No Windows worker containment slot is available.
+        """
         for name, available in slots:
             if available.acquire(block=False):
                 join_worker_job(name)
@@ -28,11 +38,26 @@ if sys.platform == "win32":
 else:
 
     def _watch_parent(sentinel: int) -> None:
+        """Wait for controller death and terminate the worker's own process group.
+
+        Args:
+            sentinel: Waitable spawn controller sentinel.
+        """
         wait([sentinel])
         # The live session leader keeps this process-group identity from being reused.
         os.killpg(os.getpgrp(), signal.SIGKILL)
 
     def _initialize_posix_worker(initialize: Callable[[], None]) -> None:
+        """Start a private process group and observe the spawn controller before
+        initializing the worker.
+
+        Args:
+            initialize: Worker initializer invoked only after process containment is
+                established.
+
+        Raises:
+            RuntimeError: Spawned worker has no controller sentinel.
+        """
         parent = multiprocessing.parent_process()
         if parent is None:
             raise RuntimeError("Spawned worker has no controller sentinel")
@@ -48,7 +73,16 @@ def worker_initializer(
     initialize: Callable[[], None],
     workers: int,
 ) -> Generator[Callable[[], None]]:
-    """Supply a spawn initializer. Keep this context open through pool shutdown."""
+    """Supply a spawn initializer. Keep this context open through pool shutdown.
+
+    Args:
+        initialize: Worker initializer invoked only after process containment is
+            established.
+        workers: Requested process count.
+
+    Yields:
+        Values produced by the iterator in observation order.
+    """
     if sys.platform == "win32":
         context = multiprocessing.get_context("spawn")
         with ExitStack() as jobs:

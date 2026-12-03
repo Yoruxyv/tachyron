@@ -1,3 +1,4 @@
+/** The validated liveness response used by the connection indicator. */
 export interface Health {
   readonly status: 'ok';
 }

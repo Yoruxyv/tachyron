@@ -34,10 +34,20 @@ _CONFIG = TransformConfig(2, 2)
 
 
 def _events(snapshot: dict[str, object]) -> list[dict[str, object]]:
+    """Provide events behavior for the test.
+
+    Args:
+        snapshot: Point-in-time observation or retained snapshot being checked.
+    """
     return [_object(event) for event in _array(snapshot["recent_events"])]
 
 
 def _kinds(snapshot: dict[str, object]) -> list[object]:
+    """Provide kinds behavior for the test.
+
+    Args:
+        snapshot: Point-in-time observation or retained snapshot being checked.
+    """
     return [event["type"] for event in _events(snapshot)]
 
 
@@ -48,7 +58,21 @@ def coordinated_image(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> ImageOutcome:
-    """Require two actual child participants without relying on scheduling speed."""
+    """Require two actual child participants without relying on scheduling speed.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+
+    Returns:
+        One image result, with either a published output or a safe error code.
+
+    Raises:
+        RuntimeError: Only one child participated.
+    """
     (output / f"participant-{os.getpid()}").touch()
     deadline = monotonic() + 15
     while len(list(output.glob("participant-*"))) < 2:
@@ -65,7 +89,15 @@ def abrupt_exit(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> NoReturn:
-    """Terminate the process, rather than reporting an exception via a future."""
+    """Terminate the process, rather than reporting an exception via a future.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+    """
     os._exit(23)
 
 
@@ -76,7 +108,15 @@ def exit_holding_telemetry_lock(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> NoReturn:
-    """Leave a process-shared lock owned by a killed child."""
+    """Leave a process-shared lock owned by a killed child.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+    """
     channel = worker_telemetry._child.channel
     assert channel is not None
     assert channel.lock.acquire(timeout=5)
@@ -84,6 +124,7 @@ def exit_holding_telemetry_lock(
 
 
 def test_bounded_history_and_transport_loss_are_not_accounting() -> None:
+    """Check bounded history and transport loss are not accounting."""
     collector = WorkerTelemetry("run", "digest", 8, window=3, queue_capacity=1)
     worker = _Worker(bytes(16), 1234, 12.5)
     collector.channel.send("task_started", worker, 10, index=0)
@@ -110,6 +151,7 @@ def test_bounded_history_and_transport_loss_are_not_accounting() -> None:
 
 
 def test_busy_transport_skips_observation_and_recovers_after_unlock() -> None:
+    """Check busy transport skips observation and recovers after unlock."""
     collector = WorkerTelemetry("run", "digest", 1)
     channel = collector.channel
     worker = _Worker(bytes(16), 1234, None)
@@ -142,6 +184,7 @@ def test_busy_transport_skips_observation_and_recovers_after_unlock() -> None:
 
 
 def test_child_signal_does_not_assume_submission_or_success() -> None:
+    """Check child signal does not assume submission or success."""
     collector = WorkerTelemetry("run", "digest", 2)
     collector.channel.send("task_started", _Worker(bytes(16), 1234, None), 10, index=1)
     collector.drain()
@@ -167,6 +210,12 @@ def test_cancelled_before_start_never_creates_worker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check cancelled before start never creates worker.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "inputs")
     output = tmp_path / "output"
     factory = Mock(side_effect=AssertionError("pool must never start"))
@@ -189,6 +238,11 @@ def test_cancelled_before_start_never_creates_worker(
 
 @pytest.mark.spawn
 def test_real_worker_attempts_and_telemetry_off_compatibility(tmp_path: Path) -> None:
+    """Check real worker attempts and telemetry off compatibility.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "inputs")
     before = {p.pid for p in multiprocessing.active_children()}
     output = tmp_path / "output"
@@ -235,6 +289,12 @@ def test_multiple_real_workers_and_per_image_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check multiple real workers and per image failure.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "inputs", corrupt=True)
     output = tmp_path / "output"
     monkeypatch.setattr(operational, "process_image", coordinated_image)
@@ -292,6 +352,15 @@ def test_abrupt_and_exception_failures_keep_unknown_tasks(
     exit_code: int,
     transport_lost: bool,
 ) -> None:
+    """Check abrupt and exception failures keep unknown tasks.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        operation: Operation receipt or image callable supplied by the owner.
+        exit_code: Exit code supplied by the current test fixture.
+        transport_lost: Whether to exercise the transport lost case.
+    """
     manifest = make_manifest(tmp_path / "inputs")
     output = tmp_path / "output"
     before = {p.pid for p in multiprocessing.active_children()}
@@ -339,6 +408,11 @@ def test_abrupt_and_exception_failures_keep_unknown_tasks(
 def test_artifact_validation_rejects_malformed_and_misattributed_events(
     tmp_path: Path,
 ) -> None:
+    """Check artifact validation rejects malformed and misattributed events.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "inputs")
     output = tmp_path / "output"
     run_local(manifest.root, output, _CONFIG, 1, telemetry=True)
@@ -380,6 +454,13 @@ def test_telemetry_initialization_failure_preserves_receipt(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """Check telemetry initialization failure preserves receipt.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        caplog: Pytest capture fixture for log assertions.
+    """
     manifest = make_manifest(tmp_path / "inputs")
     output = tmp_path / "output"
     monkeypatch.setattr(
@@ -400,11 +481,28 @@ def test_telemetry_publication_failure_does_not_change_terminal_receipt(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """Check telemetry publication failure does not change terminal receipt.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        caplog: Pytest capture fixture for log assertions.
+    """
     manifest = make_manifest(tmp_path / "inputs")
     output = tmp_path / "output"
     publish = runner.publish_bytes
 
     def reject_telemetry(directory: Path, name: str, data: bytes) -> None:
+        """Inject the reject telemetry scenario at this boundary.
+
+        Args:
+            directory: Run or receipt directory associated with this operation.
+            name: Filename or key used at this boundary.
+            data: Bytes or decoded fields being consumed at this boundary.
+
+        Raises:
+            OSError: private detail.
+        """
         if name == "telemetry.json":
             raise OSError("private detail")
         publish(directory, name, data)
@@ -424,6 +522,11 @@ def test_telemetry_publication_failure_does_not_change_terminal_receipt(
 def test_cancellation_after_dispatch_preserves_observed_worker_outcomes(
     tmp_path: Path,
 ) -> None:
+    """Check cancellation after dispatch preserves observed worker outcomes.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "inputs")
     content = (manifest.root / manifest.entries[0].relative_path).read_bytes()
     for index in range(10):
@@ -452,6 +555,12 @@ def test_receipt_failure_records_return_without_acknowledgement(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check receipt failure records return without acknowledgement.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "inputs")
     output = tmp_path / "output"
     publish = Mock(side_effect=OSError("private receipt failure"))
@@ -471,11 +580,25 @@ def test_unconfirmed_shutdown_cannot_publish_terminal_telemetry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check unconfirmed shutdown cannot publish terminal telemetry.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "inputs")
     output = tmp_path / "output"
     shutdown = operational._shutdown_pool
 
     def lose_confirmation(pool: operational.ProcessPoolExecutor) -> NoReturn:
+        """Inject the lose confirmation scenario at this boundary.
+
+        Args:
+            pool: Owned process executor for the current batch.
+
+        Raises:
+            OSError: lost shutdown confirmation.
+        """
         shutdown(pool)
         raise OSError("lost shutdown confirmation")
 

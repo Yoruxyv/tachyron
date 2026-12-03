@@ -3,6 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/api/benchmarks';
 import { getOperationDiagnostics } from '@/api/operations';
 
+/**
+ * Offer an explicit download of the server's shareable diagnostic summary.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.runId - Operational run identifier for admission recovery or monitoring.
+ * @returns The rendered view for the current inputs.
+ */
 export default function OperationDiagnostics({
   runId,
 }: {
@@ -13,6 +20,7 @@ export default function OperationDiagnostics({
   const [error, setError] = useState('');
   useEffect(() => () => owner.current?.abort(), []);
 
+  /** Request the shareable summary and release temporary browser download resources. */
   async function download() {
     if (owner.current) return;
     const request = new AbortController();

@@ -12,6 +12,11 @@ const options = [
   { value: 'd', label: 'Delta' },
 ];
 
+/**
+ * Render a controlled combobox for selection and accessibility assertions.
+ *
+ * @returns The rendered view for the current inputs.
+ */
 function Harness() {
   const [value, setValue] = useState('a');
   return (

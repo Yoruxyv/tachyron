@@ -80,10 +80,24 @@ class DiagnosticSummary:
 
 
 def _safe_code(value: str | None) -> str | None:
+    """Keep only an allowlisted run error code in the shareable summary.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Returns:
+        The matching text or code, or None when unavailable.
+    """
     return value if value in _RUN_CODES else None
 
 
 def _work(counts: dict[str, int], pending: int = 0) -> dict[str, int]:
+    """Project known and unknown work into the diagnostic accounting fields.
+
+    Args:
+        counts: Known outcome counts from retained evidence.
+        pending: Work for which the live report lacks a terminal outcome.
+    """
     return {
         "acknowledged": counts["succeeded"] + counts["failed"],
         "succeeded": counts["succeeded"],
@@ -97,6 +111,13 @@ def _work(counts: dict[str, int], pending: int = 0) -> dict[str, int]:
 def _failure_kinds(
     error: str | None, failed: int, image_codes: Iterable[str] = ()
 ) -> list[str]:
+    """Classify supported failure categories from observed codes and failed outcomes.
+
+    Args:
+        error: Exception or error evidence handled at this boundary.
+        failed: Number of observed failed inputs.
+        image_codes: Image-level error codes retained from acknowledged outcomes.
+    """
     kinds: list[str] = []
     if failed or error == "image_failure":
         kinds.append("image_failure")
@@ -112,6 +133,12 @@ def _failure_kinds(
 def _observed_exits(
     observations: Iterable[tuple[Scope, str, dict[str, object]]],
 ) -> list[ObservedExit]:
+    """Deduplicate observed worker exits by instance and aggregate their shareable exit
+    codes.
+
+    Args:
+        observations: Retained worker observations to inspect or aggregate.
+    """
     exits: dict[tuple[str, str], tuple[Scope, int]] = {}
     for scope, pool, worker in observations:
         instance, code = worker.get("instance_id"), worker.get("exit_code")
@@ -124,6 +151,14 @@ def _observed_exits(
 
 
 def _receipt_telemetry(directory: Path, receipt: ExecutionResult) -> TelemetryEvidence:
+    """Read retained telemetry when available and report missing, incomplete, or
+    invalid observations.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        receipt: Validated execution receipt used as the owner and accounting
+            reference.
+    """
     try:
         (directory / "telemetry.json").lstat()
     except FileNotFoundError:
@@ -169,7 +204,16 @@ _EXIT_NOTE = "Observed exit codes describe process exits and cannot establish th
 def diagnose_execution(
     directory: Path, *, controller_exited: bool = False
 ) -> DiagnosticSummary:
-    """Inspect a fixed-worker execution directory without exporting receipt identities."""
+    """Inspect a fixed-worker execution directory without exporting receipt identities.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        controller_exited: Whether the operator explicitly witnessed controller
+            termination.
+
+    Returns:
+        Shareable failure and coverage evidence.
+    """
     receipt = inspect_execution(directory)
     telemetry = _receipt_telemetry(dataset_root(directory), receipt)
     image_codes = Counter(
@@ -213,6 +257,15 @@ def diagnose_execution(
 def _event_exits(
     snapshot: LiveSnapshot,
 ) -> Iterable[tuple[Scope, str, dict[str, object]]]:
+    """Yield retained exit observations suitable for deduplication within their
+    execution scopes.
+
+    Args:
+        snapshot: Point-in-time observation or retained snapshot being checked.
+
+    Yields:
+        Scope, execution owner, and retained exit observation.
+    """
     for event in snapshot.events:
         owner = event.get("execution_id")
         if event["type"] != "worker_exited" or not isinstance(owner, str):
@@ -231,7 +284,14 @@ def _event_exits(
 
 
 def diagnose_snapshot(snapshot: LiveSnapshot) -> DiagnosticSummary:
-    """Project a current full retained suffix and latest pool into shareable evidence."""
+    """Project a current full retained suffix and latest pool into shareable evidence.
+
+    Args:
+        snapshot: Point-in-time observation or retained snapshot being checked.
+
+    Returns:
+        Shareable failure and coverage evidence.
+    """
     status: TelemetryStatus = "best_effort"
     if snapshot.pool is None:
         status = "not_started"

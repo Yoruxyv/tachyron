@@ -13,6 +13,13 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
     HTMLCanvasElement.prototype.getContext = new Proxy(
       HTMLCanvasElement.prototype.getContext,
       {
+        /**
+         * Install the test's chosen network behavior before visiting the dashboard.
+         *
+         * @param target - Target supplied by the owning caller.
+         * @param canvas - Canvas supplied by the owning caller.
+         * @param args - Args supplied by the owning caller.
+         */
         apply(target, canvas: HTMLCanvasElement, args: [string, unknown?]) {
           if (args[0] === '2d')
             canvas.dataset.contextReads = String(
@@ -82,6 +89,7 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
     await new Promise(requestAnimationFrame);
   });
   const canvases = await page.locator('canvas').elementHandles();
+  /** Capture troubleshooting state used by the browser assertions. */
   const snapshot = () =>
     page.evaluate(() => ({
       url: location.href,

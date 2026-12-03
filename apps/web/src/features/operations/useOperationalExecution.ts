@@ -14,10 +14,16 @@ import type { OperationalState } from './useOperationMonitor';
 
 const storageKey = 'tachyron.operation.v1';
 
+/** Current-tab hint distinguishing a known run ID from uncertain admission. */
 type Recovery = { mode: OperationMode; calibrationId?: string } & (
   { kind: 'accepted'; runId: string } | { kind: 'uncertain' }
 );
 
+/**
+ * Read and validate operational admission recovery from this tab.
+ *
+ * @returns The validated local recovery hint, or an empty or absent value when it cannot be read.
+ */
 function recover(): Recovery | null {
   try {
     const value: unknown = JSON.parse(
@@ -59,6 +65,11 @@ function recover(): Recovery | null {
   return null;
 }
 
+/**
+ * Persist the recovery hint on a best-effort basis.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ */
 function preserve(value: Recovery | null) {
   try {
     if (value) sessionStorage.setItem(storageKey, JSON.stringify(value));
@@ -68,6 +79,11 @@ function preserve(value: Recovery | null) {
   }
 }
 
+/**
+ * Identify refusal supported by the API contract without guessing about transport errors.
+ *
+ * @param error - Caught request, validation, or rendering failure.
+ */
 function rejection(error: unknown) {
   if (!(error instanceof ApiError)) return null;
   switch (error.status) {
@@ -92,7 +108,10 @@ function rejection(error: unknown) {
   }
 }
 
-/** Own admission across dashboard navigation and remember the accepted ID through reloads. */
+/**
+ * Own admission across dashboard navigation and remember the accepted ID through reloads.
+ * @returns Admission state, the accepted run identifier, and actions to resolve local uncertainty.
+ */
 export function useOperationalExecution() {
   const [recovery, setRecovery] = useState(recover);
   const admission = useRef(recovery);
@@ -115,12 +134,22 @@ export function useOperationalExecution() {
 
   useEffect(() => () => request.current?.abort(), []);
 
+  /**
+   * Update the synchronous owner, tab recovery hint, and React state together.
+   *
+   * @param value - Raw value or current selection supplied to this operation.
+   */
   function remember(value: Recovery | null) {
     admission.current = value;
     preserve(value);
     setRecovery(value);
   }
 
+  /**
+   * Record uncertain admission before sending the operational request.
+   *
+   * @param body - Validated request payload for this operation.
+   */
   async function start(body: OperationRequest) {
     if (
       request.current ||
@@ -164,6 +193,7 @@ export function useOperationalExecution() {
     }
   }
 
+  /** Release an unresolved local admission hint after the operator reconciles it. */
   function clearUncertainty() {
     if (!uncertain || request.current) return;
     remember(null);

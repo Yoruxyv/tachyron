@@ -34,6 +34,15 @@ class Session:
     def __init__(
         self, catalog: Catalog, identifier: str, digest: str, boundary: str
     ) -> None:
+        """Set up the parent-side import session without starting its process.
+
+        Args:
+            catalog: Managed dataset catalog that owns the import records.
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+            digest: Expected SHA-256 digest for the bytes or metadata under validation.
+            boundary: Multipart framing boundary for the admitted upload.
+        """
         self.catalog = catalog
         self.identifier = identifier
         self.cancelled = Event()
@@ -49,7 +58,11 @@ class Session:
         self.nonce = catalog.create(identifier, digest)
 
     def start(self) -> None:
-        """Start only after the coordinator has exposed this cancellable owner."""
+        """Start only after the coordinator has exposed this cancellable owner.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         if self.cancelled.is_set():
             raise DatasetImportError("import_cancelled", 409)
         context = multiprocessing.get_context("spawn")
@@ -87,7 +100,15 @@ class Session:
             raise
 
     def exchange(self, command: bytes, expected: str) -> dict[str, object]:
-        """Keep one bounded frame in flight; only validated-file progress resets time."""
+        """Keep one bounded frame in flight; only validated-file progress resets time.
+
+        Args:
+            command: Command sent to the owned helper.
+            expected: Expected identity or comparison value for validation.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         connection = self.connection
         if connection is None:
             raise DatasetImportError("worker_unavailable", 503)
@@ -118,7 +139,14 @@ class Session:
                 return raw
 
     def _record_validation(self, count: int) -> None:
-        """Only sequential acknowledgements within the workload advance validation."""
+        """Only sequential acknowledgements within the workload advance validation.
+
+        Args:
+            count: Number of inputs or observations used by the operation.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         if (
             self.metadata is None
             or count != (self.progress.validated_files or 0) + 1
@@ -130,7 +158,19 @@ class Session:
     def _accept_reply(
         self, raw: dict[str, object], expected: str, connection: Channel
     ) -> bool:
-        """Reserve metadata before authorizing writes; accept only the pending reply."""
+        """Reserve metadata before authorizing writes; accept only the pending reply.
+
+        Args:
+            raw: Decoded reply or event records to validate against the protocol.
+            expected: Expected identity or comparison value for validation.
+            connection: Import helper's framed byte transport.
+
+        Returns:
+            True when the check described above succeeds, otherwise False.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         kind = raw.get("kind")
         if kind == "failure":
             raise DatasetImportError(
@@ -160,12 +200,20 @@ class Session:
         return False
 
     def feed(self, data: bytes) -> None:
-        """Slice ASGI chunks so pipe writes and parser buffering stay bounded."""
+        """Slice ASGI chunks so pipe writes and parser buffering stay bounded.
+
+        Args:
+            data: Bytes or decoded fields being consumed at this boundary.
+        """
         for offset in range(0, len(data), CHUNK):
             self.exchange(b"data:" + data[offset : offset + CHUNK], "received")
 
     def validate(self) -> str:
-        """After complete-body receipt, validation survives client disconnection."""
+        """After complete-body receipt, validation survives client disconnection.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         with self.mutex:
             operation = self.catalog.get(self.identifier)
             if operation.cancel_requested:
@@ -175,7 +223,17 @@ class Session:
         return str(response["manifest"])
 
     def publish(self, document: str) -> Operation:
-        """Serialize the cancellation boundary with registration publication."""
+        """Serialize the cancellation boundary with registration publication.
+
+        Args:
+            document: Serialized validated import or receipt document.
+
+        Returns:
+            Import state and the evidence retained for that operation.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         if self.metadata is None:
             raise DatasetImportError("invalid_multipart", 400)
         manifest = load_manifest(
@@ -190,7 +248,11 @@ class Session:
             return self.catalog.publish(operation, self.metadata, manifest)
 
     def cancel(self) -> Operation:
-        """Persist intent; terminal receipts are always returned unchanged."""
+        """Persist intent; terminal receipts are always returned unchanged.
+
+        Returns:
+            Import state and the evidence retained for that operation.
+        """
         with self.mutex:
             try:
                 operation = self.catalog.get(self.identifier)
@@ -208,7 +270,11 @@ class Session:
             return operation
 
     def stop(self) -> None:
-        """Join only the process object this session created; never target a raw PID."""
+        """Join only the process object this session created; never target a raw PID.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         self._close_connection()
         process = self.process
         if process is None:

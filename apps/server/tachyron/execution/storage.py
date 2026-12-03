@@ -40,7 +40,14 @@ EXECUTION_ADMISSION_FILENAME = "admission.json"
 
 
 def encode(value: object) -> bytes:
-    """Serialize the separate operational contract, rejecting nonfinite values."""
+    """Serialize the separate operational contract, rejecting nonfinite values.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Returns:
+        Encoded bytes ready for the caller to write or send.
+    """
     return (
         json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
     ).encode()
@@ -49,7 +56,14 @@ def encode(value: object) -> bytes:
 def publish_outcome(
     directory: Path, execution_id: str, index: int, outcome: ImageOutcome
 ) -> None:
-    """Publish an immutable acknowledgement only after the parent receives it."""
+    """Publish an immutable acknowledgement only after the parent receives it.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        execution_id: Identifier of the owning execution receipt.
+        index: Zero-based position within the manifest or retained sequence.
+        outcome: Validated image result, including its success or failure evidence.
+    """
     publish_bytes(
         directory / "records",
         f"{index:05d}.json",
@@ -60,30 +74,70 @@ def publish_outcome(
 
 
 def _object(value: object) -> dict[str, object]:
+    """Require a receipt object without converting any other JSON representation.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        TypeError: Expected a receipt object.
+    """
     if not isinstance(value, dict):
         raise TypeError("Expected a receipt object")
     return cast("dict[str, object]", value)
 
 
 def _array(value: object) -> list[object]:
+    """Require an ordered array before reading receipt items.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        TypeError: Expected a receipt array.
+    """
     if not isinstance(value, list):
         raise TypeError("Expected a receipt array")
     return cast("list[object]", value)
 
 
 def _string(value: object) -> str:
+    """Read a receipt string without coercing other scalar types.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        TypeError: Expected receipt text.
+    """
     if not isinstance(value, str):
         raise TypeError("Expected receipt text")
     return value
 
 
 def _integer(value: object) -> int:
+    """Require a nonnegative integer without treating a boolean as a count.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        ValueError: Expected a nonnegative receipt integer.
+    """
     if type(value) is not int or value < 0:
         raise ValueError("Expected a nonnegative receipt integer")
     return value
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject duplicate JSON members before reading receipt evidence.
+
+    Args:
+        pairs: Ordered JSON member pairs before duplicate-key validation.
+
+    Raises:
+        ValueError: Duplicate receipt member.
+    """
     result: dict[str, object] = {}
     for name, value in pairs:
         if name in result:
@@ -95,12 +149,32 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def _read(
     directory: Path, name: str, maximum: int = RECEIPT_BYTES
 ) -> dict[str, object]:
+    """Read a bounded owned JSON receipt, rejecting duplicate object fields.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        name: Owned receipt filename beneath the execution directory.
+        maximum: Maximum allowed receipt size in bytes.
+    """
     data = read_input(directory, name, ResourceLimits(max_file_bytes=maximum))
     value: object = json.loads(data, object_pairs_hook=_unique)
     return _object(value)
 
 
 def _manifest(admission: dict[str, object]) -> DatasetManifest:
+    """Rebuild the retained manifest and check the limits, accounting, and digest.
+
+    Args:
+        admission: Admission evidence identifying the owned workload.
+
+    Returns:
+        The validated ordered manifest and its input identity.
+
+    Raises:
+        ValueError: Invalid manifest fields. Invalid local resource policy.
+            Excessive manifest size. Invalid manifest entry. Invalid manifest
+            identity. Invalid manifest byte accounting.
+    """
     data = _object(admission["manifest"])
     if set(data) != {"sha256", "total_bytes", "entries"}:
         raise ValueError("Invalid manifest fields")
@@ -135,6 +209,18 @@ def _manifest(admission: dict[str, object]) -> DatasetManifest:
 
 
 def _admission(data: dict[str, object]) -> DatasetManifest:
+    """Validate admission schema, configuration, and the retained manifest's identity.
+
+    Args:
+        data: Bytes or decoded fields being consumed at this boundary.
+
+    Returns:
+        The validated ordered manifest and its input identity.
+
+    Raises:
+        ValueError: Invalid admission fields. Invalid operational admission. Invalid
+            image configuration.
+    """
     if set(data) != {
         "schema_version",
         "mode",
@@ -173,6 +259,20 @@ def _admission(data: dict[str, object]) -> DatasetManifest:
 
 
 def _outcome(value: object, expected: str) -> ImageOutcome:
+    """Validate an image outcome against the expected manifest entry and output
+    mapping.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        expected: Manifest-relative path the receipt must claim.
+
+    Returns:
+        One image result, with either a published output or a safe error code.
+
+    Raises:
+        ValueError: Invalid outcome fields. Invalid outcome identity. Invalid output
+            mapping. Invalid image error code. Invalid image dimensions.
+    """
     data = _object(value)
     if set(data) != {"relative_path", "output_name", "error_code", "input_size"}:
         raise ValueError("Invalid outcome fields")
@@ -197,6 +297,17 @@ def _outcome(value: object, expected: str) -> ImageOutcome:
 
 
 def _items(value: object, manifest: DatasetManifest) -> tuple[ItemResult, ...]:
+    """Decode complete manifest-ordered terminal accounting and check outcome
+    consistency.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        manifest: Frozen ordered input entries and their resource limits.
+
+    Raises:
+        ValueError: Incomplete terminal item accounting. Invalid terminal item. Item
+            state contradicts its outcome.
+    """
     values = _array(value)
     if len(values) != len(manifest.entries):
         raise ValueError("Incomplete terminal item accounting")
@@ -229,6 +340,24 @@ def _items(value: object, manifest: DatasetManifest) -> tuple[ItemResult, ...]:
 def _terminal(
     data: dict[str, object], admission: dict[str, object], manifest: DatasetManifest
 ) -> ExecutionResult:
+    """Validate terminal evidence against admission, item accounting, and retained
+    counts.
+
+    Args:
+        data: Bytes or decoded fields being consumed at this boundary.
+        admission: Admission evidence identifying the owned workload.
+        manifest: Frozen ordered input entries and their resource limits.
+
+    Returns:
+        Known outcomes in manifest order and the observed execution state.
+
+    Raises:
+        ValueError: Invalid execution receipt version or state. Receipt owner
+            differs from admission. Invalid operational duration. Invalid execution
+            failure or cancellation. Execution totals contradict its evidence.
+            Incomplete execution cannot be completed. Invalid cancelled execution.
+            Failed execution requires an error code.
+    """
     state = data["state"]
     expected_fields = {field.name for field in fields(ExecutionResult)} | {
         "schema_version",
@@ -302,6 +431,15 @@ def inspect_execution(directory: Path) -> ExecutionResult:
     No final receipt means UNCONFIRMED: the owner might still be running, or may
     have exited. Unacknowledged inputs remain unknown; PNG existence proves nothing.
     This does not resume work or claim exactly-once recovery.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+
+    Returns:
+        Known outcomes in manifest order and the observed execution state.
+
+    Raises:
+        ProcessingError: Operational receipts are invalid or unavailable.
     """
     try:
         directory = dataset_root(directory)

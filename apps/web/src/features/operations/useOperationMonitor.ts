@@ -8,13 +8,16 @@ import {
   type OperationState,
 } from '@/api/operations';
 
+/** Backend state with client-observed cancelling and unavailable states. */
 export type OperationalState = OperationState | 'CANCELLING' | 'UNAVAILABLE';
 
 const pollInterval = 800;
 const staleAfter = 5000;
 
+/** Monitor connection status and freshness of its current evidence. */
 type Connection = 'connecting' | 'live' | 'stale' | 'unavailable' | 'terminal';
 
+/** Latest verified snapshot with connection feedback and animation boundaries. */
 interface MonitorView {
   snapshot: OperationSnapshot | null;
   connection: Connection;
@@ -25,6 +28,10 @@ interface MonitorView {
 /**
  * Merge an incremental event window while preserving the server's current counts.
  * A resync replaces the window because earlier events can no longer be replayed.
+ *
+ * @param previous - Last verified operation snapshot, if one has been accepted.
+ * @param current - Newly verified snapshot with its current event window or suffix.
+ * @returns Current server state with either the replaced or merged retained event window.
  */
 export function reconcileOperation(
   previous: OperationSnapshot | null,
@@ -37,6 +44,12 @@ export function reconcileOperation(
   return { ...current, events: [...retained, ...current.events] };
 }
 
+/**
+ * Distinguish unavailable or denied runs from transient polling failures.
+ *
+ * @param error - Rejection from fetching or decoding the operation snapshot.
+ * @returns An explanation for definitive unavailability, or null when polling can retry.
+ */
 function unavailableMessage(error: unknown) {
   if (!(error instanceof ApiError)) return null;
   switch (error.status) {
@@ -53,7 +66,13 @@ function unavailableMessage(error: unknown) {
   }
 }
 
-/** Own a single sequential polling session. The caller keys it by run ID. */
+/**
+ * Own a single sequential polling session. The caller keys it by run ID.
+ *
+ * @param runId - Operational run identifier for admission recovery or monitoring.
+ * @param onState - Callback notified of an observed run state or unavailability.
+ * @returns Last verified snapshot, connection status, and a retry action for this run.
+ */
 export function useOperationMonitor(
   runId: string,
   onState?: (id: string, state: OperationalState) => void,
@@ -74,6 +93,11 @@ export function useOperationMonitor(
     let failures = 0;
     let interrupted = true;
 
+    /**
+     * Retain the last verified view while indicating that polling is interrupted.
+     *
+     * @param message - Safe feedback text to show to the user.
+     */
     function markStale(message: string) {
       interrupted = true;
       setView({
@@ -84,10 +108,20 @@ export function useOperationMonitor(
       });
     }
 
+    /**
+     * Schedule the next poll without overlapping requests.
+     *
+     * @param delay - Time in milliseconds before the next poll.
+     */
     function schedule(delay: number) {
       pollTimer = setTimeout(() => void poll(), delay);
     }
 
+    /**
+     * Reconcile a verified snapshot and schedule a later poll only while it is active.
+     *
+     * @param current - Newly decoded operation snapshot returned by the poll.
+     */
     function accept(current: OperationSnapshot) {
       const previous = verified.current;
       const snapshot = reconcileOperation(previous, current);
@@ -122,6 +156,11 @@ export function useOperationMonitor(
       schedule(pollInterval);
     }
 
+    /**
+     * Stop on definitive unavailability or retry a transient failure with backoff.
+     *
+     * @param error - Caught request, validation, or rendering failure.
+     */
     function failed(error: unknown) {
       const message = unavailableMessage(error);
       if (message) {
@@ -145,6 +184,7 @@ export function useOperationMonitor(
       schedule(Math.max(retryAfter, Math.min(1000 * 2 ** failures, 15000)));
     }
 
+    /** Fetch the next bounded observation window under the current monitor owner. */
     async function poll() {
       try {
         const cursor = verified.current?.snapshot_sequence ?? null;

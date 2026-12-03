@@ -1,5 +1,12 @@
 import type { useApiHealth } from './hooks/useApiHealth';
 
+/**
+ * Display verified API connection status and its refresh action.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.health - Current API health observations and their freshness.
+ * @returns The rendered view for the current inputs.
+ */
 export default function ApiStatus({
   health,
 }: {

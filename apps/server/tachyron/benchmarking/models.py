@@ -33,12 +33,28 @@ class BenchmarkCapacityError(BenchmarkError):
 
 
 def integer(value: object, minimum: int = 0) -> bool:
-    """Check an integer trust boundary without accepting boolean values."""
+    """Check an integer trust boundary without accepting boolean values.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        minimum: Inclusive lower bound for the value.
+
+    Returns:
+        True when the check described above succeeds, otherwise False.
+    """
     return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
 
 
 def finite(value: object, minimum: float = 0) -> bool:
-    """Check finite nonnegative observations without accepting booleans."""
+    """Check finite nonnegative observations without accepting booleans.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        minimum: Inclusive lower bound for the value.
+
+    Returns:
+        True when the check described above succeeds, otherwise False.
+    """
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
@@ -48,7 +64,15 @@ def finite(value: object, minimum: float = 0) -> bool:
 
 
 def digest(value: str, length: int = 64) -> bool:
-    """Recognize the lowercase hashes emitted by the local provenance collector."""
+    """Recognize the lowercase hashes emitted by the local provenance collector.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        length: Required number of elements or characters.
+
+    Returns:
+        True when the check described above succeeds, otherwise False.
+    """
     return (
         isinstance(value, str)
         and len(value) == length
@@ -66,6 +90,13 @@ class BenchmarkConfig:
     tiny: bool = False
 
     def __post_init__(self) -> None:
+        """Enforce the fixed schedule's repetition, random seed, and sampling bounds.
+
+        Raises:
+            BenchmarkError: Tiny-workload selection must be boolean. Repetitions must be
+                5-20, or 1-20 for an explicit tiny test. Seed must be an integer between
+                0 and 2^32-1. Sampling interval must be between 0.01 and 10 seconds.
+        """
         if not isinstance(self.tiny, bool):
             raise BenchmarkError("Tiny-workload selection must be boolean")
         if (
@@ -106,6 +137,13 @@ class CustomBenchmarkConfig:
     tiny: bool = False
 
     def __post_init__(self) -> None:
+        """Validate custom worker ordering and bound total batches and process starts.
+
+        Raises:
+            BenchmarkError: Choose 1-10 worker counts between 1 and 16. Custom worker
+                counts must be distinct and ordered. Custom comparison schedule exceeds
+                its batch or process-start budget.
+        """
         BenchmarkConfig(self.repetitions, self.seed, self.sampling_interval, self.tiny)
         counts = self.worker_counts
         if not 1 <= len(counts) <= MAX_CUSTOM_COUNTS or any(
@@ -134,7 +172,16 @@ class CustomBenchmarkConfig:
         return (0, *self.counts) if self.schema_version == 3 else self.counts
 
     def validate_budget(self, input_count: int, transform: TransformConfig) -> None:
-        """Bound total attempts and output work, including all warm-ups."""
+        """Bound total attempts and output work, including all warm-ups.
+
+        Args:
+            input_count: Number of manifest entries.
+            transform: Shared output dimensions and PNG transformation.
+
+        Raises:
+            BenchmarkError: Custom comparison exceeds its image-attempt or output-pixel
+                budget.
+        """
         attempts = input_count * len(self.scheduled_counts) * (self.repetitions + 1)
         if (
             attempts > MAX_CUSTOM_IMAGE_ATTEMPTS
@@ -154,6 +201,11 @@ class ParityBenchmarkConfig(CustomBenchmarkConfig):
     include_sequential: Literal[True]
 
     def __post_init__(self) -> None:
+        """Require explicit sequential opt-in on top of the custom schedule checks.
+
+        Raises:
+            BenchmarkError: Sequential comparison requires explicit opt-in.
+        """
         if self.include_sequential is not True:
             raise BenchmarkError("Sequential comparison requires explicit opt-in")
         CustomBenchmarkConfig.__post_init__(self)
@@ -163,7 +215,11 @@ BenchmarkSchedule = CustomBenchmarkConfig | BenchmarkConfig | ParityBenchmarkCon
 
 
 def scheduled_counts(config: BenchmarkSchedule) -> tuple[int, ...]:
-    """Return all comparable configurations in numeric order."""
+    """Return all comparable configurations in numeric order.
+
+    Args:
+        config: Versioned schedule and sampling configuration.
+    """
     return (
         config.scheduled_counts
         if isinstance(config, CustomBenchmarkConfig)
@@ -197,6 +253,13 @@ class Environment:
     git_dirty: bool | None = None
 
     def __post_init__(self) -> None:
+        """Validate the recorded machine identity and represent missing provenance
+        explicitly.
+
+        Raises:
+            BenchmarkError: Runtime provenance must contain nonempty strings. Invalid
+                host or loaded-source identity. Invalid CPU description.
+        """
         names = (
             self.python_version,
             self.pillow_version,
@@ -216,7 +279,12 @@ class Environment:
             raise BenchmarkError("Invalid CPU description")
 
     def _validate_resources(self) -> None:
-        """Validate optional capacity observations without inferring missing values."""
+        """Validate optional capacity observations without inferring missing values.
+
+        Raises:
+            BenchmarkError: CPU counts must be positive or unavailable. Memory
+                provenance must be finite or unavailable. Invalid CPU affinity.
+        """
         if any(
             value is not None and not integer(value, 1)
             for value in (self.logical_cpus, self.physical_cpus)
@@ -233,7 +301,12 @@ class Environment:
             raise BenchmarkError("Invalid CPU affinity")
 
     def _validate_git_state(self) -> None:
-        """Validate the optional commit identity and working-tree state together."""
+        """Validate the optional commit identity and working-tree state together.
+
+        Raises:
+            BenchmarkError: Invalid Git commit identity. Git working-tree state must be
+                boolean or unavailable.
+        """
         if self.git_commit is not None and not digest(self.git_commit, 40):
             raise BenchmarkError("Invalid Git commit identity")
         if self.git_dirty is not None and not isinstance(self.git_dirty, bool):
@@ -261,6 +334,12 @@ class Context:
     cache_policy: str = "uncontrolled-os-cache-one-warmup"
 
     def __post_init__(self) -> None:
+        """Check workload accounting against its declared resource and comparison policies.
+
+        Raises:
+            BenchmarkError: Invalid workload identity or accounting. Workload exceeds
+                its resource policy. Unsupported comparison policy or execution mode.
+        """
         if (
             not digest(self.manifest_sha256)
             or not integer(self.input_count, 1)
@@ -307,6 +386,14 @@ class Step:
     order: int
 
     def __post_init__(self) -> None:
+        """Validate the worker count and distinguish warm-up index zero from measured
+        repetitions.
+
+        Raises:
+            BenchmarkError: Worker count is outside supported benchmark bounds. Invalid
+                run order or warm-up flag. Warm-ups use repetition zero; measurements
+                start at one.
+        """
         UUID(self.run_id)
         if not integer(self.workers) or self.workers > MAX_CUSTOM_WORKERS:
             raise BenchmarkError("Worker count is outside supported benchmark bounds")
@@ -323,7 +410,12 @@ class Step:
 
 
 def make_plan(config: BenchmarkSchedule, experiment_id: str) -> tuple[Step, ...]:
-    """Seed each round's interleaving without modifying global random state."""
+    """Seed each round's interleaving without modifying global random state.
+
+    Args:
+        config: Versioned schedule and sampling configuration.
+        experiment_id: Identifier shared by all evidence for this comparison.
+    """
     namespace = UUID(experiment_id)
     plan: list[Step] = []
     for repetition in range(config.repetitions + 1):
@@ -367,6 +459,16 @@ class Telemetry:
     unavailable_reason: str | None = None
 
     def __post_init__(self) -> None:
+        """Reject resource samples whose counts, values, or availability flags disagree.
+
+        Raises:
+            BenchmarkError: Invalid sample accounting. Sample counts exceed observation
+                bounds. Invalid resource observation. Invalid descendant observation.
+                Invalid truncation flag. Unsupported monitoring availability code.
+                Missing CPU observations must remain unavailable. Missing memory
+                observations must remain unavailable. CPU samples require positive
+                observed time.
+        """
         if any(
             not integer(value)
             for value in (
@@ -432,6 +534,11 @@ class OutputIssue:
     code: OutputIssueCode
 
     def __post_init__(self) -> None:
+        """Validate the manifest position and allowlisted issue code.
+
+        Raises:
+            BenchmarkError: Invalid output verification issue.
+        """
         if not integer(self.index) or self.code not in (
             "missing_result",
             "missing_output",
@@ -452,6 +559,11 @@ class OutputParity:
     pixels_sha256: str | None
 
     def __post_init__(self) -> None:
+        """Enforce unique ordered issues and valid output verification coverage.
+
+        Raises:
+            BenchmarkError: Invalid output verification coverage.
+        """
         indexes = tuple(issue.index for issue in self.issues)
         complete = not self.issues and not self.unexpected_output
         if (
@@ -482,6 +594,12 @@ class RunRecord:
     parity: OutputParity | None = None
 
     def __post_init__(self) -> None:
+        """Verify retained context identity, timestamps, and run-level evidence fields.
+
+        Raises:
+            BenchmarkError: Invalid run context identity. Run timestamps must carry a
+                timezone.
+        """
         if not digest(self.context_id):
             raise BenchmarkError("Invalid run context identity")
         for stamp in (self.started_at, self.ended_at):
@@ -491,7 +609,11 @@ class RunRecord:
         self._validate_outcome()
 
     def _validate_measurements(self) -> None:
-        """Validate duration and paired image counts, allowing unknown evidence."""
+        """Validate duration and paired image counts, allowing unknown evidence.
+
+        Raises:
+            BenchmarkError: Invalid elapsed duration. Invalid image accounting.
+        """
         if self.elapsed_seconds is not None and not finite(self.elapsed_seconds):
             raise BenchmarkError("Invalid elapsed duration")
         if (self.succeeded is None) != (self.failed is None) or any(
@@ -501,7 +623,13 @@ class RunRecord:
             raise BenchmarkError("Invalid image accounting")
 
     def _validate_outcome(self) -> None:
-        """Validate status/failure consistency and reject unsupported worker claims."""
+        """Validate status/failure consistency and reject unsupported worker claims.
+
+        Raises:
+            BenchmarkError: Invalid run status. Unsupported failure code. Run status
+                contradicts its error code. This sampler cannot determine actual worker
+                utilization.
+        """
         if self.status not in ("success", "failed", "interrupted"):
             raise BenchmarkError("Invalid run status")
         if self.error_code not in (

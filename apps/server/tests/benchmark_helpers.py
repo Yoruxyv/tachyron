@@ -27,12 +27,29 @@ from tachyron.processing import (
 def sequential_pool(
     manifest: DatasetManifest, directory: Path, transform: TransformConfig, workers: int
 ) -> BatchResult:
-    """Exercise real image/core behavior cheaply; spawn tests use the actual pool."""
+    """Exercise real image/core behavior cheaply; spawn tests use the actual pool.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        directory: Run or receipt directory associated with this operation.
+        transform: Shared output dimensions and PNG transformation.
+        workers: Requested process count.
+
+    Returns:
+        Batch outcomes and the owned output location.
+    """
     return run_sequential(manifest, directory, transform)
 
 
 def example_experiment(repetitions: int = 2) -> Experiment:
-    """Controlled arithmetic evidence only; never used by production reporting."""
+    """Controlled arithmetic evidence only; never used by production reporting.
+
+    Args:
+        repetitions: Repetitions supplied by the current test fixture.
+
+    Returns:
+        The experiment context, plan, and available retained run records.
+    """
     config = BenchmarkConfig(repetitions=repetitions, tiny=True, seed=19)
     environment = Environment(
         python_version="test",
@@ -85,6 +102,15 @@ def example_experiment(repetitions: int = 2) -> Experiment:
 
 
 def make_manifest(root: Path, *, corrupt: bool = False) -> DatasetManifest:
+    """Provide make manifest behavior for the test.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        corrupt: Whether to exercise the corrupt case.
+
+    Returns:
+        The validated ordered manifest and its input identity.
+    """
     root.mkdir()
     for index in range(3):
         with Image.new("RGB", (4, 3), (index * 55, 60, 70)) as image:

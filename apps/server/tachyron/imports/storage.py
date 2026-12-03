@@ -37,7 +37,11 @@ RESERVE_BYTES = 2 * 1024 * 1024
 
 
 def managed_root(path: Path) -> Path:
-    """Check every existing ancestor before creating a private storage root."""
+    """Check every existing ancestor before creating a private storage root.
+
+    Args:
+        path: Path supplied to the filesystem check or reader.
+    """
     for parent in reversed((path.absolute(), *path.absolute().parents)):
         if parent.exists() or parent.is_symlink():
             reject_link(parent.lstat())
@@ -46,7 +50,11 @@ def managed_root(path: Path) -> Path:
 
 
 def manifest_document(manifest: DatasetManifest) -> str:
-    """Encode a root-independent snapshot using the existing manifest fields."""
+    """Encode a root-independent snapshot using the existing manifest fields.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+    """
     return json.dumps(
         {
             "entries": [asdict(item) for item in manifest.entries],
@@ -59,7 +67,18 @@ def manifest_document(manifest: DatasetManifest) -> str:
 
 
 def load_manifest(document: str, root: Path) -> DatasetManifest:
-    """Validate stored evidence without rediscovering or refreshing its identity."""
+    """Validate stored evidence without rediscovering or refreshing its identity.
+
+    Args:
+        document: Serialized validated import or receipt document.
+        root: Root directory containing the applicable input or owned files.
+
+    Returns:
+        The validated ordered manifest and its input identity.
+
+    Raises:
+        DatasetImportError: The operation cannot proceed under the above contract.
+    """
     try:
         raw = cast("dict[str, object]", json.loads(document))
         manifest = TypeAdapter(DatasetManifest).validate_json(
@@ -72,7 +91,15 @@ def load_manifest(document: str, root: Path) -> DatasetManifest:
 
 
 def owner_document(directory: Path, nonce: str) -> dict[str, object]:
-    """Read only a bounded regular ownership marker; old nonce markers allow cleanup."""
+    """Read only a bounded regular ownership marker; old nonce markers allow cleanup.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        nonce: Ownership token for the helper or staging directory.
+
+    Raises:
+        DatasetImportError: The operation cannot proceed under the above contract.
+    """
     marker = directory / ".owner"
     info = marker.lstat()
     reject_link(info)
@@ -99,6 +126,16 @@ class Catalog:
     """
 
     def __init__(self, directory: Path, limits: ImportLimits) -> None:
+        """Open the managed catalog, validating its schema and closing partial resources on
+        failure.
+
+        Args:
+            directory: Run or receipt directory associated with this operation.
+            limits: Resource policy applied to the workload.
+
+        Raises:
+            ValueError: Missing dataset catalog; restore it before startup.
+        """
         self.root = managed_root(directory)
         self.limits = limits
         path = self.root / "catalog.sqlite3"
@@ -123,6 +160,11 @@ class Catalog:
             raise
 
     def _migrate(self) -> None:
+        """Create or validate the SQLite catalog schema before exposing the store.
+
+        Raises:
+            ValueError: Unsupported dataset catalog schema.
+        """
         version = self.connection.execute("PRAGMA user_version").fetchone()[0]
         if version == 1:
             self.connection.execute(
@@ -158,7 +200,14 @@ class Catalog:
 
     @contextmanager
     def transaction(self) -> Generator[None]:
-        """Translate catalog faults without misreporting them as history failures."""
+        """Translate catalog faults without misreporting them as history failures.
+
+        Yields:
+            Control to the caller while this context holds the acquired resources.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         with self.lock:
             outer = not self.connection.in_transaction
             try:
@@ -185,6 +234,14 @@ class Catalog:
                 raise
 
     def _save(self, operation: Operation) -> None:
+        """Update a durable import operation within the caller's transaction.
+
+        Args:
+            operation: Operation receipt or image callable supplied by the owner.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         data = operation.model_dump_json().encode()
         if len(data) > RECEIPT_BYTES:
             raise DatasetImportError("catalog_unavailable", 503)
@@ -194,7 +251,18 @@ class Catalog:
         )
 
     def get(self, identifier: str) -> Operation:
-        """Read authoritative state; a read fault never becomes a missing dataset."""
+        """Read authoritative state; a read fault never becomes a missing dataset.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+
+        Returns:
+            Import state and the evidence retained for that operation.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         with self.transaction():
             row = self.connection.execute(
                 "SELECT document FROM operations WHERE id=?", (identifier,)
@@ -204,7 +272,19 @@ class Catalog:
             return Operation.model_validate_json(row[0])
 
     def replay(self, identifier: str, digest: str) -> Operation | None:
-        """Bind every replay to its original metadata, including terminal failures."""
+        """Bind every replay to its original metadata, including terminal failures.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+            digest: Expected SHA-256 digest for the bytes or metadata under validation.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         with self.transaction():
             row = self.connection.execute(
                 "SELECT digest,document FROM operations WHERE id=?", (identifier,)
@@ -216,7 +296,16 @@ class Catalog:
             return Operation.model_validate_json(row[1])
 
     def create(self, identifier: str, digest: str) -> str:
-        """Reserve permanent receipt and finalization capacity before accepting bytes."""
+        """Reserve permanent receipt and finalization capacity before accepting bytes.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+            digest: Expected SHA-256 digest for the bytes or metadata under validation.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         with self.transaction():
             size = self.connection.execute("PRAGMA page_size").fetchone()[0]
             used = (
@@ -247,7 +336,14 @@ class Catalog:
             return nonce
 
     def helper(self, identifier: str, pid: int, born: float) -> None:
-        """Persist helper identity before authorizing any native or filesystem work."""
+        """Persist helper identity before authorizing any native or filesystem work.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+            pid: Operating-system identifier of the owned helper process.
+            born: Process creation timestamp used to disambiguate reused PIDs.
+        """
         with self.transaction():
             self.connection.execute(
                 "UPDATE work SET pid=?,born=? WHERE operation=?",
@@ -255,7 +351,16 @@ class Catalog:
             )
 
     def reserve(self, identifier: str, metadata: Metadata) -> None:
-        """Charge unfinished files and enforce capacity without evicting registrations."""
+        """Charge unfinished files and enforce capacity without evicting registrations.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+            metadata: Validated upload document and its declared input files.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         with self.transaction():
             count, total = self.connection.execute(
                 "SELECT count(*),coalesce(sum(json_extract(info,'$.total_bytes')),0) FROM datasets"
@@ -276,7 +381,14 @@ class Catalog:
             )
 
     def update(self, operation: Operation) -> Operation:
-        """Update active state only; callers serialize cancellation and publication."""
+        """Update active state only; callers serialize cancellation and publication.
+
+        Args:
+            operation: Operation receipt or image callable supplied by the owner.
+
+        Returns:
+            Import state and the evidence retained for that operation.
+        """
         with self.transaction():
             current = self.get(operation.operation_id)
             if current.state in TERMINAL:
@@ -287,7 +399,19 @@ class Catalog:
     def publish(
         self, operation: Operation, metadata: Metadata, manifest: DatasetManifest
     ) -> Operation:
-        """Commit the registration and READY receipt atomically."""
+        """Commit the registration and READY receipt atomically.
+
+        Args:
+            operation: Operation receipt or image callable supplied by the owner.
+            metadata: Validated upload document and its declared input files.
+            manifest: Frozen ordered input entries and their resource limits.
+
+        Returns:
+            Import state and the evidence retained for that operation.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         document = manifest_document(manifest)
         if len(document.encode()) > METADATA_BYTES:
             raise DatasetImportError("upload_limit_exceeded", 413)
@@ -327,7 +451,17 @@ class Catalog:
     def finish(
         self, identifier: str, code: str, index: int | None = None
     ) -> Operation | None:
-        """Freeze a failure/cancellation without ever demoting a committed dataset."""
+        """Freeze a failure/cancellation without ever demoting a committed dataset.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+            code: Machine-readable classification exposed by this result.
+            index: Zero-based position within the manifest or retained sequence.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+        """
         with self.transaction():
             if (
                 self.connection.execute(
@@ -364,7 +498,15 @@ class Catalog:
             ]
 
     def manifest(self, identifier: str) -> DatasetManifest | None:
-        """Resolve the saved snapshot, never a fresh discovery of changed files."""
+        """Resolve the saved snapshot, never a fresh discovery of changed files.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+        """
         with self.transaction():
             row = self.connection.execute(
                 "SELECT operation,manifest FROM datasets WHERE id=?", (identifier,)
@@ -374,7 +516,15 @@ class Catalog:
             return load_manifest(row[1], self.objects / row[0] / "files")
 
     def cleanup(self, identifier: str) -> None:
-        """Remove only a failed operation's proven namespace, under workload exclusion."""
+        """Remove only a failed operation's proven namespace, under workload exclusion.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         with self.transaction():
             operation = self.get(identifier)
             nonce = self.connection.execute(
@@ -423,7 +573,18 @@ class Catalog:
     def _reap(
         self, process: psutil.Process, identifier: str, nonce: str, born: float
     ) -> None:
-        """Kill only a helper corroborated by its private marker and durable identity."""
+        """Kill only a helper corroborated by its private marker and durable identity.
+
+        Args:
+            process: Process whose identity or lifetime is being observed.
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+            nonce: Ownership token for the helper or staging directory.
+            born: Process creation timestamp used to disambiguate reused PIDs.
+
+        Raises:
+            DatasetImportError: The operation cannot proceed under the above contract.
+        """
         directory = self.objects / identifier
         try:
             dataset_root(directory)

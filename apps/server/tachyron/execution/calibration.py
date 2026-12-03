@@ -40,6 +40,14 @@ class CalibrationPolicy:
     max_trial_images: int = 576
 
     def __post_init__(self) -> None:
+        """Validate the policy's sample, repetition, time, image-work, and seed bounds.
+
+        Raises:
+            ValueError: Calibration sample_files must be even and 16-64. Calibration
+                repetitions must be 3-5. Calibration max_seconds must be 1-300.
+                Calibration max_trial_images must be 1-1920. Calibration seed must be an
+                unsigned 32-bit integer. Fallback workers must be 1, 2, 4 or 8.
+        """
         if (
             not integer(self.sample_files, 16)
             or self.sample_files > 64
@@ -110,6 +118,18 @@ class Selection:
 def _estimate(
     workers: int, trials: tuple[Trial, ...], count: int, policy: CalibrationPolicy
 ) -> Estimate | None:
+    """Project one worker count from measured sample tiers when the evidence supports a
+    fit.
+
+    Args:
+        workers: Requested process count.
+        trials: Measured calibration trials in execution order.
+        count: Total inputs in the full workload.
+        policy: Calibration settings and resource budget for this selection.
+
+    Returns:
+        The matching result, or None when evidence is unavailable.
+    """
     sizes = (policy.sample_files // 2, policy.sample_files)
     if any(
         {
@@ -169,6 +189,14 @@ def select_workers(
     support a 10% execution gain over the fixed fallback. Calibration is already
     spent at this decision; report its amortization separately instead of using
     sunk cost to choose slower remaining work. Bounds are not confidence intervals.
+
+    Args:
+        trials: Measured calibration trials in execution order.
+        count: Total inputs in the full workload.
+        candidates: Feasible worker counts available for selection.
+        policy: Calibration settings and resource budget for this selection.
+        calibration_seconds: Observed calibration duration in seconds.
+        setup_seconds: Observed setup duration in seconds.
     """
     estimates = tuple(
         value
@@ -239,14 +267,24 @@ METHOD_V3: dict[str, object] = {
 
 
 def trial_image_budget(count: int, policy: CalibrationPolicy) -> int:
-    """Cap attempted sample-image work without reducing repetitions or coverage."""
+    """Cap attempted sample-image work without reducing repetitions or coverage.
+
+    Args:
+        count: Total inputs in the full workload.
+        policy: Calibration settings and resource budget for this selection.
+    """
     return min(policy.max_trial_images, count // 2)
 
 
 def candidate_schedule(
     candidates: tuple[int, ...], policy: CalibrationPolicy
 ) -> tuple[tuple[int, int, int], ...]:
-    """Test complete candidates, fallback first, then the widest feasible contrast."""
+    """Test complete candidates, fallback first, then the widest feasible contrast.
+
+    Args:
+        candidates: Feasible worker counts available for selection.
+        policy: Calibration settings and resource budget for this selection.
+    """
     order = sorted(
         candidates, key=lambda worker: (worker != policy.fallback_workers, -worker)
     )
@@ -276,6 +314,14 @@ def select_progressive_workers(
 
     Incomplete configurations provide no fit. Their cost remains in calibration.
     Untested candidates are unknown, not evidence of a worse configuration.
+
+    Args:
+        trials: Measured calibration trials in execution order.
+        count: Total inputs in the full workload.
+        candidates: Feasible worker counts available for selection.
+        policy: Calibration settings and resource budget for this selection.
+        calibration_seconds: Observed calibration duration in seconds.
+        setup_seconds: Observed setup duration in seconds.
     """
     required = {
         (size, repetition)
@@ -336,6 +382,14 @@ def select_supported_workers(
     Failed/unknown executions cannot support automatic selection. A cancelled
     configuration is incomplete even when its last trial identity was recorded.
     Historical v3 inspection retains its original selector separately.
+
+    Args:
+        trials: Measured calibration trials in execution order.
+        count: Total inputs in the full workload.
+        candidates: Feasible worker counts available for selection.
+        policy: Calibration settings and resource budget for this selection.
+        calibration_seconds: Observed calibration duration in seconds.
+        setup_seconds: Observed setup duration in seconds.
     """
     if any(trial.state not in {"COMPLETED", "CANCELLED"} for trial in trials):
         return Selection(

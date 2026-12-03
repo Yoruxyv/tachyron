@@ -36,7 +36,18 @@ class Distribution:
 
 
 def describe(values: tuple[float, ...]) -> Distribution:
-    """Describe finite nonnegative observations; use sample deviation (ddof=1)."""
+    """Describe finite nonnegative observations; use sample deviation (ddof=1).
+
+    Args:
+        values: Finite nonnegative observations in a shared unit.
+
+    Returns:
+        Statistics with no sample deviation for fewer than two observations.
+
+    Raises:
+        BenchmarkError: Statistics require finite nonnegative observations.
+            Statistics exceed representable values.
+    """
     if any(not finite(value) for value in values):
         raise BenchmarkError("Statistics require finite nonnegative observations")
     if not values:
@@ -58,7 +69,18 @@ def describe(values: tuple[float, ...]) -> Distribution:
 
 
 def throughput(succeeded: int, seconds: float | None) -> float | None:
-    """Return completed images/second, or null for undefined/nonfinite division."""
+    """Return completed images/second, or null for undefined/nonfinite division.
+
+    Args:
+        succeeded: Number of successfully processed images in the batch.
+        seconds: Elapsed duration in seconds.
+
+    Returns:
+        Successful images per second, or None for unavailable or invalid duration.
+
+    Raises:
+        BenchmarkError: Successful image count must be a nonnegative integer.
+    """
     if not integer(succeeded):
         raise BenchmarkError("Successful image count must be a nonnegative integer")
     if seconds is None or not finite(seconds) or seconds <= 0:
@@ -85,7 +107,16 @@ class WorkerSummary:
 
 
 def _validate_image_accounting(record: RunRecord, input_count: int) -> None:
-    """Check known workload totals and reject incomplete successful results."""
+    """Check known workload totals and reject incomplete successful results.
+
+    Args:
+        record: Benchmark record associated with the planned step.
+        input_count: Number of manifest entries.
+
+    Raises:
+        BenchmarkError: Run counts do not account for the fixed workload. A
+            successful run must have complete counts and valid timing.
+    """
     missing = (
         sum(issue.code == "missing_result" for issue in record.parity.issues)
         if record.parity is not None
@@ -111,7 +142,17 @@ def _validate_image_accounting(record: RunRecord, input_count: int) -> None:
 
 
 def _validate_record(record: RunRecord, step: Step, context: Context) -> None:
-    """Check one scheduled attempt's identity, workload result and CPU coverage."""
+    """Check one scheduled attempt's identity, workload result and CPU coverage.
+
+    Args:
+        record: Benchmark record associated with the planned step.
+        step: Planned configuration, repetition, and execution order.
+        context: Frozen comparison context, including workload and provenance.
+
+    Raises:
+        BenchmarkError: Mixed context, duplicate, missing or reordered run records.
+            Observed CPU intervals exceed the run's measured duration.
+    """
     if record.step != step or record.context_id != context.digest:
         raise BenchmarkError(
             "Mixed context, duplicate, missing or reordered run records"
@@ -127,6 +168,15 @@ def _validate_record(record: RunRecord, step: Step, context: Context) -> None:
 
 
 def _validate_parity(experiment: Experiment) -> None:
+    """Select the parity evidence contract based on the plan and recorded execution
+    mode.
+
+    Args:
+        experiment: Comparison context, frozen plan, and retained run records.
+
+    Raises:
+        BenchmarkError: Output verification policy differs from the schedule.
+    """
     enabled = isinstance(experiment.config, ParityBenchmarkConfig)
     if enabled != (experiment.context.execution_mode == COMPARISON_MODE):
         raise BenchmarkError("Output verification policy differs from the schedule")
@@ -140,7 +190,16 @@ def _validate_parity(experiment: Experiment) -> None:
 
 
 def _validate_sequential_parity(records: tuple[RunRecord, ...], total: int) -> None:
-    """Check v3 coverage and consistency against the sequential reference."""
+    """Check v3 coverage and consistency against the sequential reference.
+
+    Args:
+        records: Retained run records in schedule order.
+        total: Total input images in the workload.
+
+    Raises:
+        BenchmarkError: Verification does not account for the frozen workload. Run
+            results contradict the sequential pixel reference.
+    """
     reference = None
     for index, record in enumerate(records):
         parity = record.parity
@@ -182,7 +241,18 @@ def _validate_sequential_parity(records: tuple[RunRecord, ...], total: int) -> N
 
 
 def validate(experiment: Experiment) -> None:
-    """Reject mixed provenance, reordered/duplicate records or dishonest accounting."""
+    """Reject mixed provenance, reordered/duplicate records or dishonest accounting.
+
+    Args:
+        experiment: Comparison context, frozen plan, and retained run records.
+
+    Raises:
+        BenchmarkError: Run plan differs from its declared seeded schedule.
+            Configuration differs from the fixed comparison context. More records
+            than planned executions. An experiment cannot execute more runs after
+            its first failure. Experiment completion status contradicts its
+            evidence.
+    """
     if experiment.plan != make_plan(experiment.config, experiment.experiment_id):
         raise BenchmarkError("Run plan differs from its declared seeded schedule")
     if (
@@ -210,7 +280,15 @@ def validate(experiment: Experiment) -> None:
 
 
 def _summarize_worker(workers: int, records: tuple[RunRecord, ...]) -> WorkerSummary:
-    """Aggregate one configuration's measured runs before baseline comparison."""
+    """Aggregate one configuration's measured runs before baseline comparison.
+
+    Args:
+        workers: Requested process count.
+        records: Retained run records in schedule order.
+
+    Returns:
+        Computed statistics for one worker configuration.
+    """
     durations = tuple(
         record.elapsed_seconds
         for record in records
@@ -262,7 +340,19 @@ def _summarize_worker(workers: int, records: tuple[RunRecord, ...]) -> WorkerSum
 def _compare_to_baseline(
     summary: WorkerSummary, baseline: float | None
 ) -> WorkerSummary:
-    """Attach finite ratio-of-means scaling values without rounding intermediates."""
+    """Attach finite ratio-of-means scaling values without rounding intermediates.
+
+    Args:
+        summary: Computed metrics for one worker configuration.
+        baseline: Complete measured mean duration for the versioned speedup baseline.
+
+    Returns:
+        Computed statistics for one worker configuration.
+
+    Raises:
+        BenchmarkError: Baseline and selected durations must be positive. Speedup
+            exceeds representable values.
+    """
     duration = summary.elapsed.mean if summary.elapsed is not None else None
     if baseline is None or duration is None or duration <= 0:
         raise BenchmarkError("Baseline and selected durations must be positive")
@@ -279,7 +369,12 @@ def _complete_summaries(
     counts: tuple[int, ...],
     records: tuple[RunRecord, ...],
 ) -> tuple[WorkerSummary, ...]:
-    """Aggregate complete evidence before comparing against the declared baseline."""
+    """Aggregate complete evidence before comparing against the declared baseline.
+
+    Args:
+        counts: Known outcome counts from retained evidence.
+        records: Retained run records in schedule order.
+    """
     summaries = tuple(
         _summarize_worker(
             workers,
@@ -298,6 +393,12 @@ def _complete_summaries(
 
 
 def _partial_custom(experiment: Experiment) -> tuple[WorkerSummary, ...]:
+    """Summarize retained successes per configuration and mark configurations with
+    missing repetitions.
+
+    Args:
+        experiment: Comparison context, frozen plan, and retained run records.
+    """
     summaries: list[WorkerSummary] = []
     for count in scheduled_counts(experiment.config):
         measured = tuple(

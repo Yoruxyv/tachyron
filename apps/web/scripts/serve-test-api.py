@@ -90,6 +90,16 @@ def observed_test_image(
     Playwright observes a live run before cancelling or reconnecting. Delays
     provide time for those actions, and an abrupt exit exercises the real pool's
     failure path. Keep this callable importable by spawn workers.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output_dir: New output directory for this run.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+
+    Returns:
+        One image result, with either a published output or a safe error code.
     """
     if root.name == "monitor-manual":
         sleep(0.065)

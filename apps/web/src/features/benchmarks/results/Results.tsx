@@ -18,6 +18,7 @@ import ResultsTable from './ResultsTable';
 import OutputVerification from './OutputVerification';
 
 const Charts = lazy(() => import('./Charts'));
+/** Comparison evidence and selection callbacks shared by the results view. */
 interface Props {
   readonly detail: HistoryDetail | null;
   readonly selected: number;
@@ -25,6 +26,14 @@ interface Props {
   readonly overview?: boolean;
 }
 
+/**
+ * Present headline metrics from the selected worker configuration.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.detail - Retained detail for the selected benchmark, when available.
+ * @param props.selected - Current selection held by the owning feature.
+ * @returns The rendered view for the current inputs.
+ */
 export function Kpis({
   detail,
   selected: preferred,
@@ -105,6 +114,16 @@ export function Kpis({
   );
 }
 
+/**
+ * Render metrics, decoded-output coverage, and configuration selection for one comparison.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.detail - Retained detail for the selected benchmark, when available.
+ * @param props.selected - Current selection held by the owning feature.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @param props.overview - Whether the results are rendered in the overview layout.
+ * @returns The rendered view for the current inputs.
+ */
 export default function Results({
   detail,
   selected: preferred,

@@ -125,14 +125,31 @@ class AdaptiveReceipt:
 
     @property
     def completed(self) -> bool:
+        """Report whether the validated adaptive receipt records completion."""
         return self.document["state"] == "COMPLETED"
 
 
 def _optional_number(value: object) -> float | None:
+    """Decode an optional duration while preserving unavailable observations.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Returns:
+        The computed measurement, or None when evidence is insufficient.
+    """
     return None if value is None else _number(value)
 
 
 def _workers(value: object) -> tuple[int, ...]:
+    """Validate the ordered supported worker counts retained by resource observation.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        ValueError: Invalid feasible worker observations.
+    """
     result = tuple(_integer(item) for item in _array(value))
     if result != tuple(sorted(set(result))) or any(
         item not in WORKERS for item in result
@@ -142,6 +159,16 @@ def _workers(value: object) -> tuple[int, ...]:
 
 
 def _resources(value: object) -> Resources:
+    """Decode resource observations and validate their compatibility fields and
+    estimates.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        ValueError: Invalid platform constraint observation. Invalid resource
+            estimate.
+    """
     data = _exact(value, {field.name for field in fields(Resources)})
     status = _string(data["constraint_status"])
     if status not in {
@@ -165,6 +192,16 @@ def _resources(value: object) -> Resources:
 
 
 def _policy(value: object, *, progressive: bool = False) -> CalibrationPolicy:
+    """Decode the policy fields required by the recorded calibration method.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        progressive: Whether the retained method includes the progressive trial work
+            budget.
+
+    Returns:
+        Validated calibration budget and selection settings.
+    """
     names = {field.name for field in fields(CalibrationPolicy)}
     if not progressive:
         names.remove("max_trial_images")
@@ -180,6 +217,16 @@ def _policy(value: object, *, progressive: bool = False) -> CalibrationPolicy:
 
 
 def _selection(value: object) -> Selection:
+    """Rebuild the recorded selection, rejecting contradictory estimates and invalid
+    status.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        ValueError: Invalid extrapolation. Duplicate worker estimate. Invalid
+            amortization evidence. Invalid worker selection.
+    """
     data = _exact(value, {field.name for field in fields(Selection)})
     estimates: list[Estimate] = []
     for value in _array(data["estimates"]):
@@ -233,6 +280,19 @@ def _trials(
     manifest: DatasetManifest,
     policy: CalibrationPolicy,
 ) -> tuple[Trial, ...]:
+    """Read trials in order and match each one against its retained execution evidence.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        data: Bytes or decoded fields being consumed at this boundary.
+        manifest: Frozen ordered input entries and their resource limits.
+        policy: Calibration settings and resource budget for this selection.
+
+    Raises:
+        ValueError: Invalid sample identity. Excessive calibration trials. Invalid
+            trial schedule. Trial contradicts its operational evidence. Duplicate
+            trial identity.
+    """
     names = tuple(_string(name) for name in _array(data["sample_paths"]))
     entries = {entry.relative_path: entry for entry in manifest.entries}
     if (
@@ -299,7 +359,15 @@ def _trials(
 
 
 def _profile_categories(calibration: dict[str, object]) -> dict[tuple[str, int], int]:
-    """Validate unique profile strata and their total observed input count."""
+    """Validate unique profile strata and their total observed input count.
+
+    Args:
+        calibration: Retained calibration report or its validated evidence.
+
+    Raises:
+        ValueError: Invalid profile strata. Duplicate profile stratum. Invalid
+            profile accounting.
+    """
     categories: dict[tuple[str, int], int] = {}
     for value in _array(calibration["profile_categories"]):
         parts = _array(value)
@@ -320,7 +388,17 @@ def _profile_categories(calibration: dict[str, object]) -> dict[tuple[str, int],
 
 
 def _profiles(calibration: dict[str, object], manifest: DatasetManifest) -> None:
-    """Validate observed variability and coverage separately from execution state."""
+    """Validate observed variability and coverage separately from execution state.
+
+    Args:
+        calibration: Retained calibration report or its validated evidence.
+        manifest: Frozen ordered input entries and their resource limits.
+
+    Raises:
+        ValueError: Missing sample metadata. Sample metadata contradicts input
+            identity. Invalid sample dimensions. Sample does not cover observed
+            categories.
+    """
     categories = _profile_categories(calibration)
     sample_profiles = _array(calibration["sample_profiles"])
     names = _array(calibration["sample_paths"])
@@ -362,7 +440,27 @@ def _progressive_evidence(
     selection: Selection,
     mode: str,
 ) -> None:
-    """Check progressive budgets/order without reinterpreting older reports."""
+    """Check progressive budgets/order without reinterpreting older reports.
+
+    Args:
+        calibration: Retained calibration report or its validated evidence.
+        manifest: Frozen ordered input entries and their resource limits.
+        policy: Calibration settings and resource budget for this selection.
+        resources: Observed resource and runtime constraints.
+        trials: Measured calibration trials in execution order.
+        seconds: Elapsed duration in seconds.
+        selection: Recorded worker selection or explicitly inconclusive decision.
+        mode: Recorded execution or calibration method that determines the applicable
+            contract.
+
+    Raises:
+        ValueError: Invalid progressive selection reason. Fallback estimates
+            contradict their measurements. Unmeasured fallback cannot claim
+            performance evidence. Invalid progressive calibration budget or stopping
+            reason. Calibration exceeds its image work budget. Trials contradict the
+            progressive schedule. Calibration phase costs exceed its duration.
+            Invalid pre-calibration work-budget bypass.
+    """
     budget = _integer(calibration["trial_image_budget"])
     stop = calibration["stop_reason"]
     allowed: set[str | None] = {
@@ -437,7 +535,21 @@ def _verify_full_execution(
     manifest: DatasetManifest,
     selection: Selection,
 ) -> str | None:
-    """Validate the full execution link separately from calibration evidence."""
+    """Validate the full execution link separately from calibration evidence.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        data: Bytes or decoded fields being consumed at this boundary.
+        manifest: Frozen ordered input entries and their resource limits.
+        selection: Recorded worker selection or explicitly inconclusive decision.
+
+    Returns:
+        The matching text or code, or None when unavailable.
+
+    Raises:
+        ValueError: Full execution contradicts adaptive receipt. Missing full
+            execution evidence.
+    """
     state = data["state"]
     full_resources = (
         None
@@ -474,6 +586,20 @@ def _read_adaptive_report(
     manifest: DatasetManifest,
     policy: CalibrationPolicy,
 ) -> tuple[dict[str, object], CalibrationEvidence, str | None]:
+    """Read the primary report and verify its owner, calibration, and full-run
+    evidence.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        admission: Admission evidence identifying the owned workload.
+        manifest: Frozen ordered input entries and their resource limits.
+        policy: Calibration settings and resource budget for this selection.
+
+    Raises:
+        ValueError: Invalid adaptive receipt owner/version. Invalid adaptive state.
+            Invalid calibration failure. Failed calibration cannot claim full
+            execution. Invalid adaptive accounting.
+    """
     mode = _string(admission["mode"])
     data = _exact(
         _read(directory, ADAPTIVE_REPORT_FILENAME),
@@ -549,7 +675,23 @@ def _validate_calibration_decision(
     seconds: float,
     setup: float,
 ) -> CalibrationEvidence:
-    """Reconstruct the decision from the linked trials under its recorded policy."""
+    """Reconstruct the decision from the linked trials under its recorded policy.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        calibration: Retained calibration report or its validated evidence.
+        manifest: Frozen ordered input entries and their resource limits.
+        policy: Calibration settings and resource budget for this selection.
+        mode: Recorded execution or calibration method that determines the applicable
+            contract.
+        seconds: Elapsed duration in seconds.
+        setup: Observed setup cost in seconds.
+
+    Raises:
+        ValueError: Invalid unconfirmed trial namespace. Trial costs exceed
+            calibration duration. Selection contradicts its measurements. Unmeasured
+            policy cannot be selected.
+    """
     resources = _resources(calibration["resources"])
     selection = _selection(calibration["selection"])
     trials = _trials(directory, calibration, manifest, policy)
@@ -590,6 +732,20 @@ def _validate_calibration_decision(
 def _timing_footer(
     directory: Path, identifier: str, data: dict[str, object]
 ) -> dict[str, object] | None:
+    """Read the optional timing footer and bind it to the exact published report.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        identifier: Calibration ID that both primary report and timing footer must
+            claim.
+        data: Bytes or decoded fields being consumed at this boundary.
+
+    Returns:
+        The matching result, or None when evidence is unavailable.
+
+    Raises:
+        ValueError: Invalid adaptive publication timing.
+    """
     path = directory / ADAPTIVE_TIMING_FILENAME
     if not path.exists() and not path.is_symlink():
         return None
@@ -616,7 +772,14 @@ def _timing_footer(
 
 
 def read_adaptive_receipt(directory: Path) -> AdaptiveReceipt:
-    """Validate the admission, primary report and ordered completion footer."""
+    """Validate the admission, primary report and ordered completion footer.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+
+    Raises:
+        ProcessingError: Adaptive receipts are invalid or unavailable.
+    """
     try:
         directory = dataset_root(directory)
         admission = _exact(
@@ -698,12 +861,22 @@ def inspect_adaptive(directory: Path) -> dict[str, object]:
 
     Returns persisted timing through primary-result publication. The final timing
     footer itself is excluded; returned/CLI total_seconds includes that footer.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
     """
     return read_adaptive_receipt(directory).document
 
 
 def calibration_runtime(environment: Environment) -> Environment:
-    """Compare calibration environments without volatile memory or Git metadata."""
+    """Compare calibration environments without volatile memory or Git metadata.
+
+    Args:
+        environment: Runtime and machine provenance recorded for the evidence.
+
+    Returns:
+        Recorded host and runtime identity. Unavailable facts remain None.
+    """
     return replace(
         environment, available_memory_mib=None, git_commit=None, git_dirty=None
     )
@@ -715,6 +888,19 @@ def _read_execution_context(
     config: TransformConfig,
     environment: Environment,
 ) -> dict[str, object]:
+    """Validate a linked execution's identifier, transformation, and calibration
+    runtime.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        execution_id: Identifier of the owning execution receipt.
+        config: Fixed image transformation and dimensions.
+        environment: Runtime and machine provenance recorded for the evidence.
+
+    Raises:
+        ValueError: Execution runtime contradicts the calibration. Execution
+            transform or identity contradicts the calibration.
+    """
     admission = _read(directory, EXECUTION_ADMISSION_FILENAME)
     observed = parse_environment(admission["environment"])
     if calibration_runtime(observed) != calibration_runtime(environment):
@@ -732,7 +918,14 @@ def verify_reuse_links(
     config: TransformConfig,
     calibration: CalibrationEvidence,
 ) -> str:
-    """Require matching transform and runtime for reuse; return its source timestamp."""
+    """Require matching transform and runtime for reuse; return its source timestamp.
+
+    Args:
+        directory: Run or receipt directory associated with this operation.
+        execution_id: Identifier of the owning execution receipt.
+        config: Fixed image transformation and dimensions.
+        calibration: Retained calibration report or its validated evidence.
+    """
     environment = calibration.resources.environment
     actual = _read_execution_context(
         directory / "execution", execution_id, config, environment

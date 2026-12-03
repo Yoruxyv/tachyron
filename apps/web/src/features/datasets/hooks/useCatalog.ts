@@ -3,12 +3,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, getDatasets } from '@/api/benchmarks';
 import type { Dataset } from '@/api/contracts';
 
+/**
+ * Translate catalog request failure into a safe message.
+ *
+ * @param error - Caught request, validation, or rendering failure.
+ */
 const failureText = (error: unknown) =>
   error instanceof ApiError
     ? error.message
     : 'Unable to load saved experiments.';
 
-/** Fetch the frozen dataset registry, aborting obsolete requests and exposing retry state. */
+/**
+ * Fetch the frozen dataset registry, aborting obsolete requests and exposing retry state.
+ * @returns Registered datasets, catalog request status, and actions to refresh or accept an imported dataset.
+ */
 export function useCatalog() {
   const committed = useRef(new Map<string, Dataset>());
   const [datasets, setDatasets] = useState<Dataset[]>([]);

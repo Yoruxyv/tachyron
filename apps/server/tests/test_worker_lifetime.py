@@ -42,6 +42,19 @@ def _process_with_descendant(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> ImageOutcome:
+    """Provide process with descendant behavior for the test.
+
+    Args:
+        marker: Marker supplied by the current test fixture.
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+
+    Returns:
+        One image result, with either a published output or a safe error code.
+    """
     if entry.relative_path == "b.png":
         child = multiprocessing.get_context("spawn").Process(target=sleep, args=(35,))
         try:
@@ -57,11 +70,26 @@ def _process_with_descendant(
 
 def _run_controller(root: Path, output: Path, marker: Path) -> None:
     # Replace only the test task. The real runner, pool initializer and receipts stay in use.
+    """Provide run controller behavior for the test.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        output: Destination under the caller's output namespace.
+        marker: Marker supplied by the current test fixture.
+    """
     operational.process_image = partial(_process_with_descendant, marker)
     run_local(root, output, TransformConfig(2, 2), 1, telemetry=True)
 
 
 def _live(process: psutil.Process) -> bool:
+    """Provide live behavior for the test.
+
+    Args:
+        process: Process whose identity or lifetime is being observed.
+
+    Returns:
+        True when the check described above succeeds, otherwise False.
+    """
     try:
         return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
     except psutil.NoSuchProcess:
@@ -69,6 +97,13 @@ def _live(process: psutil.Process) -> bool:
 
 
 def _wait_for_acknowledgement(controller: BaseProcess, marker: Path, ack: Path) -> None:
+    """Provide wait for acknowledgement behavior for the test.
+
+    Args:
+        controller: Controller supplied by the current test fixture.
+        marker: Marker supplied by the current test fixture.
+        ack: Ack supplied by the current test fixture.
+    """
     deadline = monotonic() + 15
     while controller.is_alive() and monotonic() < deadline:
         if marker.is_file() and ack.is_file():
@@ -78,12 +113,22 @@ def _wait_for_acknowledgement(controller: BaseProcess, marker: Path, ack: Path) 
 
 
 def _wait_for_exit(processes: tuple[psutil.Process, ...]) -> None:
+    """Provide wait for exit behavior for the test.
+
+    Args:
+        processes: Processes owned by the current executor.
+    """
     deadline = monotonic() + 8
     while monotonic() < deadline and any(_live(process) for process in processes):
         sleep(0.02)
 
 
 def _stop_probe(process: BaseProcess) -> None:
+    """Provide stop probe behavior for the test.
+
+    Args:
+        process: Process whose identity or lifetime is being observed.
+    """
     if process.pid is not None:
         if process.is_alive():
             process.kill()
@@ -93,6 +138,11 @@ def _stop_probe(process: BaseProcess) -> None:
 
 @pytest.mark.spawn
 def test_forced_controller_exit_stops_owned_worker_tree(tmp_path: Path) -> None:
+    """Check forced controller exit stops owned worker tree.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     root = tmp_path / "input"
     root.mkdir()
     for name in ("a.png", "b.png", "c.png"):
@@ -180,12 +230,26 @@ def test_forced_controller_exit_stops_owned_worker_tree(tmp_path: Path) -> None:
 def _delay_enrollment(
     ready: Event, release: Event, initialize: Callable[[], None]
 ) -> None:
+    """Provide delay enrollment behavior for the test.
+
+    Args:
+        ready: Ready supplied by the current test fixture.
+        release: Release supplied by the current test fixture.
+        initialize: Worker initializer invoked only after process containment is
+            established.
+    """
     ready.set()
     if release.wait(20):
         initialize()
 
 
 def _start_unenrolled_worker(ready: Event, release: Event) -> None:
+    """Provide start unenrolled worker behavior for the test.
+
+    Args:
+        ready: Ready supplied by the current test fixture.
+        release: Release supplied by the current test fixture.
+    """
     context = multiprocessing.get_context("spawn")
     with worker_initializer(partial(sleep, 25), 1) as initialize:
         worker = context.Process(
@@ -200,6 +264,7 @@ def _start_unenrolled_worker(ready: Event, release: Event) -> None:
 
 @pytest.mark.spawn
 def test_worker_exits_if_controller_dies_before_enrollment() -> None:
+    """Check worker exits if controller dies before enrollment."""
     context = multiprocessing.get_context("spawn")
     ready, release = context.Event(), context.Event()
     controller = context.Process(target=_start_unenrolled_worker, args=(ready, release))
@@ -230,15 +295,28 @@ def test_worker_exits_if_controller_dies_before_enrollment() -> None:
 if sys.platform == "win32":
 
     def _hold_enrolled(ready: Semaphore) -> None:
+        """Provide hold enrolled behavior for the test.
+
+        Args:
+            ready: Ready supplied by the current test fixture.
+        """
         ready.release()
         sleep(30)
 
     def _initialize_in_job(parent_job: str, initialize: Callable[[], None]) -> None:
+        """Provide initialize in job behavior for the test.
+
+        Args:
+            parent_job: Parent job supplied by the current test fixture.
+            initialize: Worker initializer invoked only after process containment is
+                established.
+        """
         join_worker_job(parent_job)
         initialize()
 
     @pytest.mark.spawn
     def test_windows_workers_can_enroll_from_different_job_hierarchies() -> None:
+        """Check windows workers can enroll from different job hierarchies."""
         context = multiprocessing.get_context("spawn")
         ready = context.Semaphore(0)
         children: list[BaseProcess] = []

@@ -50,7 +50,13 @@ if sys.argv[1:] == ["--api"]:
 
 
 def command(name: str, *arguments: str, cwd: Path) -> dict[str, object]:
-    """Exercise the installed console entry point with bounded execution."""
+    """Exercise the installed console entry point with bounded execution.
+
+    Args:
+        name: Filename or key used at this boundary.
+        cwd: Cwd supplied by the current test fixture.
+        *arguments: Parsed benchmark CLI options.
+    """
     suffix = ".exe" if sys.platform == "win32" else ""
     executable = Path(sysconfig.get_path("scripts")) / (name + suffix)
     result = subprocess.run(  # noqa: S603 -- Installed entry point, fixed arguments, no shell.
@@ -66,7 +72,12 @@ def command(name: str, *arguments: str, cwd: Path) -> dict[str, object]:
 
 
 def check_telemetry(root: Path, dataset: Path) -> None:
-    """Verify installed fixed-run telemetry and its receipt association."""
+    """Verify installed fixed-run telemetry and its receipt association.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        dataset: Dataset supplied by the current test fixture.
+    """
     output = root / "telemetry"
     result = command(
         "tachyron-execute",
@@ -91,7 +102,11 @@ def check_telemetry(root: Path, dataset: Path) -> None:
 
 
 def check_base(root: Path) -> None:
-    """Verify optional isolation, real spawn, and deterministic installed exports."""
+    """Verify optional isolation, real spawn, and deterministic installed exports.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+    """
     for name in ("fastapi", "pydantic", "uvicorn", "python_multipart"):
         assert importlib.util.find_spec(name) is None, name
     dataset = root / "input"

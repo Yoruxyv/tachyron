@@ -17,6 +17,7 @@ const receipt = {
   dataset,
   error_code: null,
 };
+/** Minimal XMLHttpRequest test double exposing upload ownership and callback behavior. */
 class UploadRequest {
   static readonly requests: UploadRequest[] = [];
   readonly upload: { onprogress: ((event: ProgressEvent) => void) | null } = {
@@ -32,9 +33,11 @@ class UploadRequest {
   open = vi.fn();
   setRequestHeader = vi.fn();
   send = vi.fn();
+  /** Register one constructed upload request for test assertions. */
   constructor() {
     UploadRequest.requests.push(this);
   }
+  /** Record that the upload transport was aborted. */
   abort() {
     this.onabort?.();
   }
@@ -43,6 +46,11 @@ beforeEach(() => {
   UploadRequest.requests.length = 0;
   vi.stubGlobal('XMLHttpRequest', UploadRequest);
 });
+/**
+ * Start the import upload with its test signal and inputs.
+ *
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 function upload(signal = new AbortController().signal) {
   const progress = vi.fn();
   const result = uploadImport(

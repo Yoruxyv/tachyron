@@ -12,6 +12,11 @@ import {
   runId,
 } from './operation-fixtures';
 
+/**
+ * Build a valid operation snapshot with retained task observations for rendering.
+ *
+ * @param events - Bounded observations in the order supplied by the server.
+ */
 function snapshot(...events: Record<string, unknown>[]) {
   const progress = {
     total: 8,
@@ -47,6 +52,11 @@ function snapshot(...events: Record<string, unknown>[]) {
   );
 }
 
+/**
+ * Build a task event used to exercise the supported monitor stages.
+ *
+ * @param index - Zero-based position in the relevant list.
+ */
 function task(index: number) {
   return within(
     screen.getByRole('heading', { name: `Task #${index}` }).closest('li')!,

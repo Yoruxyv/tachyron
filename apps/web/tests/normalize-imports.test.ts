@@ -14,12 +14,23 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 let root: string;
 
+/**
+ * Write a fixture file into the temporary normalization workspace.
+ *
+ * @param file - File selected by the user or created by the test.
+ * @param text - Text supplied by the owning caller.
+ */
 function write(file: string, text: string) {
   const target = join(root, file);
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, text);
 }
 
+/**
+ * Invoke the import normalizer for the configured fixture.
+ *
+ * @param flags - Flags supplied by the owning caller.
+ */
 function run(...flags: string[]) {
   return spawnSync(
     process.execPath,

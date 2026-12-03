@@ -2,9 +2,23 @@ import type { WorkerSummary } from '@/api/contracts';
 import { metric } from '@/lib/format';
 import { configurationLabel } from './chartData';
 
+/**
+ * Format the count of available resource observations for the selected metric.
+ *
+ * @param count - Number of items or requested process workers for this configuration.
+ */
 const availableRuns = (count: number) =>
   `${count} ${count === 1 ? 'run' : 'runs'}`;
 
+/**
+ * Provide the tabular view of the benchmark configurations and available metrics.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.summaries - Server-computed measurements by configuration.
+ * @param props.selected - Current selection held by the owning feature.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @returns The rendered view for the current inputs.
+ */
 export default function ResultsTable({
   summaries,
   selected,

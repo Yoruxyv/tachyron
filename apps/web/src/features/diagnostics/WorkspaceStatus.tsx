@@ -3,6 +3,13 @@ import { useCallback, useRef, useState } from 'react';
 import ConnectionTroubleshooting from './ConnectionTroubleshooting';
 import type { useApiHealth } from './hooks/useApiHealth';
 
+/**
+ * Render status messages for API connectivity and workspace resource availability.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.health - Current API health observations and their freshness.
+ * @returns The rendered view for the current inputs.
+ */
 export default function WorkspaceStatus({
   health,
 }: {

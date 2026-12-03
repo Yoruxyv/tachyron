@@ -17,15 +17,34 @@ const manualBody = {
   height: 12,
 };
 
+/**
+ * Locate the live worker monitor in the current browser view.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ */
 function monitor(page: Page) {
   return page.getByRole('region', { name: 'Live Worker Monitor' });
 }
 
+/**
+ * Select one execution option through the browser control.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ * @param name - Name or identifier supplied by the current caller.
+ * @param option - Option supplied by the owning caller.
+ */
 async function choose(page: Page, name: string, option: RegExp) {
   await page.getByRole('combobox', { name, exact: true }).click();
   await page.getByRole('option', { name: option }).click();
 }
 
+/**
+ * Set up the operational form for the selected execution mode.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ * @param mode - Selected benchmark or operational execution mode.
+ * @param name - Name or identifier supplied by the current caller.
+ */
 async function configure(
   page: Page,
   mode: 'manual' | 'adaptive',
@@ -43,12 +62,24 @@ async function configure(
   if (mode === 'manual') await choose(page, 'Worker count', /^2 workers$/u);
 }
 
+/**
+ * Locate operational status text used to wait for a verified state.
+ *
+ * @param request - Current request and its options.
+ * @param runId - Operational run identifier for admission recovery or monitoring.
+ */
 async function status(request: APIRequestContext, runId: string) {
   const response = await request.get(`/api/operations/${runId}`, { headers });
   expect(response.status()).toBe(200);
   return parseOperation(await response.json(), runId, null);
 }
 
+/**
+ * Wait for the accepted operational request and capture its response.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ * @param action - Action supplied by the owning caller.
+ */
 async function accepted(page: Page, action: () => Promise<void>) {
   const response = page.waitForResponse(
     (result) =>

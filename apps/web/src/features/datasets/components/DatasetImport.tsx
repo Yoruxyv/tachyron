@@ -3,7 +3,13 @@ import { importTerminal } from '@/api/datasetImports';
 import type { useDatasetImport } from '../hooks/useDatasetImport';
 import FolderReview from './FolderReview';
 
-/** One modal owns review and progress; closing it never abandons an operation. */
+/**
+ * One modal owns review and progress; closing it never abandons an operation.
+ * @param props - Inputs for this view or operation.
+ * @param props.importer - Folder review and upload state and actions owned by the import hook.
+ * @param props.disabled - Whether the caller has blocked this interaction.
+ * @returns The rendered view for the current inputs.
+ */
 export default function DatasetImport({
   importer,
   disabled = false,
@@ -122,6 +128,11 @@ export default function DatasetImport({
   );
 }
 
+/**
+ * Open the import review dialog when its owner is available.
+ *
+ * @param dialog - Dialog owned by the current review or troubleshooting view.
+ */
 function showImportDialog(dialog: HTMLDialogElement) {
   const opener = document.activeElement;
   const root = document.documentElement;
@@ -129,6 +140,11 @@ function showImportDialog(dialog: HTMLDialogElement) {
   if (innerWidth > root.clientWidth) root.style.scrollbarGutter = 'stable';
   root.style.overflow = 'hidden';
   // Native bubbling also covers the diagnostics toast portaled into this dialog.
+  /**
+   * Handle keyboard focus and dismissal while the review dialog is open.
+   *
+   * @param event - Lifecycle observation or browser event being handled.
+   */
   const keydown = (event: KeyboardEvent) => containFocus(event, dialog);
   dialog.addEventListener('keydown', keydown);
   dialog.showModal();
@@ -154,6 +170,12 @@ function showImportDialog(dialog: HTMLDialogElement) {
   };
 }
 
+/**
+ * Keep dialog focus local while review is active.
+ *
+ * @param event - Lifecycle observation or browser event being handled.
+ * @param dialog - Dialog owned by the current review or troubleshooting view.
+ */
 function containFocus(event: KeyboardEvent, dialog: HTMLDialogElement) {
   if (event.key !== 'Tab') return;
   const controls = dialog.querySelectorAll<HTMLElement>(
@@ -173,6 +195,11 @@ function containFocus(event: KeyboardEvent, dialog: HTMLDialogElement) {
   }
 }
 
+/**
+ * Translate import state into a progress or recovery message.
+ *
+ * @param importer - Folder review and upload state and actions owned by the import hook.
+ */
 function statusText(importer: ReturnType<typeof useDatasetImport>): string {
   const included = importer.selection.included.length;
   if (importer.reviewing) return 'Inspecting selected folder entries…';

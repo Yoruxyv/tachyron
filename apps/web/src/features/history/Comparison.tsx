@@ -6,6 +6,7 @@ import Results from '@/features/benchmarks/results/Results';
 import HistoryInspector from './HistoryInspector';
 import type { useHistory } from './hooks/useHistory';
 
+/** Selected experiment evidence and actions for the comparison view. */
 interface Props {
   readonly history: ReturnType<typeof useHistory>;
   readonly selected: number;
@@ -14,6 +15,17 @@ interface Props {
   readonly historyView?: boolean;
 }
 
+/**
+ * Render a retained comparison or its appropriate loading and error state.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.history - Retained benchmark history state and its navigation actions.
+ * @param props.selected - Current selection held by the owning feature.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @param props.children - Content to render inside this view or boundary.
+ * @param props.historyView - Whether the active navigation destination is History.
+ * @returns The rendered view for the current inputs.
+ */
 export default function Comparison({
   history,
   selected,

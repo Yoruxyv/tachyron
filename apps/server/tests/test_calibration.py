@@ -10,7 +10,11 @@ from tachyron.execution.calibration import CalibrationPolicy, Trial, select_work
 
 
 def observations() -> Telemetry:
-    """Provide complete synthetic resource observations for pure selection tests."""
+    """Provide complete synthetic resource observations for pure selection tests.
+
+    Returns:
+        Resource observations with explicit availability and sample accounting.
+    """
     return Telemetry(
         observations=3,
         cpu_samples=2,
@@ -27,7 +31,11 @@ def observations() -> Telemetry:
 
 
 def trials(policy: CalibrationPolicy) -> tuple[Trial, ...]:
-    """Create exact two-size timings with explicit nonzero startup costs."""
+    """Create exact two-size timings with explicit nonzero startup costs.
+
+    Args:
+        policy: Calibration settings and resource budget for this selection.
+    """
     result: list[Trial] = []
     for workers, slope in ((1, 0.1), (2, 0.06), (4, 0.03), (8, 0.04)):
         for size in (policy.sample_files // 2, policy.sample_files):
@@ -65,11 +73,18 @@ def trials(policy: CalibrationPolicy) -> tuple[Trial, ...]:
 def test_policy_rejects_unbounded_or_ambiguous_inputs(
     field: str, value: object
 ) -> None:
+    """Check policy rejects unbounded or ambiguous inputs.
+
+    Args:
+        field: Field supplied by the current test fixture.
+        value: Untrusted decoded value or candidate to validate.
+    """
     with pytest.raises(ValueError, match=r"Calibration|Fallback"):
         replace(CalibrationPolicy(), **{field: value})
 
 
 def test_selection_pays_calibration_and_counts_startup_once() -> None:
+    """Check selection pays calibration and counts startup once."""
     policy = CalibrationPolicy()
     result = select_workers(trials(policy), 1000, (1, 2, 4, 8), policy, 10, 2)
     assert result.status == "SELECTED"
@@ -80,6 +95,7 @@ def test_selection_pays_calibration_and_counts_startup_once() -> None:
 
 
 def test_calibration_can_cost_more_than_it_saves() -> None:
+    """Check calibration can cost more than it saves."""
     policy = CalibrationPolicy()
     result = select_workers(trials(policy), 1000, (1, 2, 4, 8), policy, 80, 2)
     assert result.status == "SELECTED"
@@ -95,6 +111,12 @@ def test_calibration_can_cost_more_than_it_saves() -> None:
     "failure", ["noisy", "failed", "missing", "rss", "negative_slope"]
 )
 def test_inadequate_evidence_abstains(failure: str) -> None:
+    """Check inadequate evidence abstains.
+
+    Args:
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     policy = CalibrationPolicy()
     evidence = list(trials(policy))
     if failure == "noisy":
@@ -118,6 +140,7 @@ def test_inadequate_evidence_abstains(failure: str) -> None:
 
 
 def test_fewer_cores_change_feasibility_without_predicting_a_winner() -> None:
+    """Check fewer cores change feasibility without predicting a winner."""
     policy = CalibrationPolicy()
     evidence = tuple(item for item in trials(policy) if item.workers <= 2)
     result = select_workers(evidence, 1000, (1, 2), policy, 1, 1)

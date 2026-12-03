@@ -64,6 +64,12 @@ _OPERATIONS = "/api/operations"
 
 
 def _settings(tmp_path: Path, count: int = 3) -> Settings:
+    """Provide settings behavior for the test.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        count: Number of inputs or observations used by the operation.
+    """
     root = (
         make_manifest(tmp_path / "input").root
         if count == 3
@@ -73,6 +79,12 @@ def _settings(tmp_path: Path, count: int = 3) -> Settings:
 
 
 def _submit(client: TestClient, body: dict[str, object]) -> tuple[str, LiveSnapshot]:
+    """Provide submit behavior for the test.
+
+    Args:
+        client: Test client used to send requests without an external server.
+        body: Validated request body for admission.
+    """
     response = client.post(_OPERATIONS, json=body)
     assert response.status_code == 202, response.text
     assert response.headers["cache-control"] == "no-store"
@@ -84,6 +96,17 @@ def _submit(client: TestClient, body: dict[str, object]) -> tuple[str, LiveSnaps
 
 
 def _poll(client: TestClient, path: str, after: int | None = None) -> LiveSnapshot:
+    """Provide poll behavior for the test.
+
+    Args:
+        client: Test client used to send requests without an external server.
+        path: Path supplied to the filesystem check or reader.
+        after: Last observed sequence cursor. None requests the current retained
+            view.
+
+    Returns:
+        Bounded operation state and retained worker observations.
+    """
     response = client.get(path, params={"after": after} if after is not None else None)
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
@@ -93,6 +116,16 @@ def _poll(client: TestClient, path: str, after: int | None = None) -> LiveSnapsh
 def _wait(
     client: TestClient, path: str, until: Callable[[LiveSnapshot], bool]
 ) -> LiveSnapshot:
+    """Provide wait behavior for the test.
+
+    Args:
+        client: Test client used to send requests without an external server.
+        path: Path supplied to the filesystem check or reader.
+        until: Callable used for until in this operation.
+
+    Returns:
+        Bounded operation state and retained worker observations.
+    """
     deadline = monotonic() + 75
     while monotonic() < deadline:
         snapshot = _poll(client, path)
@@ -109,7 +142,21 @@ def held_image(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> ImageOutcome:
-    """Hold genuine spawned work until the test releases the output namespace."""
+    """Hold genuine spawned work until the test releases the output namespace.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output: Destination under the caller's output namespace.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+
+    Returns:
+        One image result, with either a published output or a safe error code.
+
+    Raises:
+        RuntimeError: Test worker release timed out.
+    """
     (output / "worker-entered").touch()
     deadline = monotonic() + 30
     while not (output / "worker-release").exists():
@@ -120,10 +167,23 @@ def held_image(
 
 
 def _state_is_terminal(snapshot: LiveSnapshot) -> bool:
+    """Provide state is terminal behavior for the test.
+
+    Args:
+        snapshot: Point-in-time observation or retained snapshot being checked.
+
+    Returns:
+        True when the check described above succeeds, otherwise False.
+    """
     return snapshot.state in TERMINAL
 
 
 def test_operational_request_trust_and_validation(tmp_path: Path) -> None:
+    """Check operational request trust and validation.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     with local_client(create_app(_settings(tmp_path))) as client:
         invalid_bodies: tuple[dict[str, object], ...] = (
             {**_MANUAL, "workers": True},
@@ -189,6 +249,18 @@ def test_adaptive_api_reports_the_measured_decision(
     workers: int,
     fallback: bool,
 ) -> None:
+    """Check adaptive API reports the measured decision.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        max_seconds: Upper bound on seconds.
+        status: HTTP response status or code expected by the caller.
+        workers: Requested process count.
+        fallback: Worker count to use when measurements do not support a selection.
+    """
     settings = _settings(tmp_path, 512)
     monkeypatch.setattr(operations, "perf_counter", lambda: controlled.now)
     monkeypatch.setattr(reuse, "observe_resources", adaptive.observe_resources)
@@ -268,6 +340,12 @@ def test_operation_never_overwrites_an_existing_output_namespace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check operation never overwrites an existing output namespace.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     settings = _settings(tmp_path)
     run_id = UUID("6477e209-306c-4ef6-9649-f83d940ac61d")
     work = settings.data_dir / "operations" / str(run_id)
@@ -288,6 +366,11 @@ def test_operation_never_overwrites_an_existing_output_namespace(
 
 @pytest.mark.spawn
 def test_operation_uses_frozen_registered_image_identity(tmp_path: Path) -> None:
+    """Check operation uses frozen registered image identity.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "input")
     settings = Settings({"tiny": manifest.root}, tmp_path / "history")
     with local_client(create_app(settings)) as client:
@@ -311,12 +394,28 @@ def test_manual_polling_is_bounded_and_independent_of_slow_reader(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check manual polling is bounded and independent of slow reader.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     settings = _settings(tmp_path, 80)
     monkeypatch.setattr(operational, "process_image", held_image)
     captured, release_reader = Event(), Event()
     original_snapshot = LiveTelemetry.snapshot
 
     def slow_response(live: LiveTelemetry, after: int | None = None) -> LiveSnapshot:
+        """Provide slow response behavior for the test.
+
+        Args:
+            live: Optional live telemetry owner for the active operation.
+            after: Last observed sequence cursor. None requests the current retained
+                view.
+
+        Returns:
+            Bounded operation state and retained worker observations.
+        """
         snapshot = original_snapshot(live, after)
         if after == 1:
             captured.set()
@@ -328,6 +427,7 @@ def test_manual_polling_is_bounded_and_independent_of_slow_reader(
         barrier = Barrier(2)
 
         def submit_together() -> tuple[int, str]:
+            """Provide submit together behavior for the test."""
             barrier.wait(timeout=10)
             response = client.post(_OPERATIONS, json=_MANUAL)
             return response.status_code, response.headers.get("location", "")
@@ -409,6 +509,12 @@ def test_manual_polling_is_bounded_and_independent_of_slow_reader(
 def test_cancellation_drains_actual_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check cancellation drains actual worker.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     settings = _settings(tmp_path, 12)
     monkeypatch.setattr(operational, "process_image", held_image)
     with local_client(create_app(settings)) as client:
@@ -448,6 +554,12 @@ def test_crash_leaves_unknown_attempts_and_observed_exit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check crash leaves unknown attempts and observed exit.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     settings = _settings(tmp_path)
     monkeypatch.setattr(operational, "process_image", abrupt_exit)
     with local_client(create_app(settings)) as client:
@@ -487,6 +599,13 @@ def test_adaptive_trials_stream_genuine_observations_and_reconcile(
     monkeypatch: pytest.MonkeyPatch,
     crash_trial: bool,
 ) -> None:
+    """Check adaptive trials stream genuine observations and reconcile.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        crash_trial: Whether to exercise the crash trial case.
+    """
     settings = _settings(tmp_path, 288)
     if crash_trial:
         monkeypatch.setattr(operational, "process_image", abrupt_exit)
@@ -502,6 +621,13 @@ def test_adaptive_trials_stream_genuine_observations_and_reconcile(
     def two_candidates(
         config: TransformConfig, pixels: int, compressed_bytes: int
     ) -> Resources:
+        """Provide two candidates behavior for the test.
+
+        Args:
+            config: Fixed image transformation and dimensions.
+            pixels: Decoded size, measured in pixels.
+            compressed_bytes: Compressed input size used in feasibility estimates.
+        """
         return replace(observe(config, pixels, compressed_bytes), candidates=(1, 2))
 
     monkeypatch.setattr(adaptive, "observe_resources", two_candidates)
@@ -552,6 +678,13 @@ def test_adaptive_trials_stream_genuine_observations_and_reconcile(
 def _adaptive_events(
     client: TestClient, path: str, cursor: int
 ) -> tuple[LiveSnapshot, list[dict[str, object]]]:
+    """Provide adaptive events behavior for the test.
+
+    Args:
+        client: Test client used to send requests without an external server.
+        path: Path supplied to the filesystem check or reader.
+        cursor: Cursor supplied by the current test fixture.
+    """
     events: list[dict[str, object]] = []
     deadline = monotonic() + 75
     while monotonic() < deadline:
@@ -574,6 +707,12 @@ def test_unavailable_transport_keeps_receipt_progress(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check unavailable transport keeps receipt progress.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     settings = _settings(tmp_path)
     monkeypatch.setattr(runner, "WorkerTelemetry", Mock(side_effect=OSError("private")))
     with local_client(create_app(settings)) as client:
@@ -600,9 +739,23 @@ def test_unconfirmed_shutdown_closes_admission(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check unconfirmed shutdown closes admission.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     shutdown = operational._shutdown_pool
 
     def lose_confirmation(pool: operational.ProcessPoolExecutor) -> None:
+        """Inject the lose confirmation scenario at this boundary.
+
+        Args:
+            pool: Owned process executor for the current batch.
+
+        Raises:
+            OSError: Injected failure for this test path.
+        """
         shutdown(pool)
         raise OSError("private")
 
@@ -623,12 +776,29 @@ def test_queued_cancellation_never_starts_a_pool(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check queued cancellation never starts a pool.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     ready = Event()
     next_job = Coordinator._next_job
 
     def gated_next_job(
         manager: Coordinator,
     ) -> operations.OperationalJob | tuple[Job, Event] | None:
+        """Provide gated next job behavior for the test.
+
+        Args:
+            manager: Coordinator injected by the API request dependency.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+
+        Raises:
+            RuntimeError: Test coordinator was not released.
+        """
         if not ready.wait(10):
             raise RuntimeError("Test coordinator was not released")
         return next_job(manager)
@@ -652,6 +822,11 @@ def test_queued_cancellation_never_starts_a_pool(
 
 @pytest.mark.spawn
 def test_adaptive_cli_artifact_uses_the_same_workflow_snapshot(tmp_path: Path) -> None:
+    """Check adaptive CLI artifact uses the same workflow snapshot.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "input")
     output = tmp_path / "output"
     result = run_adaptive(manifest.root, output, TransformConfig(2, 2), telemetry=True)
@@ -669,6 +844,12 @@ def test_old_job_snapshots_are_evicted_without_reusing_ids(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check old job snapshots are evicted without reusing ids.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(
         operations.OperationalJob,
         "execute",
@@ -689,6 +870,11 @@ def test_old_job_snapshots_are_evicted_without_reusing_ids(
 
 
 def test_reuse_api_only_accepts_a_local_calibration_id(tmp_path: Path) -> None:
+    """Check reuse API only accepts a local calibration ID.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     settings = _settings(tmp_path)
     source = str(uuid4())
     request: dict[str, object] = {

@@ -56,6 +56,11 @@ class Clock:
 
 @pytest.fixture
 def controlled(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """Provide controlled behavior for the test.
+
+    Args:
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     clock = Clock()
     environment = replace(
         example_experiment().context.environment,
@@ -68,6 +73,13 @@ def controlled(monkeypatch: pytest.MonkeyPatch) -> Clock:
     def observe(
         config: TransformConfig, pixels: int, compressed_bytes: int
     ) -> Resources:
+        """Provide observe behavior for the test.
+
+        Args:
+            config: Fixed image transformation and dimensions.
+            pixels: Decoded size, measured in pixels.
+            compressed_bytes: Compressed input size used in feasibility estimates.
+        """
         return Resources(
             environment,
             None,
@@ -88,6 +100,20 @@ def controlled(monkeypatch: pytest.MonkeyPatch) -> Clock:
         on_outcome: Callable[[int, ImageOutcome], None],
         telemetry: WorkerTelemetry | None = None,
     ) -> PoolAccounting:
+        """Provide account behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            workers: Requested process count.
+            cancelled: Cooperative stop callback. A true result requests cancellation.
+            on_outcome: Callback that durably acknowledges a validated image result.
+            telemetry: Optional observation sink owned by this execution.
+
+        Returns:
+            Ordered outcomes, proven unstarted indices, and observed pool state.
+        """
         outcomes: list[ImageOutcome | None] = [None] * len(manifest.entries)
         for index, entry in enumerate(manifest.entries):
             if cancelled():
@@ -110,6 +136,20 @@ def controlled(monkeypatch: pytest.MonkeyPatch) -> Clock:
         live: LiveTelemetry | None = None,
         trial: TrialScope | None = None,
     ) -> tuple[ExecutionResult, float, Telemetry]:
+        """Provide measure behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            workers: Requested process count.
+            cancelled: Cooperative stop callback. A true result requests cancellation.
+            live: Optional live telemetry owner for the active operation.
+            trial: Scope identifying a calibration measurement in the live view.
+
+        Returns:
+            Execution result, elapsed wall time in seconds, and sampled resources.
+        """
         with (
             pytest.raises(BenchmarkError, match="Another benchmark"),
             experiment_lock(),
@@ -142,6 +182,13 @@ def controlled(monkeypatch: pytest.MonkeyPatch) -> Clock:
 def test_measured_selection_and_linked_receipts_under_one_lock(
     tmp_path: Path, controlled: Clock
 ) -> None:
+    """Check measured selection and linked receipts under one lock.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+    """
     root = image_dataset(tmp_path / "input", 512)
     result = run_adaptive(
         root,
@@ -178,6 +225,18 @@ def test_adaptive_telemetry_preserves_preselection_interruption(
     state: str,
     reason: str,
 ) -> None:
+    """Check adaptive telemetry preserves preselection interruption.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+        state: Current or requested lifecycle state.
+        reason: Recorded reason for an unavailable observation or fallback.
+    """
     manifest = make_manifest(tmp_path / "input")
     output = tmp_path / "output"
     monkeypatch.setattr(adaptive, "_calibrate", Mock(side_effect=failure))
@@ -198,6 +257,13 @@ def test_adaptive_telemetry_preserves_preselection_interruption(
 def test_budget_abstains_and_still_executes_full_workload(
     tmp_path: Path, controlled: Clock
 ) -> None:
+    """Check budget abstains and still executes full workload.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+    """
     root = image_dataset(tmp_path / "input", 512)
     result = run_adaptive(
         root,
@@ -218,6 +284,14 @@ def test_budget_abstains_and_still_executes_full_workload(
 def test_user_cancellation_during_calibration_does_not_start_full_work(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check user cancellation during calibration does not start full work.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     root = image_dataset(tmp_path / "input", 512)
     cancelled = Event()
     measure = adaptive._measure
@@ -229,6 +303,18 @@ def test_user_cancellation_during_calibration_does_not_start_full_work(
         workers: int,
         stop: Callable[[], bool],
     ) -> tuple[ExecutionResult, float, Telemetry]:
+        """Coordinate the cancel after trial step in the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            workers: Requested process count.
+            stop: End of the measured interval.
+
+        Returns:
+            Execution result, elapsed wall time in seconds, and sampled resources.
+        """
         result = measure(manifest, directory, config, workers, stop)
         cancelled.set()
         return result
@@ -257,6 +343,14 @@ def test_user_cancellation_during_calibration_does_not_start_full_work(
 def test_resource_change_invalidates_selection_before_full_execution(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check resource change invalidates selection before full execution.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     root = image_dataset(tmp_path / "input", 512)
     measure = adaptive._measure
 
@@ -267,6 +361,18 @@ def test_resource_change_invalidates_selection_before_full_execution(
         workers: int,
         stop: Callable[[], bool],
     ) -> tuple[ExecutionResult, float, Telemetry]:
+        """Provide constrain after trials behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            workers: Requested process count.
+            stop: End of the measured interval.
+
+        Returns:
+            Execution result, elapsed wall time in seconds, and sampled resources.
+        """
         result = measure(manifest, directory, config, workers, stop)
         if controlled.trial_count == 12:
             controlled.constrain = True
@@ -289,6 +395,14 @@ def test_resource_change_invalidates_selection_before_full_execution(
 def test_resource_rejection_prevents_any_full_processing(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check resource rejection prevents any full processing.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     current = adaptive.observe_resources(TransformConfig(2, 2), 1, 1)
     monkeypatch.setattr(
@@ -307,6 +421,14 @@ def test_resource_rejection_prevents_any_full_processing(
 def test_frozen_identity_survives_change_between_calibration_and_execution(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check frozen identity survives change between calibration and execution.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     calibrate = adaptive._calibrate
 
@@ -318,6 +440,16 @@ def test_frozen_identity_survives_change_between_calibration_and_execution(
         control: adaptive._Control,
         setup: float,
     ) -> adaptive.Calibration:
+        """Provide mutate behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            policy: Calibration settings and resource budget for this selection.
+            control: Control supplied by the current test fixture.
+            setup: Observed setup cost in seconds.
+        """
         result = calibrate(manifest, directory, config, policy, control, setup)
         (manifest.root / "0.png").write_bytes(b"changed after admission")
         return result
@@ -337,6 +469,14 @@ def test_frozen_identity_survives_change_between_calibration_and_execution(
 def test_inspection_rejects_corrupt_or_contradictory_evidence(
     tmp_path: Path, controlled: Clock, corruption: str
 ) -> None:
+    """Check inspection rejects corrupt or contradictory evidence.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        corruption: Corruption supplied by the current test fixture.
+    """
     manifest = make_manifest(tmp_path / "input")
     output = tmp_path / "output"
     run_adaptive(manifest.root, output, TransformConfig(2, 2))
@@ -377,6 +517,15 @@ def test_invalid_adaptive_timing_preserves_inspection_and_reuse_errors(
     capsys: pytest.CaptureFixture[str],
     invalid_seconds: bool | float | int,
 ) -> None:
+    """Check invalid adaptive timing preserves inspection and reuse errors.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+        invalid_seconds: Invalid seconds supplied by the current test fixture.
+    """
     manifest = make_manifest(tmp_path / "input")
     source = tmp_path / "source"
     run_adaptive(manifest.root, source, TransformConfig(2, 2))
@@ -408,11 +557,26 @@ def test_invalid_adaptive_timing_preserves_inspection_and_reuse_errors(
 def test_adaptive_publication_retains_distinct_timing_boundaries(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check adaptive publication retains distinct timing boundaries.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     costs = {"adaptive-admission.json": 1, "adaptive.json": 2, "timing.json": 4}
     written: list[str] = []
     publish = adaptive.publish_bytes
 
     def time_publication(directory: Path, name: str, data: bytes) -> None:
+        """Provide time publication behavior for the test.
+
+        Args:
+            directory: Run or receipt directory associated with this operation.
+            name: Filename or key used at this boundary.
+            data: Bytes or decoded fields being consumed at this boundary.
+        """
         publish(directory, name, data)
         written.append(name)
         controlled.now += costs[name]
@@ -439,10 +603,29 @@ def test_adaptive_publication_retains_distinct_timing_boundaries(
 def test_final_publication_failure_remains_unconfirmed(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
+    """Check final publication failure remains unconfirmed.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        missing: Missing supplied by the current test fixture.
+    """
     manifest = make_manifest(tmp_path / "input")
     publish = adaptive.publish_bytes
 
     def fail_publication(directory: Path, name: str, data: bytes) -> None:
+        """Inject the fail publication scenario at this boundary.
+
+        Args:
+            directory: Run or receipt directory associated with this operation.
+            name: Filename or key used at this boundary.
+            data: Bytes or decoded fields being consumed at this boundary.
+
+        Raises:
+            OSError: private storage failure.
+        """
         if name == missing:
             raise OSError("private storage failure")
         publish(directory, name, data)
@@ -466,6 +649,15 @@ def test_interrupt_at_final_execution_boundary_preserves_partial_evidence(
     monkeypatch: pytest.MonkeyPatch,
     execution_started: bool,
 ) -> None:
+    """Check interrupt at final execution boundary preserves partial evidence.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        execution_started: Whether to exercise the execution started case.
+    """
     root = make_manifest(tmp_path / "input").root
     output = tmp_path / "output"
     measure = adaptive._measure
@@ -478,6 +670,21 @@ def test_interrupt_at_final_execution_boundary_preserves_partial_evidence(
         workers: int,
         stop: Callable[[], bool],
     ) -> tuple[ExecutionResult, float, Telemetry]:
+        """Inject the interrupt once scenario at this boundary.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            workers: Requested process count.
+            stop: End of the measured interval.
+
+        Returns:
+            Execution result, elapsed wall time in seconds, and sampled resources.
+
+        Raises:
+            KeyboardInterrupt: Injected failure for this test path.
+        """
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -504,6 +711,14 @@ def test_interrupt_at_final_execution_boundary_preserves_partial_evidence(
 def test_unconfirmed_trial_preserves_prior_measurements_and_stops(
     tmp_path: Path, controlled: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check unconfirmed trial preserves prior measurements and stops.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     root = image_dataset(tmp_path / "input", 512)
     measure = adaptive._measure
 
@@ -514,6 +729,21 @@ def test_unconfirmed_trial_preserves_prior_measurements_and_stops(
         workers: int,
         stop: Callable[[], bool],
     ) -> tuple[ExecutionResult, float, Telemetry]:
+        """Inject the fail second scenario at this boundary.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            workers: Requested process count.
+            stop: End of the measured interval.
+
+        Returns:
+            Execution result, elapsed wall time in seconds, and sampled resources.
+
+        Raises:
+            OSError: private second-trial failure.
+        """
         if controlled.trial_count == 1:
             raise OSError("private second-trial failure")
         return measure(manifest, directory, config, workers, stop)
@@ -533,6 +763,11 @@ def test_unconfirmed_trial_preserves_prior_measurements_and_stops(
 
 
 def test_host_lock_rejects_before_adaptive_admission(tmp_path: Path) -> None:
+    """Check host lock rejects before adaptive admission.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "input")
     with experiment_lock(), pytest.raises(BenchmarkError, match="Another benchmark"):
         run_adaptive(manifest.root, tmp_path / "output", TransformConfig(2, 2))
@@ -542,6 +777,14 @@ def test_host_lock_rejects_before_adaptive_admission(tmp_path: Path) -> None:
 def test_adaptive_cli_and_inspection_share_python_contract(
     tmp_path: Path, controlled: Clock, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check adaptive CLI and inspection share python contract.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     manifest = make_manifest(tmp_path / "input")
     output = tmp_path / "output"
     assert (
@@ -574,12 +817,25 @@ def test_adaptive_cli_and_inspection_share_python_contract(
 def test_actual_calibration_spawn_and_small_fallback_preserve_outputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check actual calibration spawn and small fallback preserve outputs.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     root = image_dataset(tmp_path / "input", 512)
     observe = adaptive.observe_resources
 
     def two_candidates(
         config: TransformConfig, pixels: int, compressed_bytes: int
     ) -> Resources:
+        """Provide two candidates behavior for the test.
+
+        Args:
+            config: Fixed image transformation and dimensions.
+            pixels: Decoded size, measured in pixels.
+            compressed_bytes: Compressed input size used in feasibility estimates.
+        """
         return replace(observe(config, pixels, compressed_bytes), candidates=(1, 2))
 
     monkeypatch.setattr(adaptive, "observe_resources", two_candidates)
@@ -601,6 +857,13 @@ def test_actual_calibration_spawn_and_small_fallback_preserve_outputs(
 def test_catastrophic_trial_failure_never_retries_full_workload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel_after_failure: bool
 ) -> None:
+    """Check catastrophic trial failure never retries full workload.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        cancel_after_failure: Whether to exercise the cancel after failure case.
+    """
     root = image_dataset(tmp_path / "input", 512)
     monkeypatch.setattr(operational, "process_image", crash_in_worker)
     cancel = Event()
@@ -615,6 +878,19 @@ def test_catastrophic_trial_failure_never_retries_full_workload(
         cancelled: Callable[[], bool],
         on_outcome: Callable[[int, ImageOutcome], None],
     ) -> PoolAccounting:
+        """Coordinate the cancel on failure step in the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            config: Fixed image transformation and dimensions.
+            workers: Requested process count.
+            cancelled: Cooperative stop callback. A true result requests cancellation.
+            on_outcome: Callback that durably acknowledges a validated image result.
+
+        Returns:
+            Ordered outcomes, proven unstarted indices, and observed pool state.
+        """
         result = account(
             manifest,
             directory,
@@ -648,6 +924,15 @@ def test_reuse_preserves_evidence_and_rechecks_current_boundaries(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """Check reuse preserves evidence and rechecks current boundaries.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        controlled: Fixture supplying deterministic timing, workload, or worker
+            behavior for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     root = image_dataset(tmp_path / "images", 320)
     source = tmp_path / "calibrated"
     config = TransformConfig(7, 9)
@@ -717,6 +1002,14 @@ def test_reuse_preserves_evidence_and_rechecks_current_boundaries(
         def changed_runtime(
             _config: TransformConfig, _pixels: int, _compressed_bytes: int
         ) -> Resources:
+            """Provide changed runtime behavior for the test.
+
+            Args:
+                _config: Config accepted for call compatibility and intentionally unused.
+                _pixels: Pixels accepted for call compatibility and intentionally unused.
+                _compressed_bytes: Compressed bytes accepted for call compatibility and
+                    intentionally unused.
+            """
             return replace(
                 current,
                 environment=replace(current.environment, python_version="0.0.0"),

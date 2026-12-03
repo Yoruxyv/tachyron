@@ -12,6 +12,13 @@ import { isOperationTerminal, parseOperation } from '@/api/operations';
 
 const headers = { 'X-Tachyron-Request': '1' };
 
+/**
+ * Submit a test operation through the real test API and retain its identifier.
+ *
+ * @param request - Current request and its options.
+ * @param dataset_id - Dataset id supplied by the owning caller.
+ * @param mode - Selected benchmark or operational execution mode.
+ */
 async function admit(
   request: APIRequestContext,
   dataset_id: string,
@@ -34,6 +41,12 @@ async function admit(
   return path;
 }
 
+/**
+ * Read and decode the operation's retained status for browser assertions.
+ *
+ * @param request - Current request and its options.
+ * @param path - Selected URL fragment or file path, as defined by this boundary.
+ */
 async function read(request: APIRequestContext, path: string) {
   const response = await request.get(path, { headers });
   expect(response.ok()).toBe(true);
@@ -44,6 +57,12 @@ async function read(request: APIRequestContext, path: string) {
   );
 }
 
+/**
+ * Attach the dashboard monitor to the current test run.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ * @param path - Selected URL fragment or file path, as defined by this boundary.
+ */
 async function attach(page: Page, path: string) {
   const monitor = page.getByRole('region', { name: 'Live Worker Monitor' });
   const id = monitor.getByLabel('Operational run ID');
@@ -54,6 +73,11 @@ async function attach(page: Page, path: string) {
   return monitor;
 }
 
+/**
+ * Wait for the monitor to confirm active processing.
+ *
+ * @param monitor - Monitor supplied by the owning caller.
+ */
 async function expectRunning(monitor: Locator) {
   await expect(
     monitor.getByText('Live · Running', { exact: true }),
@@ -63,6 +87,12 @@ async function expectRunning(monitor: Locator) {
   ).toBeVisible();
 }
 
+/**
+ * Check that worker monitoring content fits the selected test viewport.
+ *
+ * @param page - Playwright page used to operate or inspect the dashboard.
+ * @param monitor - Monitor supplied by the owning caller.
+ */
 async function checkWidths(page: Page, monitor: Locator) {
   for (const width of [320, 375, 390, 768, 1280, 1440]) {
     await page.setViewportSize({ width, height: 950 });

@@ -2,6 +2,7 @@ import { ApiError } from './benchmarks';
 import type { Dataset } from './contracts';
 import { parseDataset } from './decode';
 
+/** Server-side limits for reviewing and sending a folder selection. */
 export interface ImportPolicy {
   max_files: number;
   max_file_bytes: number;
@@ -10,6 +11,7 @@ export interface ImportPolicy {
   receive_seconds: number;
   image_seconds: number;
 }
+/** Durable import receipt with operation identity and an optional registered dataset. */
 export interface ImportOperation {
   operation_id: string;
   state: 'RECEIVING' | 'VALIDATING' | 'READY' | 'FAILED' | 'CANCELLED';
@@ -22,18 +24,42 @@ export interface ImportOperation {
   dataset: Dataset | null;
   error_code: string | null;
 }
+/**
+ * Check whether import progress has reached a terminal state.
+ *
+ * @param operation - The accepted operation or its verified evidence.
+ */
 export const importTerminal = (operation: ImportOperation) =>
   ['READY', 'FAILED', 'CANCELLED'].includes(operation.state);
+/**
+ * Require a JSON object before reading its import fields.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid import response.');
   return value as Record<string, unknown>;
 }
+/**
+ * Require a nonnegative import count that can be represented exactly.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function count(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
     throw new Error('Invalid import count.');
   return value;
 }
+/**
+ * Decode import state and reject receipts whose fields contradict that state.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @returns Validated import evidence.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function parseImport(value: unknown): ImportOperation {
   const data = record(value);
   const progress = record(data.progress);
@@ -93,9 +119,20 @@ const messages: Record<string, string> = {
   request_forbidden:
     'The local API rejected this browser origin or request header.',
 };
+/**
+ * Translate an allowlisted import error into a display message.
+ *
+ * @param code - Machine-readable event or failure code to validate or present.
+ */
 export const importMessage = (code: string | null) =>
   messages[code ?? ''] ??
   'The import failed. Check its status before starting another operation.';
+/**
+ * Turn an HTTP import failure response into the client error contract.
+ *
+ * @param response - HTTP response carrying the status, headers, or body to inspect.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 async function failure(response: Response): Promise<never> {
   let code = '';
   try {
@@ -106,6 +143,13 @@ async function failure(response: Response): Promise<never> {
   }
   throw new ApiError(importMessage(code), response.status, 1000, code);
 }
+/**
+ * Send an import request with the local request marker and decode the JSON result.
+ *
+ * @param url - Request URL or relative API route.
+ * @param signal - Abort signal owned by the caller or active request.
+ * @param method - HTTP method used for the import request.
+ */
 async function jsonRequest(
   url: string,
   signal: AbortSignal,
@@ -120,6 +164,11 @@ async function jsonRequest(
   const body: unknown = await response.json();
   return body;
 }
+/**
+ * Load the current folder-selection limits before reviewing files.
+ *
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export async function getImportPolicy(
   signal: AbortSignal,
 ): Promise<ImportPolicy> {
@@ -133,11 +182,23 @@ export async function getImportPolicy(
     image_seconds: count(data.image_seconds),
   };
 }
+/**
+ * Read the durable receipt for an admitted import.
+ *
+ * @param id - Stable identifier of the selected or retained entity.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export async function getImport(id: string, signal: AbortSignal) {
   return parseImport(
     await jsonRequest(`/api/dataset-imports/${encodeURIComponent(id)}`, signal),
   );
 }
+/**
+ * Ask the server to cancel an import and decode its returned receipt.
+ *
+ * @param id - Stable identifier of the selected or retained entity.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export async function cancelImport(id: string, signal: AbortSignal) {
   return parseImport(
     await jsonRequest(
@@ -147,7 +208,15 @@ export async function cancelImport(id: string, signal: AbortSignal) {
     ),
   );
 }
-/** Upload progress describes transfer; only a READY receipt confirms registration. */
+/**
+ * Upload progress describes transfer; only a READY receipt confirms registration.
+ * @param body - Validated request payload for this operation.
+ * @param id - Stable identifier of the selected or retained entity.
+ * @param digest - SHA-256 digest linking the reviewed import metadata to admission.
+ * @param timeout - Maximum duration allowed before signalling a timeout.
+ * @param signal - Abort signal owned by the caller or active request.
+ * @param progress - Current backend accounting or upload progress shown by the view.
+ */
 export function uploadImport(
   body: FormData,
   id: string,
@@ -158,7 +227,9 @@ export function uploadImport(
 ): Promise<ImportOperation> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    /** Abort the active upload request when its owner is cancelled. */
     const abort = () => xhr.abort();
+    /** Detach the upload's abort listener when the request settles. */
     const clean = () => signal.removeEventListener('abort', abort);
     xhr.upload.onprogress = (event) =>
       progress(event.lengthComputable ? event.loaded / event.total : null);

@@ -34,21 +34,43 @@ class Acknowledgements:
     """Acknowledge parsed metadata without a process for parser boundary tests."""
 
     def send_bytes(self, buf: bytes) -> None:
+        """Discard outbound messages from the in-process parser fixture.
+
+        Args:
+            buf: Bytes to send as one framed message.
+        """
         del buf
 
     def recv_bytes(self, maxlength: int) -> bytes:
+        """Acknowledge metadata immediately so the parser can continue.
+
+        Args:
+            maxlength: Receive byte limit from the channel protocol. Unused here.
+
+        Returns:
+            The fixed continuation command expected by the parser.
+        """
         del maxlength
         return b"continue"
 
     def poll(self, timeout: float) -> bool:
+        """Report that the fixed acknowledgement is available immediately.
+
+        Args:
+            timeout: Channel timeout in seconds. The fixture does not wait.
+
+        Returns:
+            Always True because the continuation is provided in process.
+        """
         del timeout
         return True
 
     def close(self) -> None:
-        pass
+        """Satisfy the channel cleanup protocol without closing any real transport."""
 
 
 def test_unicode_metadata_within_policy_fits_the_helper_frame() -> None:
+    """Check unicode metadata within policy fits the helper frame."""
     document: dict[str, object] = {
         "schema_version": 1,
         "display_name": "Unicode",
@@ -79,6 +101,7 @@ def test_unicode_metadata_within_policy_fits_the_helper_frame() -> None:
 
 
 def test_broken_parent_pipe_aborts_helper_progress() -> None:
+    """Check broken parent pipe aborts helper progress."""
     channel = Mock(spec=Channel)
     channel.send_bytes.side_effect = BrokenPipeError
     with pytest.raises(BrokenPipeError):
@@ -117,6 +140,17 @@ def test_worker_classifies_staging_and_parser_failures(
     code: str,
     status: int,
 ) -> None:
+    """Check worker classifies staging and parser failures.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+        stage: Stage supplied by the current test fixture.
+        code: Machine-readable classification exposed by this result.
+        status: HTTP response status or code expected by the caller.
+    """
     channel = Mock(spec=Channel)
     channel.recv_bytes.return_value = b"go"
     monkeypatch.setattr(worker, stage, Mock(side_effect=failure))
@@ -133,6 +167,12 @@ def test_worker_classifies_staging_and_parser_failures(
 def test_every_framing_boundary_can_cross_chunks(
     tmp_path: Path, chunk_size: int
 ) -> None:
+    """Check every framing boundary can cross chunks.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        chunk_size: Chunk size supplied by the current test fixture.
+    """
     body, headers, _ = payload({"a.png": png(), "nested/b.png": png()})
     upload = Upload(
         Acknowledgements(),
@@ -152,6 +192,11 @@ def test_every_framing_boundary_can_cross_chunks(
 def test_full_file_count_large_metadata_and_long_headers_fit_envelope(
     tmp_path: Path,
 ) -> None:
+    """Check full file count large metadata and long headers fit envelope.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     count = 1000
     image = png()
     metadata = (
@@ -218,6 +263,12 @@ def test_full_file_count_large_metadata_and_long_headers_fit_envelope(
     ],
 )
 def test_protocol_rejections_leave_terminal_receipts(tmp_path: Path, kind: str) -> None:
+    """Check protocol rejections leave terminal receipts.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        kind: Lifecycle or telemetry event category.
+    """
     body, headers, identifier = payload({"a.png": png(), "b.png": png()})
     if kind == "metadata-hash":
         headers["X-Tachyron-Metadata-SHA256"] = "0" * 64
@@ -252,6 +303,12 @@ def test_protocol_rejections_leave_terminal_receipts(tmp_path: Path, kind: str) 
 
 @pytest.mark.parametrize("delta", [-1, 0, 1])
 def test_complete_body_cap_is_inclusive(tmp_path: Path, delta: int) -> None:
+    """Check complete body cap is inclusive.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        delta: Delta supplied by the current test fixture.
+    """
     body, headers, _ = payload({"a.png": png()})
     with TestClient(
         create_app(settings(tmp_path, max_body_bytes=len(body) + delta)),
@@ -267,6 +324,12 @@ def test_complete_body_cap_is_inclusive(tmp_path: Path, delta: int) -> None:
 def test_server_content_acceptance_matches_existing_decoder(
     tmp_path: Path, kind: str
 ) -> None:
+    """Check server content acceptance matches existing decoder.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        kind: Lifecycle or telemetry event category.
+    """
     image_format = "JPEG" if kind == "jpeg" else "GIF" if kind == "gif" else "PNG"
     mode = "I;16" if kind == "high-depth" else "RGB"
     dimensions = (4097, 4096) if kind == "pixel-limit" else (4, 3)
@@ -295,6 +358,11 @@ def test_server_content_acceptance_matches_existing_decoder(
 
 
 def test_partial_metadata_buffers_are_bounded(tmp_path: Path) -> None:
+    """Check partial metadata buffers are bounded.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     upload = Upload(
         Acknowledgements(),
         tmp_path,
@@ -319,6 +387,13 @@ def test_partial_metadata_buffers_are_bounded(tmp_path: Path) -> None:
 def test_validation_guard_allows_progress_beyond_two_minutes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stalled: bool
 ) -> None:
+    """Check validation guard allows progress beyond two minutes.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        stalled: Whether to exercise the stalled case.
+    """
     body, headers, identifier = payload({f"{i}.png": png() for i in range(3)})
     raw = body.split(b"\r\n\r\n", 1)[1].split(b"\r\n--test", 1)[0]
     catalog = Catalog(tmp_path / "managed", ImportLimits())
@@ -331,6 +406,14 @@ def test_validation_guard_allows_progress_beyond_two_minutes(
     elapsed = 0.0
 
     def poll(_seconds: float) -> bool:
+        """Provide poll behavior for the test.
+
+        Args:
+            _seconds: Seconds accepted for call compatibility and intentionally unused.
+
+        Returns:
+            True when the check described above succeeds, otherwise False.
+        """
         nonlocal elapsed
         elapsed += 61 if stalled else 45
         return not stalled
@@ -358,6 +441,12 @@ def test_validation_guard_allows_progress_beyond_two_minutes(
 def test_only_sequential_validation_acknowledgements_are_accepted(
     tmp_path: Path, counts: list[int]
 ) -> None:
+    """Check only sequential validation acknowledgements are accepted.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        counts: Known outcome counts from retained evidence.
+    """
     body, headers, identifier = payload({f"{i}.png": png() for i in range(3)})
     catalog = Catalog(tmp_path / "managed", ImportLimits())
     session = Session(
@@ -388,6 +477,11 @@ def test_only_sequential_validation_acknowledgements_are_accepted(
 def test_metadata_capacity_failure_never_authorizes_helper_writes(
     tmp_path: Path,
 ) -> None:
+    """Check metadata capacity failure never authorizes helper writes.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     body, headers, identifier = payload({"a.png": png()})
     metadata = json.loads(body.split(b"\r\n\r\n", 1)[1].split(b"\r\n--test", 1)[0])
     catalog = Catalog(tmp_path / "managed", ImportLimits(storage_bytes=1))
@@ -415,12 +509,26 @@ def test_metadata_capacity_failure_never_authorizes_helper_writes(
 def test_validation_heartbeats_do_not_extend_watchdog(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check validation heartbeats do not extend watchdog.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     catalog = Catalog(tmp_path / "managed", ImportLimits())
     session = Session(catalog, "heartbeat", "0" * 64, "test")
     channel = Mock(spec=Channel)
     elapsed = 0.0
 
     def poll(_seconds: float) -> bool:
+        """Provide poll behavior for the test.
+
+        Args:
+            _seconds: Seconds accepted for call compatibility and intentionally unused.
+
+        Returns:
+            True when the check described above succeeds, otherwise False.
+        """
         nonlocal elapsed
         elapsed += 21
         return True
@@ -443,6 +551,11 @@ def test_validation_heartbeats_do_not_extend_watchdog(
 def test_changed_bytes_fail_before_acknowledging_image_validation(
     tmp_path: Path,
 ) -> None:
+    """Check changed bytes fail before acknowledging image validation.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     body, headers, _ = payload({"a.png": png()})
     channel = Mock(spec=Channel, wraps=Acknowledgements())
     upload = Upload(

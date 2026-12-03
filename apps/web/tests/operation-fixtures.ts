@@ -3,6 +3,12 @@ export const otherRunId = 'fc146111-abcf-4320-93bf-7ca35e2f4ab1';
 export const poolId = 'bc146111-abcf-4320-93bf-7ca35e2f4ab0';
 export const instanceId = 'cc146111abcf432093bf7ca35e2f4ab0';
 
+/**
+ * Build a default operational event with caller-supplied observation fields.
+ *
+ * @param sequence - Sequence for the last verified worker observation.
+ * @param fields - Fields supplied by the owning caller.
+ */
 export function observation(
   sequence: number,
   fields: Record<string, unknown> = {},
@@ -17,6 +23,11 @@ export function observation(
   };
 }
 
+/**
+ * Build a valid operational snapshot for decoder and monitor tests.
+ *
+ * @param fields - Fields supplied by the owning caller.
+ */
 export function operation(fields: Record<string, unknown> = {}) {
   return {
     schema_version: 1,

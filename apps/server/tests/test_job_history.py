@@ -34,7 +34,14 @@ from tests.job_helpers import BODY, local_client, terminal
 
 
 def saved_job(**updates: object) -> Job:
-    """Generate a durable document without inventing measured production results."""
+    """Generate a durable document without inventing measured production results.
+
+    Args:
+        **updates: Updates supplied by the current test fixture.
+
+    Returns:
+        The accepted, updated, or retained job document.
+    """
     return Job(
         id=str(uuid4()),
         request=RunRequest(dataset_id="tiny"),
@@ -46,6 +53,11 @@ def saved_job(**updates: object) -> Job:
 
 
 def test_v0_migration_v1_reopen_and_recovery_preserve_results(tmp_path: Path) -> None:
+    """Check v0 migration v1 reopen and recovery preserve results.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     path = tmp_path / "history.sqlite3"
     store = HistoryStore(path)
     completed = saved_job(state="COMPLETED", ended_at=stamp())
@@ -93,6 +105,13 @@ def test_v0_migration_v1_reopen_and_recovery_preserve_results(tmp_path: Path) ->
 def test_unknown_schema_is_rejected_without_modifying_history(
     tmp_path: Path, version: int
 ) -> None:
+    """Check unknown schema is rejected without modifying history.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        version: Supported schema version that determines the accepted evidence
+            fields.
+    """
     path = tmp_path / "history.sqlite3"
     with closing(sqlite3.connect(path)) as database:
         database.execute("CREATE TABLE precious (value TEXT)")
@@ -109,6 +128,12 @@ def test_failed_admission_rolls_back_queue_and_can_be_retried(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check failed admission rolls back queue and can be retried.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     settings = Settings({"tiny": manifest.root}, tmp_path / "history")
     monkeypatch.setattr(runner, "run_parallel", sequential_pool)
@@ -135,6 +160,12 @@ def test_storage_fault_stops_consumer_and_reports_unavailable_until_recovery(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check storage fault stops consumer and reports unavailable until recovery.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     settings = Settings({"tiny": manifest.root}, tmp_path / "history")
     with local_client(create_app(settings)) as client:
@@ -144,6 +175,16 @@ def test_storage_fault_stops_consumer_and_reports_unavailable_until_recovery(
         def fail_running(
             job: Job, result: Metrics | None = None, *, key: str | None = None
         ) -> None:
+            """Inject the fail running scenario at this boundary.
+
+            Args:
+                job: Admitted job and its frozen request.
+                result: Result received from the execution or validation step.
+                key: Lookup or idempotency key for the supplied record.
+
+            Raises:
+                sqlite3.OperationalError: private storage details.
+            """
             if job.state == "RUNNING":
                 raise sqlite3.OperationalError("private storage details")
             save(job, result, key=key)
@@ -165,6 +206,12 @@ def test_shutdown_cancels_waiting_work_and_drains_the_active_batch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check shutdown cancels waiting work and drains the active batch.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     settings = Settings({"tiny": manifest.root}, tmp_path / "history", queue_capacity=1)
     entered, release = Event(), Event()
@@ -175,6 +222,20 @@ def test_shutdown_cancels_waiting_work_and_drains_the_active_batch(
         transform: TransformConfig,
         workers: int,
     ) -> BatchResult:
+        """Provide blocked behavior for the test.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+
+        Returns:
+            Batch outcomes and the owned output location.
+
+        Raises:
+            RuntimeError: test release timed out.
+        """
         entered.set()
         if not release.wait(10):
             raise RuntimeError("test release timed out")
@@ -216,6 +277,12 @@ def test_partial_startup_failure_releases_sqlite_ownership(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check partial startup failure releases SQLite ownership.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     settings = Settings(data_dir=tmp_path / "history")
     monkeypatch.setattr(
         coordinator,
@@ -236,16 +303,32 @@ def test_failed_startup_stops_a_real_consumer_before_closing_storage(
     started: bool,
     failure: type[BaseException],
 ) -> None:
+    """Check failed startup stops a real consumer before closing storage.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        started: Whether to exercise the started case.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     settings = Settings(data_dir=tmp_path / "history")
     manager = Coordinator(settings)
     consumers: list[Thread] = []
     original = failure("controlled thread startup failure")
 
     def make_thread(*, target: Callable[[], None], name: str) -> Thread:
+        """Provide make thread behavior for the test.
+
+        Args:
+            target: Callable used for target in this operation.
+            name: Filename or key used at this boundary.
+        """
         thread = Thread(target=target, name=name)
         start = thread.start
 
         def fail_start() -> None:
+            """Inject the fail start scenario at this boundary."""
             if started:
                 start()
             raise original
@@ -280,6 +363,12 @@ def test_output_collision_cannot_import_preexisting_experiment_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check output collision cannot import preexisting experiment evidence.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     monkeypatch.setattr(runner, "run_parallel", sequential_pool)
     settings = Settings({"tiny": manifest.root}, tmp_path / "history")
@@ -310,6 +399,12 @@ def test_recovery_rejects_unrelated_evidence_even_inside_an_owned_namespace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check recovery rejects unrelated evidence even inside an owned namespace.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     settings = Settings({"tiny": manifest.root}, tmp_path / "history")
 
@@ -320,6 +415,18 @@ def test_recovery_rejects_unrelated_evidence_even_inside_an_owned_namespace(
         config: object,
         **controls: object,
     ) -> None:
+        """Inject the fail with foreign evidence scenario at this boundary.
+
+        Args:
+            workload: Workload supplied by the current test fixture.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            config: Config supplied by the current test fixture.
+            **controls: Controls supplied by the current test fixture.
+
+        Raises:
+            OSError: controlled failure with unrelated evidence.
+        """
         directory.mkdir()
         publish_exports(example_experiment(), directory)
         raise OSError("controlled failure with unrelated evidence")
@@ -341,6 +448,12 @@ def test_recovery_rejects_unrelated_evidence_even_inside_an_owned_namespace(
 def test_history_dataset_overlap_fails_before_writing(
     tmp_path: Path, nested: bool
 ) -> None:
+    """Check history dataset overlap fails before writing.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        nested: Whether to exercise the nested case.
+    """
     manifest = make_manifest(tmp_path / "input")
     data_dir = manifest.root / "history" if nested else tmp_path
     before = sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*"))
@@ -353,6 +466,12 @@ def test_discovery_reports_unavailable_and_enforces_existing_limits(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check discovery reports unavailable and enforces existing limits.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     manifest = make_manifest(tmp_path / "input")
     settings = Settings(
         {"tiny": manifest.root, "missing": tmp_path / "private-missing"},
@@ -382,6 +501,11 @@ def test_discovery_reports_unavailable_and_enforces_existing_limits(
 def test_owner_crash_releases_lock_and_restart_retains_real_partial_progress(
     tmp_path: Path,
 ) -> None:
+    """Check owner crash releases lock and restart retains real partial progress.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "input")
     script = """
 import os, sys
@@ -432,12 +556,28 @@ def test_lifespan_waits_for_shutdown_owner(
     cancellation: str,
     fails: bool,
 ) -> None:
+    """Check lifespan waits for shutdown owner.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        cancellation: Cancellation already caught by the owner, if any.
+        fails: Whether to exercise the fails case.
+    """
     settings = Settings(data_dir=tmp_path / "history")
     entered, release, closed = Event(), Event(), Event()
     original = Coordinator.close
     failure = OSError("shutdown failed") if fails else None
 
     def slow_close(manager: Coordinator) -> None:
+        """Provide slow close behavior for the test.
+
+        Args:
+            manager: Coordinator injected by the API request dependency.
+
+        Raises:
+            RuntimeError: test release timed out.
+        """
         entered.set()
         if not release.wait(10):
             raise RuntimeError("test release timed out")
@@ -449,9 +589,11 @@ def test_lifespan_waits_for_shutdown_owner(
     app = create_app(settings)
 
     async def exercise() -> None:
+        """Provide exercise behavior for the test."""
         ready, exit_requested = asyncio.Event(), asyncio.Event()
 
         async def own_lifespan() -> None:
+            """Provide own lifespan behavior for the test."""
             async with app.router.lifespan_context(app):
                 ready.set()
                 await exit_requested.wait()
@@ -509,6 +651,12 @@ def test_invalid_operator_registry_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
     configured: str,
 ) -> None:
+    """Check invalid operator registry is rejected.
+
+    Args:
+        monkeypatch: Scoped fixture that restores changes after the test.
+        configured: Configured supplied by the current test fixture.
+    """
     monkeypatch.setenv("TACHYRON_DATASETS", configured)
     with pytest.raises((TypeError, ValueError)):
         Settings.from_environment()
@@ -517,6 +665,12 @@ def test_invalid_operator_registry_is_rejected(
 def test_environment_registry_and_queue_bounds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check environment registry and queue bounds.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setenv("TACHYRON_DATASETS", '{"tiny": "datasets/tiny"}')
     monkeypatch.setenv("TACHYRON_DATA_DIR", str(tmp_path))
     settings = Settings.from_environment()

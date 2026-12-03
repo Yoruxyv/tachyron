@@ -50,6 +50,13 @@ class Arguments(argparse.Namespace):
 
 
 def _arguments(argv: Sequence[str] | None) -> Arguments:
+    """Parse benchmark commands and reject incompatible schedule options before
+    touching the workload.
+
+    Args:
+        argv: Command-line arguments without the executable name. None reads process
+            arguments.
+    """
     parser = argparse.ArgumentParser(
         description="Measure reproducible spawn-pool batch scaling; no HTTP server required."
     )
@@ -103,6 +110,15 @@ def _arguments(argv: Sequence[str] | None) -> Arguments:
 
 
 def _run(arguments: Arguments) -> Experiment:
+    """Build the selected schedule, freeze the input manifest, and execute the
+    comparison.
+
+    Args:
+        arguments: Parsed benchmark CLI options.
+
+    Returns:
+        The experiment context, plan, and available retained run records.
+    """
     repetitions = arguments.repetitions
     if repetitions is None:
         repetitions = 1 if arguments.tiny else DEFAULT_CONFIG.repetitions
@@ -138,6 +154,15 @@ def _run(arguments: Arguments) -> Experiment:
 
 
 def _compare(arguments: Arguments) -> Experiment:
+    """Validate a saved experiment and recompute its exports into a new owned
+    directory.
+
+    Args:
+        arguments: Parsed benchmark CLI options.
+
+    Returns:
+        The experiment context, plan, and available retained run records.
+    """
     experiment = read_experiment(arguments.input)
     summarize(experiment)
     parent = arguments.output.parent.resolve(strict=True)

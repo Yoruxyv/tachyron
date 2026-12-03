@@ -6,6 +6,7 @@ import Select from '@/components/Select';
 import { timestamp } from '@/lib/format';
 import RecentExperiments from './RecentExperiments';
 
+/** Retained history, current selection, and paging or navigation controls. */
 interface Props {
   readonly items: readonly HistoryItem[];
   readonly selectedId: string;
@@ -19,6 +20,23 @@ interface Props {
   readonly error: string;
   readonly retry: () => void;
 }
+/**
+ * Render the experiment list and the currently inspected record.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.items - Available records or rows ordered for the currently displayed page.
+ * @param props.selectedId - Identifier of the currently selected record.
+ * @param props.select - Callback that selects a retained record or configuration for inspection.
+ * @param props.loading - Whether the owner is still loading data for the view.
+ * @param props.initialLoading - Whether the initial list request has yet to settle.
+ * @param props.offset - Number of retained records to skip.
+ * @param props.setOffset - Action that updates offset.
+ * @param props.compact - Whether to use the compact control or result treatment.
+ * @param props.worker - Observed worker record used for identity or display.
+ * @param props.error - Caught request, validation, or rendering failure.
+ * @param props.retry - Action for retrying the current request.
+ * @returns The rendered view for the current inputs.
+ */
 export default function History({
   items,
   selectedId,

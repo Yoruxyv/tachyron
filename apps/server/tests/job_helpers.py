@@ -19,7 +19,15 @@ BODY: dict[str, object] = {
 
 
 def terminal(client: TestClient, identifier: str) -> Job:
-    """Bound test polling without imposing a hardware performance threshold."""
+    """Bound test polling without imposing a hardware performance threshold.
+
+    Args:
+        client: Test client used to send requests without an external server.
+        identifier: Identifier supplied by the current test fixture.
+
+    Returns:
+        The accepted, updated, or retained job document.
+    """
     deadline = monotonic() + 20
     while monotonic() < deadline:
         response = client.get(f"/api/jobs/{identifier}")
@@ -32,7 +40,11 @@ def terminal(client: TestClient, identifier: str) -> Job:
 
 
 def local_client(app: ASGIApp) -> TestClient:
-    """Use the documented native-client request header and a loopback Host."""
+    """Use the documented native-client request header and a loopback Host.
+
+    Args:
+        app: Downstream ASGI application.
+    """
     return TestClient(
         app, base_url="http://127.0.0.1", headers={"X-Tachyron-Request": "1"}
     )

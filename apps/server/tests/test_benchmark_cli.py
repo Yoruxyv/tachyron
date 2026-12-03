@@ -21,6 +21,12 @@ from tests.benchmark_helpers import example_experiment, make_manifest
 def test_compare_cli_recomputes_from_raw_evidence_and_rejects_failed_input(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check compare CLI recomputes from raw evidence and rejects failed input.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     source = tmp_path / "source"
     source.mkdir()
     publish_exports(example_experiment(), source)
@@ -59,6 +65,12 @@ def test_compare_cli_recomputes_from_raw_evidence_and_rejects_failed_input(
 def test_benchmark_cli_validates_before_discovery_and_sanitizes_errors(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check benchmark CLI validates before discovery and sanitizes errors.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     assert (
         benchmark_cli.main(
             [
@@ -81,6 +93,13 @@ def test_benchmark_cli_validates_before_discovery_and_sanitizes_errors(
 def test_benchmark_cli_reports_capacity_refusal_before_opening_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check benchmark CLI reports capacity refusal before opening output.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     manifest = make_manifest(tmp_path / "input")
     output = tmp_path / "experiment"
     monkeypatch.setattr(
@@ -123,6 +142,11 @@ def test_benchmark_cli_reports_capacity_refusal_before_opening_output(
 def test_guarded_benchmark_cli_real_run_and_compare_without_http(
     tmp_path: Path,
 ) -> None:
+    """Check guarded benchmark CLI real run and compare without HTTP.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     dataset = tmp_path / "input"
     make_manifest(dataset)
     command = [sys.executable, "-I", "-m", "tachyron.benchmark_cli"]
@@ -179,6 +203,15 @@ def test_benchmark_cli_sanitizes_unrelated_failures(
     capsys: pytest.CaptureFixture[str],
     failure: Exception,
 ) -> None:
+    """Check benchmark CLI sanitizes unrelated failures.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+        failure: Failure retained from the owned operation or supplied by the
+            caller.
+    """
     manifest = make_manifest(tmp_path / "input")
     monkeypatch.setattr(
         benchmark_cli,

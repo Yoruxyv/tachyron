@@ -1,3 +1,4 @@
+/** Reviewed files and relative paths sent to the isolated hashing worker. */
 export interface Preparation {
   readonly files: File[];
   readonly paths: string[];
@@ -8,9 +9,18 @@ export interface Preparation {
 export const preparationFailed =
   'Unable to prepare files. Choose the folder again.';
 
+/** Safe failure raised when the hashing worker cannot prepare the import. */
 export class PreparationError extends Error {}
 
-/** Release the hashing worker before settling the one-shot handoff to upload. */
+/**
+ * Release the hashing worker before settling the one-shot handoff to upload.
+ *
+ * @param input - Reviewed files and the relative paths aligned with them.
+ * @param signal - Abort signal owned by the current import attempt.
+ * @param onProgress - Receives the number of files hashed so far.
+ * @returns Exact metadata text and its hexadecimal SHA-256 digest.
+ * @throws DOMException on cancellation after startup, or PreparationError on a failed worker reply.
+ */
 export function prepareImport(
   input: Preparation,
   signal: AbortSignal,
@@ -22,6 +32,7 @@ export function prepareImport(
       type: 'module',
     });
     let active = true;
+    /** Detach handlers before terminating the attempt-owned hashing worker. */
     function close() {
       // A queued callback can still hold a reference to a detached handler.
       active = false;
@@ -30,10 +41,12 @@ export function prepareImport(
       worker.onerror = null;
       worker.terminate();
     }
+    /** Release the hashing worker and reject preparation as cancelled. */
     function abort() {
       close();
       reject(new DOMException('Preparation stopped', 'AbortError'));
     }
+    /** Reject a still-owned preparation after releasing its worker. */
     function fail() {
       if (!active) return;
       close();
@@ -42,6 +55,7 @@ export function prepareImport(
 
     signal.addEventListener('abort', abort, { once: true });
     worker.onerror = fail;
+    /** Accept only messages from this worker while the preparation still owns it. */
     worker.onmessage = ({ data }: MessageEvent<unknown>) => {
       if (!active || !data || typeof data !== 'object') return;
       if (

@@ -2,9 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import type { useDatasetImport } from '../hooks/useDatasetImport';
 import type { ReviewFile } from '../reviewFile';
 
+/** Narrow the import hook contract to fields consumed by folder review. */
 type Importer = ReturnType<typeof useDatasetImport>;
 
-/** Unsupported entries block the whole folder; only supported images may be excluded. */
+/**
+ * Unsupported entries block the whole folder; only supported images may be excluded.
+ * @param props - Inputs for this view or operation.
+ * @param props.importer - Folder review and upload state and actions owned by the import hook.
+ * @param props.disabled - Whether the caller has blocked this interaction.
+ * @returns The rendered view for the current inputs.
+ */
 export default function FolderReview({
   importer,
   disabled,
@@ -112,6 +119,14 @@ export default function FolderReview({
   );
 }
 
+/**
+ * Present a bounded page of reviewed file entries.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.files - Files included in the reviewed folder selection.
+ * @param props.toggle - Callback that changes the current visibility or control state.
+ * @returns The rendered view for the current inputs.
+ */
 function FilePages({
   files,
   toggle,
@@ -172,6 +187,13 @@ function FilePages({
   );
 }
 
+/**
+ * Describe one reviewed file and its acceptance or exclusion status.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.entry - One reviewed file or retained evidence entry.
+ * @returns The rendered view for the current inputs.
+ */
 function FileDescription({ entry }: { readonly entry: ReviewFile }) {
   return (
     <span>

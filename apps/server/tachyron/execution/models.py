@@ -27,7 +27,14 @@ ItemState = Literal["SUCCEEDED", "FAILED", "UNKNOWN", "NOT_STARTED"]
 
 
 def validate_limits(limits: ResourceLimits) -> None:
-    """Allow narrower local policies without expanding the supported safety bounds."""
+    """Allow narrower local policies without expanding the supported safety bounds.
+
+    Args:
+        limits: Resource policy applied to the workload.
+
+    Raises:
+        ProcessingError: Local execution policy can only be narrowed.
+    """
     if any(
         getattr(limits, field.name) > getattr(LOCAL_LIMITS, field.name)
         for field in fields(ResourceLimits)
@@ -38,7 +45,14 @@ def validate_limits(limits: ResourceLimits) -> None:
 
 
 def validate_names(manifest: DatasetManifest) -> None:
-    """Bound receipt names and reject ambiguous portable input identities."""
+    """Bound receipt names and reject ambiguous portable input identities.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+
+    Raises:
+        ProcessingError: Local manifest names are excessive or ambiguous.
+    """
     names: set[str] = set()
     for entry in manifest.entries:
         name = entry.relative_path

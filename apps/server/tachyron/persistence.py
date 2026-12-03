@@ -17,6 +17,12 @@ class HistoryStore:
     """
 
     def __init__(self, path: Path) -> None:
+        """Open and validate the history database, closing the connection when startup
+        fails.
+
+        Args:
+            path: Path supplied to the filesystem check or reader.
+        """
         if path.exists() or path.is_symlink():
             reject_link(path.lstat())
         self._lock = RLock()
@@ -31,7 +37,11 @@ class HistoryStore:
             raise
 
     def _migrate(self) -> None:
-        """Upgrade an empty v0 database atomically; never adopt unknown history."""
+        """Upgrade an empty v0 database atomically; never adopt unknown history.
+
+        Raises:
+            ValueError: Unsupported history schema; migration is required.
+        """
         version = self._connection.execute("PRAGMA user_version").fetchone()[0]
         if version == 1:
             self._connection.execute(
@@ -63,7 +73,13 @@ class HistoryStore:
     def save(
         self, job: Job, result: Metrics | None = None, *, key: str | None = None
     ) -> None:
-        """Commit state and terminal evidence together; retain earlier evidence."""
+        """Commit state and terminal evidence together; retain earlier evidence.
+
+        Args:
+            job: Admitted job and its frozen request.
+            result: Result received from the execution or validation step.
+            key: Lookup or idempotency key for the supplied record.
+        """
         with self._lock, self._connection:
             self._connection.execute(
                 "INSERT INTO jobs (id, state, created_at, document, result, key) "
@@ -81,7 +97,15 @@ class HistoryStore:
             )
 
     def get(self, identifier: str) -> Job | None:
-        """Read a snapshot without loading the full raw result."""
+        """Read a snapshot without loading the full raw result.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+        """
         with self._lock:
             row = self._connection.execute(
                 "SELECT document FROM jobs WHERE id=?", (identifier,)
@@ -89,7 +113,14 @@ class HistoryStore:
             return Job.model_validate_json(row[0]) if row else None
 
     def by_key(self, key: str) -> Job | None:
-        """Find an accepted submission across restarts without resubmitting it."""
+        """Find an accepted submission across restarts without resubmitting it.
+
+        Args:
+            key: Lookup or idempotency key for the supplied record.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+        """
         with self._lock:
             row = self._connection.execute(
                 "SELECT document FROM jobs WHERE key=?", (key,)
@@ -97,7 +128,15 @@ class HistoryStore:
             return Job.model_validate_json(row[0]) if row else None
 
     def result(self, identifier: str) -> Metrics | None:
-        """Read retained raw evidence, including incomplete experiments."""
+        """Read retained raw evidence, including incomplete experiments.
+
+        Args:
+            identifier: Identifier of the job or import record being looked up or
+                updated.
+
+        Returns:
+            The matching result, or None when evidence is unavailable.
+        """
         with self._lock:
             row = self._connection.execute(
                 "SELECT result FROM jobs WHERE id=?", (identifier,)
@@ -105,7 +144,12 @@ class HistoryStore:
             return Metrics.model_validate_json(row[0]) if row and row[0] else None
 
     def history(self, limit: int, offset: int) -> list[Job]:
-        """Return bounded, stable terminal history, newest first."""
+        """Return bounded, stable terminal history, newest first.
+
+        Args:
+            limit: Maximum number of items accepted or returned.
+            offset: Number of retained records to skip.
+        """
         with self._lock:
             rows = self._connection.execute(
                 "SELECT document FROM jobs WHERE state IN ('COMPLETED','FAILED','CANCELLED') "
@@ -115,7 +159,11 @@ class HistoryStore:
             return [Job.model_validate_json(row[0]) for row in rows]
 
     def recover(self, ended_at: str) -> None:
-        """Fail interrupted jobs, preserving their last committed progress."""
+        """Fail interrupted jobs, preserving their last committed progress.
+
+        Args:
+            ended_at: UTC timestamp to record on recovered unfinished jobs.
+        """
         with self._lock, self._connection:
             rows = self._connection.execute(
                 "SELECT document FROM jobs WHERE state IN ('QUEUED','RUNNING')"

@@ -278,6 +278,7 @@ describe('job lifecycle ownership', () => {
     async (newer) => {
       const key = 'tachyron.active.v1';
       sessionStorage.setItem(key, JSON.stringify({ id: job().id }));
+      /** Reject a pending benchmark status request to exercise recovery. */
       let rejectPoll: (error: Error) => void = () => {};
       vi.spyOn(api, 'getJob').mockImplementation(
         () =>

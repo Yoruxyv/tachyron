@@ -22,50 +22,104 @@ const terminalStates = [
 const poolStates = ['RUNNING', ...terminalStates] as const;
 const runStates = ['QUEUED', ...poolStates] as const;
 
+/**
+ * Require a string from the vocabulary supported at this protocol boundary.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @param choices - Allowed values accepted by the decoder.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function choice<T>(value: unknown, choices: readonly T[]): T {
   const match = choices.find((option) => option === value);
   if (match === undefined) throw invalid();
   return match;
 }
 
+/**
+ * Recognize the operation identifier format accepted in routes.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @returns Whether the stated predicate holds for the supplied values.
+ */
 export function isRunId(value: string): boolean {
   return /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(value);
 }
 
+/**
+ * Require an operational identifier before using it for recovery or polling.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function id(value: unknown) {
   const result = string(value);
   if (!isRunId(result)) throw invalid();
   return result;
 }
 
+/**
+ * Validate the worker instance identifier independently of its numeric PID.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function instance(value: unknown) {
   const result = string(value);
   if (!/^[\da-f]{32}$/u.test(result)) throw invalid();
   return result;
 }
 
+/**
+ * Decode a reported process exit code without inferring its cause.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function exitCode(value: unknown) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value))
     throw invalid();
   return value;
 }
 
+/**
+ * Decode a nonnegative operational progress count.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function count(value: unknown) {
   const result = integer(value);
   if (!Number.isSafeInteger(result)) throw invalid();
   return result;
 }
 
+/**
+ * Decode a positive integer for values that cannot be zero.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function positive(value: unknown) {
   const result = count(value);
   if (result === 0) throw invalid();
   return result;
 }
 
+/**
+ * Validate the worker capacity value used by the fixed execution modes.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ */
 function capacity(value: unknown) {
   return choice(value, workers);
 }
 
+/**
+ * Validate the accounting totals in one run or pool snapshot.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function progress(value: unknown) {
   const data = object(value);
   const total = count(data.total);
@@ -81,6 +135,11 @@ function progress(value: unknown) {
   return { total, ...outcomes };
 }
 
+/**
+ * Decode a retained worker observation and optional exit evidence.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ */
 function worker(value: unknown) {
   const data = object(value);
   const state = choice(data.state, [
@@ -97,11 +156,22 @@ function worker(value: unknown) {
   };
 }
 
+/**
+ * Read the calibration trial identity retained in a pool snapshot.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ */
 function trialScope(value: unknown) {
   const data = object(value);
   return { index: count(data.index), repetition: count(data.repetition) };
 }
 
+/**
+ * Decode one bounded worker pool snapshot and its progress.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function pool(value: unknown) {
   const data = object(value);
   const requested = capacity(data.requested_workers);
@@ -123,6 +193,12 @@ function pool(value: unknown) {
   };
 }
 
+/**
+ * Decode the recorded adaptive decision and optional supporting estimate.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function selection(value: unknown) {
   const data = object(value);
   const status = choice(data.status, ['SELECTED', 'INCONCLUSIVE'] as const);
@@ -136,10 +212,22 @@ function selection(value: unknown) {
   };
 }
 
+/**
+ * Decode optional operational evidence only when the field is present.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @param parse - Decoder invoked for the supplied wire value.
+ */
 function optional<T>(value: unknown, parse: (input: unknown) => T): T | null {
   return value === undefined ? null : nullable(value, parse);
 }
 
+/**
+ * Decode a supported lifecycle event before display.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function event(value: unknown) {
   const data = object(value);
   if (data.version !== 1) throw invalid();
@@ -157,6 +245,13 @@ function event(value: unknown) {
   };
 }
 
+/**
+ * Validate ordered retained events and their snapshot cursor bounds.
+ *
+ * @param data - Raw input or decoded wire payload to inspect.
+ * @param after - Last verified event sequence, or null for the full retained window.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 function eventWindowFrom(data: Record<string, unknown>, after: number | null) {
   const last = positive(data.snapshot_sequence);
   const first = positive(data.first_available_sequence);
@@ -186,17 +281,21 @@ function eventWindowFrom(data: Record<string, unknown>, after: number | null) {
   };
 }
 
+/** Backend operational execution modes accepted by submission. */
 export type OperationMode = 'manual' | 'adaptive' | 'reuse';
 
+/** Common registered dataset input for operational submission. */
 interface OperationInput {
   readonly dataset_id: string;
 }
 
+/** Output dimensions supplied to fresh Manual or Adaptive execution. */
 interface OutputSize {
   readonly width: number;
   readonly height: number;
 }
 
+/** Mode-specific API request, with Reuse tied to an existing calibration. */
 export type OperationRequest = OperationInput &
   (
     | (OutputSize & { readonly mode: 'manual'; readonly workers: WorkerCount })
@@ -204,7 +303,14 @@ export type OperationRequest = OperationInput &
     | { readonly mode: 'reuse'; readonly calibration_id: string }
   );
 
-/** Decode the consumed C2 fields and verify the server's window against this request. */
+/**
+ * Decode the consumed C2 fields and verify the server's window against this request.
+ * @param value - Raw value or current selection supplied to this operation.
+ * @param runId - Operational run identifier for admission recovery or monitoring.
+ * @param after - Last verified event sequence, or null for the full retained window.
+ * @returns Validated operation evidence.
+ * @throws Error if the response contains unsupported or inconsistent evidence.
+ */
 export function parseOperation(
   value: unknown,
   runId: string,
@@ -245,17 +351,31 @@ export function parseOperation(
   };
 }
 
+/** Validated run snapshot suitable for live polling and recovery. */
 export type OperationSnapshot = ReturnType<typeof parseOperation>;
+/** Backend operational lifecycle state as returned in a snapshot. */
 export type OperationState = OperationSnapshot['state'];
+/** Validated event in the bounded worker observation window. */
 export type OperationEvent = ReturnType<typeof event>;
+/** Validated accounting totals for a live operation. */
 export type OperationProgress = ReturnType<typeof progress>;
 
+/**
+ * Check whether the operation has reached a backend terminal state.
+ *
+ * @param state - Current tracked lifecycle or feature state.
+ * @returns Whether the backend considers the operation terminal.
+ */
 export const isOperationTerminal = (state: OperationSnapshot['state']) =>
   state !== 'QUEUED' && state !== 'RUNNING';
 
 export const operationAdmissionUnavailable = 'coordinator_unavailable';
 
-/** Admit one operation. A missing acceptance response leaves admission uncertain. */
+/**
+ * Admit one operation. A missing acceptance response leaves admission uncertain.
+ * @param body - Validated request payload for this operation.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export function startOperation(body: OperationRequest, signal: AbortSignal) {
   return request(
     '/api/operations',
@@ -285,6 +405,12 @@ export function startOperation(body: OperationRequest, signal: AbortSignal) {
   );
 }
 
+/**
+ * Request cooperative cancellation and read the observed state after acceptance.
+ *
+ * @param runId - Operational run identifier for admission recovery or monitoring.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export function cancelOperation(runId: string, signal: AbortSignal) {
   return request(
     `/api/operations/${encodeURIComponent(runId)}/cancel`,
@@ -299,6 +425,13 @@ export function cancelOperation(runId: string, signal: AbortSignal) {
   );
 }
 
+/**
+ * Fetch the current snapshot and event suffix since the optional cursor.
+ *
+ * @param runId - Operational run identifier for admission recovery or monitoring.
+ * @param after - Last verified event sequence, or null for the full retained window.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export function getOperation(
   runId: string,
   after: number | null,
@@ -313,7 +446,11 @@ export function getOperation(
   );
 }
 
-/** Read the server's shareable projection, keeping it intact for download. */
+/**
+ * Read the server's shareable projection, keeping it intact for download.
+ * @param runId - Operational run identifier for admission recovery or monitoring.
+ * @param signal - Abort signal owned by the caller or active request.
+ */
 export function getOperationDiagnostics(runId: string, signal: AbortSignal) {
   return request(
     `/api/operations/${encodeURIComponent(runId)}/diagnostics`,

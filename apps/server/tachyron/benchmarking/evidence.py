@@ -15,6 +15,14 @@ from tachyron.benchmarking.models import (
 
 
 def _object(value: object) -> dict[str, object]:
+    """Narrow a decoded JSON value to an object without coercion.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        BenchmarkError: Expected a JSON object.
+    """
     if not isinstance(value, dict):
         raise BenchmarkError("Expected a JSON object")
     # json.loads guarantees string keys; field values remain untrusted objects.
@@ -22,6 +30,15 @@ def _object(value: object) -> dict[str, object]:
 
 
 def _exact(value: object, names: set[str]) -> dict[str, object]:
+    """Require exactly the fields defined by the versioned evidence format.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+        names: Exact allowed field names.
+
+    Raises:
+        BenchmarkError: Unsupported or missing export fields.
+    """
     result = _object(value)
     if result.keys() != names:
         raise BenchmarkError("Unsupported or missing export fields")
@@ -29,18 +46,43 @@ def _exact(value: object, names: set[str]) -> dict[str, object]:
 
 
 def _string(value: object) -> str:
+    """Accept a JSON string without coercing other scalar values.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        BenchmarkError: Expected a string.
+    """
     if not isinstance(value, str):
         raise BenchmarkError("Expected a string")
     return value
 
 
 def _integer(value: object) -> int:
+    """Read a nonnegative JSON integer without accepting a boolean.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        BenchmarkError: Expected a nonnegative integer.
+    """
     if not integer(value):
         raise BenchmarkError("Expected a nonnegative integer")
     return cast("int", value)  # integer() rejects bool and noninteger JSON values.
 
 
 def _number(value: object) -> float:
+    """Validate a finite nonnegative number while preserving its original JSON
+    representation.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        BenchmarkError: Expected a finite nonnegative number.
+    """
     with suppress(OverflowError):
         if finite(value):
             # Preserve JSON integer/float identity for historical receipt digests.
@@ -49,12 +91,31 @@ def _number(value: object) -> float:
 
 
 def _boolean(value: object) -> bool:
+    """Require a JSON boolean without accepting truthy substitutes.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Returns:
+        True when the check described above succeeds, otherwise False.
+
+    Raises:
+        BenchmarkError: Expected a boolean.
+    """
     if not isinstance(value, bool):
         raise BenchmarkError("Expected a boolean")
     return value
 
 
 def _list(value: object) -> list[object]:
+    """Accept an ordered JSON array for element-by-element validation.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Raises:
+        BenchmarkError: Expected an array.
+    """
     if not isinstance(value, list):
         raise BenchmarkError("Expected an array")
     return cast("list[object]", value)  # JSON array elements remain untrusted.
@@ -63,6 +124,14 @@ def _list(value: object) -> list[object]:
 def parse_environment(
     value: object,
 ) -> Environment:  # Review LATER : confusing function name, consider renaming to _parse_environment or similar
+    """Decode the exact recorded environment fields without observing the current host.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Returns:
+        Recorded host and runtime identity. Unavailable facts remain None.
+    """
     data = _exact(value, {field.name for field in fields(Environment)})
     affinity = data["cpu_affinity"]
     return Environment(
@@ -97,6 +166,15 @@ def parse_environment(
 
 
 def parse_telemetry(value: object) -> Telemetry:
+    """Decode saved resource observations and let the telemetry model enforce their
+    accounting bounds.
+
+    Args:
+        value: Untrusted decoded value or candidate to validate.
+
+    Returns:
+        Resource observations with explicit availability and sample accounting.
+    """
     data = _exact(value, {field.name for field in fields(Telemetry)})
     return Telemetry(
         observations=_integer(data["observations"]),

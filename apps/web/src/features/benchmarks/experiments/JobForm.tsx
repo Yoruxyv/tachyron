@@ -38,6 +38,7 @@ const defaults: Omit<RunRequest, 'dataset_id'> = {
 const dimensions = { minimum: 1, maximum: 4096 };
 const repetitionsRange = { minimum: 5, tinyMinimum: 1, maximum: 20 };
 
+/** State and actions needed to select and submit a workload mode. */
 interface ModeControls {
   readonly value: ExecutionMode;
   readonly select: (mode: ExecutionMode) => void;
@@ -46,6 +47,11 @@ interface ModeControls {
   readonly setCalibrationId: (id: string) => void;
 }
 
+/**
+ * Validate a user-entered output dimension before request construction.
+ *
+ * @param value - Raw value or current selection supplied to this operation.
+ */
 function validDimension(value: number) {
   return (
     Number.isInteger(value) &&
@@ -54,6 +60,11 @@ function validDimension(value: number) {
   );
 }
 
+/**
+ * Validate the requested number of benchmark measurements.
+ *
+ * @param request - Current request and its options.
+ */
 function validRepetitions(request: RunRequest) {
   const minimum = request.tiny
     ? repetitionsRange.tinyMinimum
@@ -65,6 +76,12 @@ function validRepetitions(request: RunRequest) {
   );
 }
 
+/**
+ * Resolve the work action label from the selected mode and current state.
+ *
+ * @param mode - Selected benchmark or operational execution mode.
+ * @param pending - Submission awaiting confirmation or the next recovery action.
+ */
 function submitLabel(mode: ExecutionMode, pending: RunRequest | undefined) {
   if (mode === 'manual') return 'Start manual run';
   if (mode === 'adaptive') return 'Start adaptive run';
@@ -72,6 +89,13 @@ function submitLabel(mode: ExecutionMode, pending: RunRequest | undefined) {
   return pending ? 'Retry same submission' : '▷ Run experiment';
 }
 
+/**
+ * Check the form fields required for the selected execution mode.
+ *
+ * @param request - Current request and its options.
+ * @param mode - Selected benchmark or operational execution mode.
+ * @param dataset - Registered dataset metadata for the current selection.
+ */
 function configurationIsValid(
   request: RunRequest,
   mode: ExecutionMode,
@@ -86,6 +110,17 @@ function configurationIsValid(
   );
 }
 
+/**
+ * Build the mode-specific operational payload from admitted form inputs.
+ *
+ * @param mode - Selected benchmark or operational execution mode.
+ * @param props - Inputs for this view or operation.
+ * @param props.dataset_id - Registered dataset ID used in the outgoing request.
+ * @param props.width - Requested or observed width in pixels.
+ * @param props.height - Requested or observed height in pixels.
+ * @param workerCount - Process worker count selected for the current configuration.
+ * @param calibrationId - Identifier of the source calibration for the Reuse request.
+ */
 function operationBody(
   mode: OperationMode,
   { dataset_id, width, height }: RunRequest,
@@ -99,6 +134,13 @@ function operationBody(
     : { dataset_id, mode, width, height };
 }
 
+/**
+ * Decide whether the current mode or workspace ownership blocks dispatch.
+ *
+ * @param mode - Selected benchmark or operational execution mode.
+ * @param uncertain - Whether the submission outcome still requires reconciliation.
+ * @param calibrationId - Identifier of the source calibration for the Reuse request.
+ */
 function blockedSubmission(
   mode: ExecutionMode,
   uncertain: boolean | undefined,
@@ -110,6 +152,7 @@ function blockedSubmission(
   );
 }
 
+/** Job form inputs, admission state, and workload action handlers. */
 interface Props {
   readonly importAction?: ReactNode;
   readonly controls?: ModeControls;
@@ -126,6 +169,26 @@ interface Props {
   readonly datasetError?: string;
   readonly retryDatasets?: () => void;
 }
+/**
+ * Render benchmark and operational controls and dispatch the chosen submission.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.datasets - Currently available registered datasets.
+ * @param props.disabled - Whether the caller has blocked this interaction.
+ * @param props.pending - Submission awaiting confirmation or the next recovery action.
+ * @param props.submit - Callback that sends the validated request through the owning feature.
+ * @param props.datasetId - Identifier of the registered dataset.
+ * @param props.selectDataset - Callback that changes the selected registered dataset.
+ * @param props.compact - Whether to use the compact control or result treatment.
+ * @param props.selectedWorker - Worker configuration currently selected for inspection.
+ * @param props.inspectionCounts - Available worker counts supported by the retained evidence.
+ * @param props.selectWorker - Action that changes the worker configuration being inspected.
+ * @param props.datasetError - Safe message from the current dataset catalog request.
+ * @param props.retryDatasets - Action that reloads the current registered dataset catalog.
+ * @param props.importAction - UI action that opens the dataset import workflow.
+ * @param props.controls - Workload form state and its mode-specific actions.
+ * @returns The rendered view for the current inputs.
+ */
 export default function JobForm({
   datasets,
   disabled,
@@ -165,6 +228,11 @@ export default function JobForm({
   const shownCounts = pending
     ? (pending.worker_counts?.join(', ') ?? '')
     : customCounts;
+  /**
+   * Prevent browser form navigation and submit only an admissible request.
+   *
+   * @param event - Lifecycle observation or browser event being handled.
+   */
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled || blocked) return;

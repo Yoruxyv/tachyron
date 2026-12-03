@@ -40,6 +40,12 @@ TINY = ParityBenchmarkConfig(
 def test_sequential_reference_verifies_real_spawn_and_survives_roundtrip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check sequential reference verifies real spawn and survives roundtrip.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     inline = Mock(wraps=runner.run_sequential)
     monkeypatch.setattr(runner, "run_sequential", inline)
     result = runner.run_experiment(
@@ -82,10 +88,17 @@ def test_sequential_reference_verifies_real_spawn_and_survives_roundtrip(
 def test_verification_does_not_extend_processing_duration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check verification does not extend processing duration.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     clock = 0.0
     verify = runner.verify_outputs
 
     def timer() -> float:
+        """Provide timer behavior for the test."""
         nonlocal clock
         clock += 1
         return clock
@@ -96,6 +109,14 @@ def test_verification_does_not_extend_processing_duration(
         config: TransformConfig,
         reference: tuple[str | None, ...] | None,
     ) -> tuple[OutputParity, tuple[str | None, ...]]:
+        """Provide delayed verify behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            batch: Completed processing batch and its image accounting.
+            config: Fixed image transformation and dimensions.
+            reference: Decoded sequential digests indexed by manifest position.
+        """
         nonlocal clock
         clock += 10
         return verify(manifest, batch, config, reference)
@@ -118,6 +139,18 @@ def _pool(
     *,
     custom_comparison: bool,
 ) -> BatchResult:
+    """Provide pool behavior for the test.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        directory: Run or receipt directory associated with this operation.
+        transform: Shared output dimensions and PNG transformation.
+        workers: Requested process count.
+        custom_comparison: Whether to exercise the custom comparison case.
+
+    Returns:
+        Batch outcomes and the owned output location.
+    """
     assert workers == 1
     assert custom_comparison
     return run_sequential(manifest, directory, transform)
@@ -137,6 +170,15 @@ def _pool(
 def test_output_damage_fails_and_retains_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str, expected: str | None
 ) -> None:
+    """Check output damage fails and retains report.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        damage: Damage supplied by the current test fixture.
+        expected: Expected identity or comparison value for validation.
+    """
+
     def broken(
         manifest: DatasetManifest,
         directory: Path,
@@ -145,6 +187,18 @@ def test_output_damage_fails_and_retains_report(
         *,
         custom_comparison: bool,
     ) -> BatchResult:
+        """Provide broken behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+            custom_comparison: Whether to exercise the custom comparison case.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         batch = _pool(
             manifest, directory, transform, workers, custom_comparison=custom_comparison
         )
@@ -186,6 +240,11 @@ def test_output_damage_fails_and_retains_report(
 
 
 def test_failed_reference_keeps_partial_image_coverage(tmp_path: Path) -> None:
+    """Check failed reference keeps partial image coverage.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     result = runner.run_experiment(
         make_manifest(tmp_path / "input", corrupt=True),
         tmp_path / "run",
@@ -207,11 +266,22 @@ def test_failed_reference_keeps_partial_image_coverage(tmp_path: Path) -> None:
 def test_cancel_after_reference_does_not_start_a_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check cancel after reference does not start a worker.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     stop = Event()
     pool = Mock(side_effect=AssertionError("no worker pool should start"))
     monkeypatch.setattr(runner, "run_parallel", pool)
 
     def cancel(record: RunRecord) -> None:
+        """Coordinate the cancel step in the test.
+
+        Args:
+            record: Benchmark record associated with the planned step.
+        """
         assert record.step.workers == 0
         assert record.parity is not None
         stop.set()
@@ -233,6 +303,12 @@ def test_cancel_after_reference_does_not_start_a_worker(
 def test_v3_api_persists_request_reference_and_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check v3 API persists request reference and baseline.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(runner, "run_parallel", Mock(side_effect=_pool))
     manifest = make_manifest(tmp_path / "input")
     settings = Settings({"tiny": manifest.root}, tmp_path / "history")
@@ -261,6 +337,13 @@ def test_v3_api_persists_request_reference_and_baseline(
 def test_v3_api_retains_output_verification_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check v3 API retains output verification failure.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
+
     def pool_without_output(
         manifest: DatasetManifest,
         directory: Path,
@@ -269,6 +352,18 @@ def test_v3_api_retains_output_verification_failure(
         *,
         custom_comparison: bool,
     ) -> BatchResult:
+        """Provide pool without output behavior for the test.
+
+        Args:
+            manifest: Frozen ordered input entries and their resource limits.
+            directory: Run or receipt directory associated with this operation.
+            transform: Shared output dimensions and PNG transformation.
+            workers: Requested process count.
+            custom_comparison: Whether to exercise the custom comparison case.
+
+        Returns:
+            Batch outcomes and the owned output location.
+        """
         batch = _pool(
             manifest, directory, transform, workers, custom_comparison=custom_comparison
         )
@@ -303,6 +398,7 @@ def test_v3_api_retains_output_verification_failure(
 
 
 def test_old_metrics_wire_shape_excludes_v3_fields() -> None:
+    """Check old metrics wire shape excludes v3 fields."""
     metrics = Metrics.from_experiment(example_experiment())
     payload = json.loads(metrics.model_dump_json())
     assert "speedup_baseline" not in payload

@@ -24,12 +24,25 @@ from tachyron.settings import Settings
 
 
 async def health() -> dict[str, Literal["ok"]]:
-    """Report process liveness without starting benchmark work."""
+    """Report process liveness without starting benchmark work.\f
+
+    Returns:
+        The fixed liveness acknowledgement. Readiness is checked separately.
+    """
     return {"status": "ok"}
 
 
 async def admission_error(_request: Request, error: Exception) -> JSONResponse:
-    """Expose stable rejection codes without local paths or exception details."""
+    """Expose stable rejection codes without local paths or exception details.
+
+    Args:
+        _request: Request supplied by the exception-handler interface. Its contents
+            are unused.
+        error: Admission refusal carrying a public code and HTTP status.
+
+    Returns:
+        The refusal response, including a retry delay for 429 and 503.
+    """
     rejection = cast("AdmissionError", error)  # Registered only for AdmissionError.
     return JSONResponse(
         {"detail": rejection.code},
@@ -39,25 +52,61 @@ async def admission_error(_request: Request, error: Exception) -> JSONResponse:
 
 
 async def validation_error(_request: Request, _error: Exception) -> JSONResponse:
-    """Do not reflect invalid request values, paths or credentials into errors."""
+    """Do not reflect invalid request values, paths or credentials into errors.
+
+    Args:
+        _request: Request supplied by the exception-handler interface. Its contents
+            are unused.
+        _error: Exception supplied by the handler interface. Its details are unused.
+
+    Returns:
+        The fixed 422 response for an invalid request.
+    """
     return JSONResponse({"detail": "invalid_request"}, status_code=422)
 
 
 async def processing_error(_request: Request, error: Exception) -> JSONResponse:
-    """Preserve the processing core's safe validation codes."""
+    """Preserve the processing core's safe validation codes.
+
+    Args:
+        _request: Request supplied by the exception-handler interface. Its contents
+            are unused.
+        error: Processing validation failure carrying a safe public code.
+
+    Returns:
+        A 422 response with the code and no local input details.
+    """
     rejection = cast("ProcessingError", error)  # Registered only for ProcessingError.
     return JSONResponse({"detail": rejection.code}, status_code=422)
 
 
 async def storage_error(_request: Request, _error: Exception) -> JSONResponse:
-    """Fail closed when durable acceptance or history cannot be guaranteed."""
+    """Fail closed when durable acceptance or history cannot be guaranteed.
+
+    Args:
+        _request: Request supplied by the exception-handler interface. Its contents
+            are unused.
+        _error: Exception supplied by the handler interface. Its details are unused.
+
+    Returns:
+        A retryable 503 response that leaves the stored outcome unconfirmed.
+    """
     return JSONResponse(
         {"detail": "history_unavailable"}, status_code=503, headers={"Retry-After": "1"}
     )
 
 
 async def import_error(_request: Request, error: Exception) -> JSONResponse:
-    """Return allowlisted import codes without reflected input or decoder details."""
+    """Return allowlisted import codes without reflected input or decoder details.
+
+    Args:
+        _request: Request supplied by the exception-handler interface. Its contents
+            are unused.
+        error: Import failure carrying the safe code, status, and optional file index.
+
+    Returns:
+        The public rejection response, with a retry delay for 429 and 503.
+    """
     rejection = cast("DatasetImportError", error)
     body: dict[str, object] = {"detail": rejection.code}
     if rejection.index is not None:
@@ -81,6 +130,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_application: FastAPI) -> AsyncGenerator[dict[str, Coordinator]]:
+        """Own coordinator startup and cleanup for a single API lifespan.
+
+        Startup finishes before serving. Cleanup retains the coordinator through
+        cancellation so the thread can finish closing its owned resources.
+
+        Args:
+            _application: ASGI application passed by the lifespan protocol.
+
+        Yields:
+            Application state containing the started coordinator.
+        """
         manager = Coordinator(
             settings if settings is not None else Settings.from_environment()
         )

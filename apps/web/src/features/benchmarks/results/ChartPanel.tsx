@@ -19,6 +19,20 @@ const selectionPrompts = {
   line: 'Select a point to inspect an execution configuration.',
 };
 
+/**
+ * Render a selected metric with its chart fallback and interpretation details.
+ *
+ * @param props - Inputs for this view or operation.
+ * @param props.kind - Allowlisted operation or event category.
+ * @param props.selected - Current selection held by the owning feature.
+ * @param props.summaries - Server-computed measurements by configuration.
+ * @param props.overview - Whether the results are rendered in the overview layout.
+ * @param props.full - Whether the current view shows all retained comparison evidence.
+ * @param props.sequentialBaseline - Whether direct sequential execution is the reported baseline.
+ * @param props.resultsHref - Link to the retained result or worker drilldown.
+ * @param props.children - Content to render inside this view or boundary.
+ * @returns The rendered view for the current inputs.
+ */
 export default function ChartPanel({
   kind,
   selected,

@@ -34,7 +34,15 @@ class Snapshot:
 
 
 def _cpu_interval(previous: Snapshot, sample: Snapshot) -> tuple[float, float] | None:
-    """Return core percent and seconds only for stable identities and valid counters."""
+    """Return core percent and seconds only for stable identities and valid counters.
+
+    Args:
+        previous: Earlier snapshot used as the CPU delta baseline.
+        sample: Later snapshot, matched by PID and process creation time.
+
+    Returns:
+        The matching result, or None when evidence is unavailable.
+    """
     old = {
         (process.pid, process.created): process.cpu_seconds
         for process in previous.processes
@@ -58,7 +66,11 @@ def _cpu_interval(previous: Snapshot, sample: Snapshot) -> tuple[float, float] |
 def _accumulate_samples(
     samples: tuple[Snapshot, ...],
 ) -> tuple[list[tuple[float, float]], list[float], list[int], int]:
-    """Collect valid CPU intervals, readable RSS, descendant counts and misses."""
+    """Collect valid CPU intervals, readable RSS, descendant counts and misses.
+
+    Args:
+        samples: Process snapshots retained in collection order.
+    """
     cpu: list[tuple[float, float]] = []
     memory: list[float] = []
     descendants: list[int] = []
@@ -95,6 +107,17 @@ def summarize_samples(
 
     CPU intervals crossing a birth, exit, inaccessible observation or PID reuse
     remain unavailable. Means weight valid intervals by their observed duration.
+
+    Args:
+        snapshots: Ordered observations with process CPU, RSS, and completeness
+            evidence.
+        start: Start of the measured interval or slice, as used by the caller.
+        stop: End of the measured interval.
+        truncated: Whether the sampler ran out of its observation budget.
+        reason: Recorded reason for an unavailable observation or fallback.
+
+    Returns:
+        Resource observations with explicit availability and sample accounting.
     """
     samples = tuple(sample for sample in snapshots if start <= sample.at <= stop)
     cpu, memory, descendants, missed = _accumulate_samples(samples)
@@ -121,6 +144,11 @@ class Sampler:
     """A run-scoped sampling thread with bounded storage and explicit availability."""
 
     def __init__(self, interval: float) -> None:
+        """Create a sampler with no active process owner until it is started.
+
+        Args:
+            interval: Time in seconds between attempted sample observations.
+        """
         self.interval = interval
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -147,6 +175,13 @@ class Sampler:
             self._reason = "setup_failed"
 
     def _snapshot(self) -> Snapshot:
+        """Capture bounded timestamped readings and mark an incomplete process-tree
+        observation.
+
+        Raises:
+            BenchmarkError: Sampler has no process owner. Benchmark process tree exceeds
+                the sampling safety bound.
+        """
         parent = self._parent
         if parent is None:
             raise BenchmarkError("Sampler has no process owner")
@@ -178,6 +213,9 @@ class Sampler:
         return Snapshot(time.perf_counter(), tuple(samples), complete)
 
     def _run(self) -> None:
+        """Collect snapshots off the benchmark thread until stopped or the sampling budget
+        is exhausted.
+        """
         try:
             while not self._stop.wait(self.interval):
                 if len(self._snapshots) == MAX_OBSERVATIONS:
@@ -190,7 +228,18 @@ class Sampler:
             self._reason = "sampling_failed"
 
     def stop(self, start: float, stop: float) -> Telemetry:
-        """Stop/join before reading evidence; a stuck sampler aborts the experiment."""
+        """Stop/join before reading evidence; a stuck sampler aborts the experiment.
+
+        Args:
+            start: Start of the measured interval or slice, as used by the caller.
+            stop: End of the measured interval.
+
+        Returns:
+            Resource observations with explicit availability and sample accounting.
+
+        Raises:
+            BenchmarkError: Resource sampler could not stop.
+        """
         self._stop.set()
         thread = self._thread
         if thread is not None and thread.ident is not None:

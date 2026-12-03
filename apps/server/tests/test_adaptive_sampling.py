@@ -28,7 +28,12 @@ from tests.benchmark_helpers import example_experiment, make_manifest
 
 
 def image_dataset(root: Path, count: int = 96) -> Path:
-    """Create distinct identities across common format and pixel-size strata."""
+    """Create distinct identities across common format and pixel-size strata.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        count: Number of inputs or observations used by the operation.
+    """
     root.mkdir()
     for index in range(count):
         extension = "png" if index % 2 else "jpg"
@@ -42,6 +47,13 @@ def image_dataset(root: Path, count: int = 96) -> Path:
 def test_seeded_sampling_covers_observed_format_and_pixel_strata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overflow: bool
 ) -> None:
+    """Check seeded sampling covers observed format and pixel strata.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        overflow: Whether to exercise the overflow case.
+    """
     root = image_dataset(tmp_path / "input")
     if overflow:
         (root / "copy.jpg").write_bytes((root / "image-0000.jpg").read_bytes())
@@ -74,6 +86,11 @@ def test_seeded_sampling_covers_observed_format_and_pixel_strata(
 
 
 def test_rare_unrepresented_pixel_scale_abstains(tmp_path: Path) -> None:
+    """Check rare unrepresented pixel scale abstains.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = build_manifest(image_dataset(tmp_path / "input"), LOCAL_LIMITS)
     profiles, _ = profile_images(manifest, lambda: False)
     exceptional = replace(profiles[-1], width=4096, height=4096)
@@ -85,6 +102,11 @@ def test_rare_unrepresented_pixel_scale_abstains(tmp_path: Path) -> None:
 def test_profile_stopping_invalid_input_and_byte_budget_are_explicit(
     tmp_path: Path,
 ) -> None:
+    """Check profile stopping invalid input and byte budget are explicit.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "input")
     assert profile_images(manifest, lambda: True)[1] == "calibration_stopped"
     (manifest.root / "0.png").write_bytes(b"changed after freezing")
@@ -101,6 +123,12 @@ def test_profile_stopping_invalid_input_and_byte_budget_are_explicit(
 def test_overflow_profiles_reuse_frozen_content_but_keep_each_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check overflow profiles reuse frozen content but keep each path.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     original = make_manifest(tmp_path / "input")
     duplicate = original.root / "copy.png"
     duplicate.write_bytes((original.root / "0.png").read_bytes())
@@ -134,6 +162,12 @@ def test_overflow_profiles_reuse_frozen_content_but_keep_each_path(
 def test_overflow_profiling_retains_budget_and_identity_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check overflow profiling retains budget and identity checks.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     original = make_manifest(tmp_path / "input")
     monkeypatch.setattr(sampling, "PROFILE_BYTES", original.total_bytes - 1)
     assert profile_adaptive_images(original, lambda: False) == (
@@ -161,6 +195,11 @@ def test_overflow_profiling_retains_budget_and_identity_checks(
 def test_memory_and_affinity_bound_candidates_without_choosing_performance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check memory and affinity bound candidates without choosing performance.
+
+    Args:
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     environment = replace(
         example_experiment().context.environment,
         logical_cpus=16,
@@ -191,6 +230,11 @@ def test_memory_and_affinity_bound_candidates_without_choosing_performance(
 
 
 def test_visible_cgroup_limits_include_ancestors_and_mount_root(tmp_path: Path) -> None:
+    """Check visible cgroup limits include ancestors and mount root.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     proc, mount = tmp_path / "proc", tmp_path / "cgroup"
     (proc / "self").mkdir(parents=True)
     leaf = mount / "team" / "job"
@@ -210,6 +254,11 @@ def test_visible_cgroup_limits_include_ancestors_and_mount_root(tmp_path: Path) 
 def test_quota_and_cgroup_headroom_narrow_host_observations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check quota and cgroup headroom narrow host observations.
+
+    Args:
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     environment = replace(
         example_experiment().context.environment,
         logical_cpus=16,
@@ -229,7 +278,11 @@ def test_quota_and_cgroup_headroom_narrow_host_observations(
 
 @pytest.fixture
 def cgroup_tree(tmp_path: Path) -> tuple[Path, Path]:
-    """Provide a recognized unified mount with a nested current membership."""
+    """Provide a recognized unified mount with a nested current membership.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     proc, mount = tmp_path / "proc", tmp_path / "cgroup"
     (proc / "self").mkdir(parents=True)
     (mount / "team/job").mkdir(parents=True)
@@ -256,6 +309,15 @@ def test_cgroup_absent_unlimited_and_exhausted_observations(
     current: str | None,
     expected: tuple[float | None, float | None],
 ) -> None:
+    """Check cgroup absent unlimited and exhausted observations.
+
+    Args:
+        cgroup_tree: Cgroup tree supplied by the current test fixture.
+        quota: Quota supplied by the current test fixture.
+        maximum: Upper bound accepted by this reader or validator.
+        current: Current supplied by the current test fixture.
+        expected: Expected identity or comparison value for validation.
+    """
     proc, mount = cgroup_tree
     for name, value in (
         ("cpu.max", quota),
@@ -284,6 +346,13 @@ def test_cgroup_absent_unlimited_and_exhausted_observations(
 def test_cgroup_invalid_cpu_observations_remain_errors(
     cgroup_tree: tuple[Path, Path], quota: str, message: str
 ) -> None:
+    """Check cgroup invalid CPU observations remain errors.
+
+    Args:
+        cgroup_tree: Cgroup tree supplied by the current test fixture.
+        quota: Quota supplied by the current test fixture.
+        message: Public diagnostic text for the error.
+    """
     proc, mount = cgroup_tree
     (mount / "team/job/cpu.max").write_text(quota, encoding="utf-8")
     with pytest.raises(ValueError, match=message):
@@ -294,6 +363,13 @@ def test_cgroup_invalid_cpu_observations_remain_errors(
 def test_cgroup_negative_memory_observations_remain_errors(
     cgroup_tree: tuple[Path, Path], maximum: str, current: str
 ) -> None:
+    """Check cgroup negative memory observations remain errors.
+
+    Args:
+        cgroup_tree: Cgroup tree supplied by the current test fixture.
+        maximum: Upper bound accepted by this reader or validator.
+        current: Current supplied by the current test fixture.
+    """
     proc, mount = cgroup_tree
     (mount / "team/job/memory.max").write_text(maximum, encoding="utf-8")
     (mount / "team/job/memory.current").write_text(current, encoding="utf-8")
@@ -304,6 +380,11 @@ def test_cgroup_negative_memory_observations_remain_errors(
 def test_cgroup_missing_current_is_not_fabricated_headroom(
     cgroup_tree: tuple[Path, Path],
 ) -> None:
+    """Check cgroup missing current is not fabricated headroom.
+
+    Args:
+        cgroup_tree: Cgroup tree supplied by the current test fixture.
+    """
     proc, mount = cgroup_tree
     (mount / "team/job/memory.max").write_text("1048576", encoding="utf-8")
     with pytest.raises(FileNotFoundError):
@@ -326,6 +407,14 @@ _PROFILE_STRATA_CASES: tuple[tuple[list[object], int, str], ...] = (
 def test_profile_strata_and_accounting_reject_invalid_evidence(
     tmp_path: Path, categories: list[object], profiled: int, message: str
 ) -> None:
+    """Check profile strata and accounting reject invalid evidence.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        categories: Categories supplied by the current test fixture.
+        profiled: Profiled supplied by the current test fixture.
+        message: Public diagnostic text for the error.
+    """
     manifest = make_manifest(tmp_path / "input")
     calibration: dict[str, object] = {
         "profile_categories": categories,
@@ -349,6 +438,14 @@ def test_profile_strata_and_accounting_reject_invalid_evidence(
 def test_profile_dimensions_remain_bounded(
     tmp_path: Path, width: int, height: int, message: str
 ) -> None:
+    """Check profile dimensions remain bounded.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        width: Width supplied by the current test fixture.
+        height: Height supplied by the current test fixture.
+        message: Public diagnostic text for the error.
+    """
     manifest = make_manifest(tmp_path / "input")
     metadata = [asdict(ImageProfile(entry, "PNG", 4, 3)) for entry in manifest.entries]
     metadata[0].update(width=width, height=height)
@@ -366,6 +463,12 @@ def test_profile_dimensions_remain_bounded(
 def test_profile_metadata_identity_and_half_sample_coverage(
     tmp_path: Path, corruption: str
 ) -> None:
+    """Check profile metadata identity and half sample coverage.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        corruption: Corruption supplied by the current test fixture.
+    """
     manifest = make_manifest(tmp_path / "input")
     metadata = [asdict(ImageProfile(entry, "PNG", 4, 3)) for entry in manifest.entries]
     calibration: dict[str, object] = {

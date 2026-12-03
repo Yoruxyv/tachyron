@@ -41,6 +41,15 @@ def test_stop_escalates_in_order_and_retains_unconfirmed_owner(
     waits: list[float],
     failed: bool,
 ) -> None:
+    """Check stop escalates in order and retains unconfirmed owner.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        alive: Alive supplied by the current test fixture.
+        methods: Methods supplied by the current test fixture.
+        waits: Waits supplied by the current test fixture.
+        failed: Whether to exercise the failed case.
+    """
     with closing(Catalog(tmp_path / "managed", ImportLimits())) as catalog:
         session = Session(catalog, str(uuid4()), "0" * 64, "test")
         process = Mock(spec=SpawnProcess, pid=1234)
@@ -69,6 +78,11 @@ def test_stop_escalates_in_order_and_retains_unconfirmed_owner(
 def test_unstarted_process_is_closed_without_joining_or_signalling(
     tmp_path: Path,
 ) -> None:
+    """Check unstarted process is closed without joining or signalling.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     with closing(Catalog(tmp_path / "managed", ImportLimits())) as catalog:
         session = Session(catalog, str(uuid4()), "0" * 64, "test")
         process = Mock(spec=SpawnProcess, pid=None)
@@ -84,6 +98,13 @@ def test_unstarted_process_is_closed_without_joining_or_signalling(
 def test_release_requires_complete_validation_and_connection_closes_once(
     tmp_path: Path, validated: bool, broken: bool
 ) -> None:
+    """Check release requires complete validation and connection closes once.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        validated: Whether to exercise the validated case.
+        broken: Whether to exercise the broken case.
+    """
     with closing(Catalog(tmp_path / "managed", ImportLimits())) as catalog:
         session = Session(catalog, str(uuid4()), "0" * 64, "test")
         channel = Mock(spec=Channel)
@@ -103,6 +124,11 @@ def test_release_requires_complete_validation_and_connection_closes_once(
 def test_connection_close_failure_keeps_process_owned_and_allows_retry(
     tmp_path: Path,
 ) -> None:
+    """Check connection close failure keeps process owned and allows retry.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     with closing(Catalog(tmp_path / "managed", ImportLimits())) as catalog:
         session = Session(catalog, str(uuid4()), "0" * 64, "test")
         channel = Mock(spec=Channel)
@@ -126,6 +152,12 @@ def test_connection_close_failure_keeps_process_owned_and_allows_retry(
 def test_process_shutdown_failure_retains_the_exact_owned_process(
     tmp_path: Path, stage: str
 ) -> None:
+    """Check process shutdown failure retains the exact owned process.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        stage: Stage supplied by the current test fixture.
+    """
     with closing(Catalog(tmp_path / "managed", ImportLimits())) as catalog:
         session = Session(catalog, str(uuid4()), "0" * 64, "test")
         process = Mock(spec=SpawnProcess, pid=1234)

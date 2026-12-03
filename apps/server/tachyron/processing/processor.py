@@ -25,7 +25,15 @@ logger = logging.getLogger(__name__)
 
 
 def output_directory(path: Path, root: Path) -> Path:
-    """Require a real output directory outside the dataset."""
+    """Require a real output directory outside the dataset.
+
+    Args:
+        path: Path supplied to the filesystem check or reader.
+        root: Root directory containing the applicable input or owned files.
+
+    Raises:
+        ProcessingError: Outputs must be outside the dataset.
+    """
     reject_link(path.lstat())
     canonical = path.resolve(strict=True)
     if not canonical.is_dir() or canonical.is_relative_to(root):
@@ -69,7 +77,15 @@ def publish_bytes(directory: Path, name: str, data: bytes) -> None:
 
 
 def _png_bit_depth(data: bytes) -> int:
-    """Require a unique leading IHDR before trusting the PNG's encoded depth."""
+    """Require a unique leading IHDR before trusting the PNG's encoded depth.
+
+    Args:
+        data: Bytes or decoded fields being consumed at this boundary.
+
+    Raises:
+        ProcessingError: PNG must begin with one valid IHDR. PNG chunk boundary or
+            header is invalid. PNG chunk stream is incomplete.
+    """
     if len(data) < 33 or data[8:16] != b"\x00\x00\x00\rIHDR":
         raise ProcessingError("invalid_image", "PNG must begin with one valid IHDR")
     offset = 33
@@ -91,6 +107,19 @@ def _png_bit_depth(data: bytes) -> int:
 def _decode_rgb(
     data: bytes, limits: ResourceLimits
 ) -> tuple[Image.Image, tuple[int, int]]:
+    """Decode a supported image under configured limits and return oriented RGB pixels.
+
+    Args:
+        data: Bytes or decoded fields being consumed at this boundary.
+        limits: Resource policy applied to the workload.
+
+    Returns:
+        Decoded RGB image owned by the caller and the original dimensions.
+
+    Raises:
+        ProcessingError: Pillow decompression limit exceeded. Image cannot be
+            decoded.
+    """
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -147,13 +176,22 @@ def _decode_rgb(
 
 
 def validate_image(data: bytes, limits: ResourceLimits = DEFAULT_LIMITS) -> None:
-    """Validate with the established decoder, releasing its normalized image."""
+    """Validate with the established decoder, releasing its normalized image.
+
+    Args:
+        data: Bytes or decoded fields being consumed at this boundary.
+        limits: Resource policy applied to the workload.
+    """
     rgb, _ = _decode_rgb(data, limits)
     rgb.close()
 
 
 def output_filename(relative_path: str) -> str:
-    """Derive the portable output name from the ordered manifest path."""
+    """Derive the portable output name from the ordered manifest path.
+
+    Args:
+        relative_path: Manifest-relative input path.
+    """
     return hashlib.sha256(relative_path.encode("utf-8")).hexdigest() + ".png"
 
 

@@ -48,11 +48,23 @@ export const chartDefinitions = [
     type: 'line',
   },
 ] as const;
+/** Identifier linking chart definitions to worker summary values and units. */
 export type ChartMetric = (typeof chartDefinitions)[number]['id'];
 
+/**
+ * Format worker zero as direct sequential and other values as pool sizes.
+ *
+ * @param count - Number of items or requested process workers for this configuration.
+ * @returns The display label for direct sequential execution or the requested worker count.
+ */
 export const configurationLabel = (count: number) =>
   count === 0 ? 'Sequential' : `${count}W`;
 
+/**
+ * Choose the display label for the recorded comparison baseline.
+ *
+ * @param sequential - Whether this configuration or its baseline uses direct sequential execution.
+ */
 export const comparisonBaseline = (sequential: boolean) =>
   sequential
     ? {
@@ -66,7 +78,10 @@ export const comparisonBaseline = (sequential: boolean) =>
         description: 'the 1-worker process pool',
       };
 
-/** Return only counts with recorded measured rounds, in numeric order. */
+/**
+ * Return only counts with recorded measured rounds, in numeric order.
+ * @param summaries - Server-computed measurements by configuration.
+ */
 export function measuredCounts(summaries: readonly WorkerSummary[]): number[] {
   return [
     ...new Set(
@@ -83,6 +98,11 @@ export function measuredCounts(summaries: readonly WorkerSummary[]): number[] {
   ].sort((left, right) => left - right);
 }
 
+/**
+ * Order configurations by available elapsed-time measurements.
+ *
+ * @param summaries - Server-computed measurements by configuration.
+ */
 function elapsedRanking(summaries: readonly WorkerSummary[]) {
   return summaries
     .flatMap((summary) => {
@@ -97,6 +117,11 @@ function elapsedRanking(summaries: readonly WorkerSummary[]) {
     .sort((left, right) => left.mean - right.mean || left.count - right.count);
 }
 
+/**
+ * Return the worker settings sharing the fastest observed mean.
+ *
+ * @param summaries - Server-computed measurements by configuration.
+ */
 export function fastestCounts(summaries: readonly WorkerSummary[]): number[] {
   const counts = measuredCounts(summaries);
   const ranking = elapsedRanking(summaries).filter((item) =>
@@ -111,7 +136,11 @@ export function fastestCounts(summaries: readonly WorkerSummary[]): number[] {
   ];
 }
 
-/** Pin measured baseline and selection before filling the remaining elapsed slots. */
+/**
+ * Pin measured baseline and selection before filling the remaining elapsed slots.
+ * @param summaries - Server-computed measurements by configuration.
+ * @param selected - Current selection held by the owning feature.
+ */
 export function highlightCounts(
   summaries: readonly WorkerSummary[],
   selected: number,
@@ -129,6 +158,12 @@ export function highlightCounts(
     .sort((left, right) => left - right);
 }
 
+/**
+ * Keep the inspected configuration when available or choose a supported fallback.
+ *
+ * @param counts - Observed or requested counts used by this comparison.
+ * @param preferred - Currently preferred configuration when present in retained evidence.
+ */
 export function inspectedCount(
   counts: readonly number[],
   preferred: number,

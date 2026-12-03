@@ -22,6 +22,7 @@ from tests.benchmark_helpers import example_experiment, make_manifest
 
 
 def test_settings_import_compatibility_and_independent_defaults() -> None:
+    """Check settings import compatibility and independent defaults."""
     assert Settings is OperatorSettings
     first, second = Settings(), OperatorSettings()
     first.datasets["tiny"] = Path("input")
@@ -29,6 +30,7 @@ def test_settings_import_compatibility_and_independent_defaults() -> None:
 
 
 def test_default_request_and_controlled_evidence_remain_identical() -> None:
+    """Check default request and controlled evidence remain identical."""
     request = RunRequest(dataset_id="tiny")
     assert request.model_dump_json() == (
         '{"dataset_id":"tiny","operation":"resize-grayscale-v1","width":256,'
@@ -47,6 +49,14 @@ def test_default_request_and_controlled_evidence_remain_identical() -> None:
 def test_benchmark_cli_defaults_preserve_explicit_tiny_exception(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tiny: bool, repetitions: int
 ) -> None:
+    """Check benchmark CLI defaults preserve explicit tiny exception.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        tiny: Whether to exercise the tiny case.
+        repetitions: Repetitions supplied by the current test fixture.
+    """
     execute = Mock(return_value=example_experiment())
     monkeypatch.setattr(benchmark_cli, "run_experiment", execute)
     monkeypatch.setattr(benchmark_cli, "build_manifest", Mock())
@@ -66,6 +76,13 @@ def test_benchmark_cli_defaults_preserve_explicit_tiny_exception(
 def test_processing_cli_uses_transform_defaults(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Check processing CLI uses transform defaults.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+        capsys: Pytest capture fixture for stdout and stderr verification.
+    """
     manifest = make_manifest(tmp_path / "input")
     execute = Mock()
     execute.return_value.to_dict.return_value = {}
@@ -79,6 +96,11 @@ def test_processing_cli_uses_transform_defaults(
 def test_environment_fallbacks_and_explicit_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check environment fallbacks and explicit paths.
+
+    Args:
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     for name in ("TACHYRON_DATASETS", "TACHYRON_DATA_DIR", "TACHYRON_DATASET_DIR"):
         monkeypatch.delenv(name, raising=False)
     settings = Settings.from_environment()
@@ -95,6 +117,11 @@ def test_environment_fallbacks_and_explicit_paths(
 
 @pytest.mark.parametrize("capacity", [0, 17, True, 1.0])
 def test_queue_capacity_rejects_invalid_types_and_bounds(capacity: int) -> None:
+    """Check queue capacity rejects invalid types and bounds.
+
+    Args:
+        capacity: Maximum permitted queue or observation capacity.
+    """
     with pytest.raises(
         ValueError, match="Waiting queue capacity must be between 1 and 16"
     ):
@@ -102,6 +129,11 @@ def test_queue_capacity_rejects_invalid_types_and_bounds(capacity: int) -> None:
 
 
 def test_injected_allowlists_and_policy_remain_authoritative(tmp_path: Path) -> None:
+    """Check injected allowlists and policy remain authoritative.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     settings = Settings(
         data_dir=tmp_path / "history",
         allowed_hosts=("operator.test",),

@@ -24,7 +24,17 @@ router = APIRouter(
 def start_operation(
     body: OperationRequest, manager: Manager, response: Response
 ) -> LiveSnapshot:
-    """Accept one registered operational workload into the coordinator."""
+    """Accept one registered operational workload into the coordinator.\f
+
+    Args:
+        body: Validated request body for admission.
+        manager: Coordinator injected by the API request dependency.
+        response: Response whose transport status or headers are adjusted by the
+            handler.
+
+    Returns:
+        Bounded operation state and retained worker observations.
+    """
     snapshot = manager.submit_operation(body)
     response.headers["Location"] = f"/api/operations/{snapshot.run_id}"
     response.headers["Cache-Control"] = "no-store"
@@ -38,7 +48,19 @@ def operation_status(
     response: Response,
     after: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None,
 ) -> LiveSnapshot:
-    """Read a current snapshot and a bounded suffix after the supplied cursor."""
+    """Read a current snapshot and a bounded suffix after the supplied cursor.\f
+
+    Args:
+        run_id: Identifier of the operational run.
+        manager: Coordinator injected by the API request dependency.
+        response: Response whose transport status or headers are adjusted by the
+            handler.
+        after: Last observed sequence cursor. None requests the current retained
+            view.
+
+    Returns:
+        Bounded operation state and retained worker observations.
+    """
     response.headers["Cache-Control"] = "no-store"
     return manager.operation(str(run_id), after)
 
@@ -47,7 +69,17 @@ def operation_status(
 def operation_diagnostics(
     run_id: UUID, manager: Manager, response: Response
 ) -> DiagnosticSummary:
-    """Return a shareable projection of the currently retained operation."""
+    """Return a shareable projection of the currently retained operation.\f
+
+    Args:
+        run_id: Identifier of the operational run.
+        manager: Coordinator injected by the API request dependency.
+        response: Response whose transport status or headers are adjusted by the
+            handler.
+
+    Returns:
+        Shareable failure and coverage evidence.
+    """
     response.headers["Cache-Control"] = "no-store"
     return diagnose_snapshot(manager.operation(str(run_id), None))
 
@@ -56,6 +88,16 @@ def operation_diagnostics(
 def cancel_operation(
     run_id: UUID, manager: Manager, response: Response
 ) -> LiveSnapshot:
-    """Request a cooperative stop and return the latest observed state."""
+    """Request a cooperative stop and return the latest observed state.\f
+
+    Args:
+        run_id: Identifier of the operational run.
+        manager: Coordinator injected by the API request dependency.
+        response: Response whose transport status or headers are adjusted by the
+            handler.
+
+    Returns:
+        Bounded operation state and retained worker observations.
+    """
     response.headers["Cache-Control"] = "no-store"
     return manager.cancel_operation(str(run_id))

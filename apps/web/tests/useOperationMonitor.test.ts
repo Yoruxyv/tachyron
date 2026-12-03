@@ -32,6 +32,11 @@ const completed = api.parseOperation(
 
 beforeEach(() => vi.useFakeTimers());
 
+/**
+ * Advance the fake timer so the monitor can issue its next scheduled poll.
+ *
+ * @param ms - Ms supplied by the owning caller.
+ */
 const tick = async (ms = 0) => {
   await act(async () => vi.advanceTimersByTimeAsync(ms));
 };
@@ -59,6 +64,7 @@ describe('operation polling', () => {
   });
 
   it('keeps stale data marked during a stalled request, uses one request, and aborts on unmount', async () => {
+    /** Settle the pending snapshot request with controlled evidence. */
     let resolve: (value: api.OperationSnapshot) => void = () => {};
     const get = vi
       .spyOn(api, 'getOperation')

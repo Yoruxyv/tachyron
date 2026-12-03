@@ -27,6 +27,11 @@ from tests.job_helpers import BODY, local_client, terminal
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
+    """Provide settings behavior for the test.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     manifest = make_manifest(tmp_path / "input")
     return Settings({"tiny": manifest.root}, tmp_path / "history")
 
@@ -39,6 +44,18 @@ def _simulate_pool(
     *,
     custom_comparison: bool,
 ) -> BatchResult:
+    """Provide simulate pool behavior for the test.
+
+    Args:
+        manifest: Frozen ordered input entries and their resource limits.
+        directory: Run or receipt directory associated with this operation.
+        transform: Shared output dimensions and PNG transformation.
+        workers: Requested process count.
+        custom_comparison: Whether to exercise the custom comparison case.
+
+    Returns:
+        Batch outcomes and the owned output location.
+    """
     assert custom_comparison
     return sequential_pool(manifest, directory, transform, workers)
 
@@ -47,6 +64,12 @@ def _simulate_pool(
 def test_custom_job_rejects_invalid_counts(
     settings: Settings, counts: list[object]
 ) -> None:
+    """Check custom job rejects invalid counts.
+
+    Args:
+        settings: Operator settings for directories, datasets, and admission bounds.
+        counts: Known outcome counts from retained evidence.
+    """
     with local_client(create_app(settings)) as client:
         response = client.post("/api/jobs", json={**BODY, "worker_counts": counts})
         assert response.status_code == 422
@@ -54,6 +77,11 @@ def test_custom_job_rejects_invalid_counts(
 
 
 def test_custom_job_bounds_output_work(settings: Settings) -> None:
+    """Check custom job bounds output work.
+
+    Args:
+        settings: Operator settings for directories, datasets, and admission bounds.
+    """
     dataset = settings.datasets["tiny"]
     (dataset / "extra.png").write_bytes((dataset / "0.png").read_bytes())
     with local_client(create_app(settings)) as client:
@@ -74,6 +102,12 @@ def test_custom_job_bounds_output_work(settings: Settings) -> None:
 def test_custom_capacity_refusal_has_no_pool_or_false_measurements(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check custom capacity refusal has no pool or false measurements.
+
+    Args:
+        settings: Operator settings for directories, datasets, and admission bounds.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(
         capacity,
         "observe_resources",
@@ -99,6 +133,12 @@ def test_custom_capacity_refusal_has_no_pool_or_false_measurements(
 def test_custom_job_canonicalizes_retries_and_restores_versioned_history(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check custom job canonicalizes retries and restores versioned history.
+
+    Args:
+        settings: Operator settings for directories, datasets, and admission bounds.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(
         capacity,
         "observe_resources",
@@ -140,6 +180,12 @@ def test_custom_job_canonicalizes_retries_and_restores_versioned_history(
 def test_custom_cancellation_stops_before_starting_the_next_batch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check custom cancellation stops before starting the next batch.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+        monkeypatch: Scoped fixture that restores changes after the test.
+    """
     monkeypatch.setattr(
         capacity,
         "observe_resources",
@@ -151,6 +197,11 @@ def test_custom_cancellation_stops_before_starting_the_next_batch(
     stopped = Event()
 
     def stop_after_measurement(record: RunRecord) -> None:
+        """Coordinate the stop after measurement step in the test.
+
+        Args:
+            record: Benchmark record associated with the planned step.
+        """
         if not record.step.warmup:
             stopped.set()
 
@@ -172,6 +223,11 @@ def test_custom_cancellation_stops_before_starting_the_next_batch(
 
 
 def _comparison() -> Experiment:
+    """Provide comparison behavior for the test.
+
+    Returns:
+        The experiment context, plan, and available retained run records.
+    """
     template = example_experiment()
     config = CustomBenchmarkConfig(
         worker_counts=(1, 3, 9), repetitions=2, seed=template.config.seed, tiny=True
@@ -187,6 +243,11 @@ def _comparison() -> Experiment:
 def test_custom_exports_round_trip_and_use_measured_one_worker_baseline(
     tmp_path: Path,
 ) -> None:
+    """Check custom exports round trip and use measured one worker baseline.
+
+    Args:
+        tmp_path: Pytest-managed temporary workspace for the case.
+    """
     experiment = _comparison()
     publish_exports(experiment, tmp_path)
     restored = read_experiment(tmp_path / "runs.json")
@@ -198,6 +259,7 @@ def test_custom_exports_round_trip_and_use_measured_one_worker_baseline(
 
 
 def test_partial_custom_retains_measured_one_worker_evidence() -> None:
+    """Check partial custom retains measured one worker evidence."""
     comparison = _comparison()
     partial = replace(comparison, records=comparison.records[:6], status="interrupted")
     baseline = summarize(partial, require_complete=False)[0]
@@ -209,6 +271,7 @@ def test_partial_custom_retains_measured_one_worker_evidence() -> None:
 
 
 def test_partial_custom_preserves_only_measured_observations() -> None:
+    """Check partial custom preserves only measured observations."""
     comparison = _comparison()
     partial = replace(comparison, records=comparison.records[:4], status="interrupted")
     rows = summarize(partial, require_complete=False)
