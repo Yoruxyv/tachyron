@@ -39,8 +39,6 @@ decoded-output checks and recorded the same pixel digest.
 
 ## Quickstart
 
-### Install from source
-
 Install Git, CPython 3.11–3.14, and [uv 0.11.32](https://docs.astral.sh/uv/getting-started/installation/).
 Windows and Linux are covered by CI. Use a local output filesystem that supports
 hard links, such as NTFS or ext4. On Windows, a short checkout path helps if
@@ -49,10 +47,40 @@ Pillow reports a DLL path length error.
 ```sh
 git clone https://github.com/Yoruxyv/tachyron.git
 cd tachyron
-uv sync --locked --project apps/server --no-dev
 ```
 
-### Start the dashboard
+### CLI users
+
+From the checkout root, install the CLI into an isolated uv tool environment.
+The CLI needs only the base Python package.
+
+```sh
+uv tool install ./apps/server
+```
+
+If your shell cannot find the commands, run `uv tool update-shell`, then open
+a new terminal.
+
+From any working directory with an `images/` folder containing PNG or JPEG
+files, create a `results/` folder if needed and run:
+
+```sh
+tachyron-execute run ./images --output ./results/first-run --workers 1
+tachyron-execute inspect ./results/first-run
+```
+
+Use a fresh output directory for every run. The local execution CLI accepts
+up to 10,000 files, subject to resource limits. The installation also exposes
+`tachyron-process` and `tachyron-benchmark`.
+
+The tool install resolves compatible dependency versions from package metadata
+without using the checkout’s lockfile. For pinned dependencies, use the
+[locked benchmark commands](docs/benchmarking.md#cli-and-python-usage).
+After checking out the revision you want, refresh your CLI from the checkout
+root with `uv tool install --reinstall ./apps/server`.
+[CLI options and receipts](docs/local-execution.md)
+
+### Dashboard users
 
 The dashboard also needs Node.js 24.18.0 or later in the 24.x series and npm 11.
 Use `npm.cmd` if PowerShell blocks the `npm` script.
@@ -75,18 +103,12 @@ folder**. Confirm a folder containing only PNG and JPEG images, then start a
 **Tiny functional test** and set measured repetitions to 1.
 [Dataset setup](docs/dashboard.md#run-locally) · [Troubleshooting](docs/dashboard.md#troubleshooting)
 
-### Run from the CLI
+### Contribute
 
-Create the [two-image example](docs/processing.md#reproducible-example), or
-substitute your own input folder. Use a new output directory under an existing parent.
-
-```sh
-uv run --locked --project apps/server --no-dev tachyron-execute run datasets/example --output results/first-run --workers 1
-uv run --locked --project apps/server --no-dev tachyron-execute inspect results/first-run
-```
-
-The local execution CLI accepts up to 10,000 files, subject to resource limits.
-[CLI options and receipts](docs/local-execution.md) · [Benchmark methods](docs/benchmarking.md) · [Import limits](docs/dataset-imports.md#limits-and-image-acceptance)
+Use [CONTRIBUTING.md](CONTRIBUTING.md) to set up the development environment,
+run tests, and submit pull requests. The [architecture map](docs/architecture.md)
+traces runtime ownership and links to implementation guides. For issues, include
+your platform, exact command, and a shareable workload or sanitized receipt.
 
 ## See real runs
 
@@ -132,14 +154,6 @@ all 640 repeated inputs.
 - **Keep the API on loopback.** It trusts the local operator and has no account
   authentication. Native clients must send `X-Tachyron-Request: 1` on mutations
   and operational polling. [API request rules](docs/api.md)
-
-## Contribute
-
-Use [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, tests, and the PR
-workflow. The [architecture map](docs/architecture.md) traces runtime ownership
-and links to the implementation guides.
-For issues, include your platform, exact command, and a shareable workload or
-sanitized receipt.
 
 ## License
 

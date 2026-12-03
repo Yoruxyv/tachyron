@@ -10,18 +10,18 @@ Reuse runs against registered datasets.
 
 ## Run and inspect
 
-From the repository root, choose an existing PNG/JPEG dataset and an existing
-output parent. The [processing example](processing.md#reproducible-example)
-shows how to create both.
+After [installing the CLI](../README.md#cli-users), run these commands from
+any directory containing an `images/` folder with PNG or JPEG files and an
+existing `results/` folder.
 
-```powershell
-uv sync --locked --project apps/server
-uv run --locked --project apps/server tachyron-execute run datasets/example --output results/batch-1 --workers 4
-uv run --locked --project apps/server tachyron-execute inspect results/batch-1
+```sh
+tachyron-execute run ./images --output ./results/batch-1 --workers 4
+tachyron-execute inspect ./results/batch-1
 ```
 
-Choose a fresh output directory. The default output is 256 by 256 grayscale PNG; `--width` and `--height` retain the
-existing transform contract. Output directories are never reused or overwritten.
+Choose a fresh output directory. The default output is 256 by 256 grayscale PNG.
+Use `--width` and `--height` to set the dimensions. Existing output directories
+are never reused or overwritten.
 Console JSON contains counts, identity, duration and state; individual outcomes
 are in `execution.json`. Exit codes are 0 for completed, 1 for failed/unconfirmed,
 2 for admission/publication/shutdown errors and 130 for cancelled/interrupted.
@@ -32,7 +32,9 @@ To inspect an Adaptive run, pass its final `execution/` directory to `inspect`.
 Unknown and not-started items remain in the summary counts. Use
 [`diagnose`](#shareable-failure-diagnostics) when sharing results externally.
 
-Python callers use the same implementation. Spawn requires an entry-point guard:
+For Python imports, use the checkout’s [locked project environment](benchmarking.md#cli-and-python-usage)
+or install the package into your own virtual environment. Spawn requires an
+entry-point guard:
 
 ```python
 from pathlib import Path
@@ -42,12 +44,12 @@ from tachyron.processing import TransformConfig
 
 if __name__ == "__main__":
     result = run_local(
-        Path("datasets/example"),
-        Path("results/batch-1"),
+        Path("images"),
+        Path("results/python-run"),
         TransformConfig(256, 256),
         workers=4,
     )
-    assert inspect_execution(Path("results/batch-1")) == result
+    assert inspect_execution(Path("results/python-run")) == result
 ```
 
 `run_local` accepts an optional `cancelled` callback and a narrowed `ResourceLimits`
@@ -63,9 +65,9 @@ as JSON. Inspection uses the same exit codes as `inspect`. An unavailable or
 invalid artifact returns exit code 2 with a diagnostic. The run still uses the
 execution receipt to determine its exit status if optional telemetry fails.
 
-```powershell
-uv run --locked --project apps/server tachyron-execute run datasets/example --output results/traced --workers 4 --telemetry
-uv run --locked --project apps/server tachyron-execute inspect-telemetry results/traced
+```sh
+tachyron-execute run ./images --output ./results/traced --workers 4 --telemetry
+tachyron-execute inspect-telemetry ./results/traced
 ```
 
 - The snapshot identifies the execution and manifest and includes final receipt
@@ -103,8 +105,8 @@ write a new file outside the execution directory. Export succeeds with exit
 code 0 regardless of the diagnosed state. Invalid receipts and export errors
 return 2.
 
-```powershell
-uv run --locked --project apps/server tachyron-execute diagnose results/traced --output results/worker-diagnostics.json
+```sh
+tachyron-execute diagnose ./results/traced --output ./results/worker-diagnostics.json
 ```
 
 The summary includes work counts, stable error codes, and counts of workers

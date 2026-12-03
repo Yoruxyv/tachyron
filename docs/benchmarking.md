@@ -202,16 +202,21 @@ validation checks consistency, not the authenticity of third-party measurements.
 
 ## CLI and Python usage
 
-Install locked dependencies and generate the tiny dataset from the
-[processing example](processing.md#reproducible-example). Its `results/` parent
-must exist. Each invocation requires a fresh output directory:
+The [standalone CLI install](../README.md#cli-users) includes `tachyron-benchmark`
+and resolves dependencies within the package’s declared ranges. For reproducible
+comparisons, check out the same Tachyron commit, use the same Python version, and
+run the locked commands from the checkout root. `--locked` uses
+`apps/server/uv.lock` and fails if the lock needs updating.
+
+Generate the tiny dataset from the [processing example](processing.md#reproducible-example).
+Its `results/` parent must exist. Each invocation requires a fresh output directory:
 
 ```powershell
-uv sync --locked --project apps/server --extra dev
-uv run --locked --project apps/server tachyron-benchmark run datasets/example --output results/benchmark --width 4 --height 3
-uv run --locked --project apps/server tachyron-benchmark compare results/benchmark/runs.json --output results/recomputed
-uv run --locked --project apps/server tachyron-benchmark run datasets/example --output results/tiny-benchmark --width 4 --height 3 --tiny
-uv run --locked --project apps/server tachyron-benchmark run datasets/example --output results/custom-benchmark --tiny --worker-counts 1 3 9
+uv sync --locked --project apps/server --no-dev
+uv run --locked --project apps/server --no-dev tachyron-benchmark run datasets/example --output results/benchmark --width 4 --height 3
+uv run --locked --project apps/server --no-dev tachyron-benchmark compare results/benchmark/runs.json --output results/recomputed
+uv run --locked --project apps/server --no-dev tachyron-benchmark run datasets/example --output results/tiny-benchmark --width 4 --height 3 --tiny
+uv run --locked --project apps/server --no-dev tachyron-benchmark run datasets/example --output results/custom-benchmark --tiny --worker-counts 1 3 9
 ```
 
 The default run uses four warm-ups plus twenty measured executions. The fixed
@@ -226,9 +231,8 @@ paths and exception details. `compare` accepts one complete `runs.json`, validat
 it, and recomputes all statistics; it never joins unrelated experiments or trusts
 precomputed summary values. A failed comparison creates no output directory.
 
-The built wheel includes Pillow and psutil as dependencies; no API extra, server
-or frontend is required. The source-tree equivalent is
-`uv sync --locked --project apps/server` without the `dev`/`api` extras.
+The base package declares Pillow and psutil as dependencies. The benchmark CLI
+runs without the API extra, server, or frontend.
 
 ```python
 from pathlib import Path

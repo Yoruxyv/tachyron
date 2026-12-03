@@ -6,7 +6,7 @@ receipts and measurements.
 
 ## Run locally
 
-Follow the [installation prerequisites](../README.md#install-from-source).
+Follow the [dashboard setup and prerequisites](../README.md#dashboard-users).
 Run the following commands from the repository root in two terminals.
 
 The dataset catalog starts empty. You can import a folder in Experiments or
