@@ -22,6 +22,10 @@ interface MonitorView {
   animateAfter: number | null;
 }
 
+/**
+ * Merge an incremental event window while preserving the server's current counts.
+ * A resync replaces the window because earlier events can no longer be replayed.
+ */
 export function reconcileOperation(
   previous: OperationSnapshot | null,
   current: OperationSnapshot,

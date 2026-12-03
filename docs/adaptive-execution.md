@@ -87,6 +87,15 @@ or machines requires a compatible calibration from the new context. Reuse can
 avoid calibration cost. Changes in host load and data access can still affect
 performance even when the recorded context matches.
 
+The [source fingerprint](../apps/server/tachyron/benchmarking/provenance.py)
+hashes relative `.py` filenames and file bytes under the loaded `tachyron`
+package. A comment or docstring edit there can make an earlier calibration
+incompatible even when execution logic is identical. A Markdown-only commit
+keeps this fingerprint stable. Reuse excludes Git commit, dirty state and
+available memory from its identity comparison and checks current resources
+separately. A new benchmark can still record a different Git commit in its
+provenance.
+
 ## Preflight and progressive budgets
 
 The feasible candidate set is 1/2/4/8. CPU count, affinity, quotas
@@ -264,8 +273,10 @@ or unlocked gap between calibration and final work.
 
 A new adaptive output directory contains the following files.
 
-- `adaptive-admission.json`: `adaptive-calibration-v4`, UUID, complete frozen
-  manifest, transform, local limits, policy and self-described methodology.
+- `adaptive-admission.json`: receipt schema version `1`, the current
+  `adaptive-calibration-v5` method, UUID, complete frozen manifest, transform,
+  local limits and policy. The receipt schema and calibration method are
+  independently versioned.
 - `trial-000/`, etc.: immutable local execution evidence for each sample run.
 - `execution/`: one full-workload execution and its exact accounting.
 - `adaptive.json`: profiles/categories, selected sample metadata, all measured
@@ -276,7 +287,7 @@ A new adaptive output directory contains the following files.
 publication of both final files. It includes discovery, hashing, admission, setup,
 profiling, trials, resource observation, selection, full execution and publication.
 `calibration.seconds` measures profile/trials/resource work immediately before
-selection; selection computation is included in the total. Version 4 also records
+selection; selection computation is included in the total. Methods v3–v5 also record
 `profile_seconds` and `trial_seconds` (including per-trial resource checks), the
 effective `trial_image_budget` and `stop_reason`. Their phase durations do not
 include every other calibration operation; the calibration total is authoritative. Persisted

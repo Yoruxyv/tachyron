@@ -29,6 +29,23 @@ Keep HTTP, UI, and CLI concerns at the edges. Processing owns the image contract
 without an HTTP or database dependency. Worker executors invoke processing and
 leave comparison statistics and operational receipt interpretation to their callers.
 
+### Backend entry points
+
+Each [installed command](../apps/server/pyproject.toml) has a CLI module that owns
+argument parsing, shell exit status, and public error messages. The API calls
+the same runners and maps outcomes to HTTP responses or job states. When changing
+a shared result, check each caller's presentation and failure contract.
+
+- [`tachyron-process`](../apps/server/tachyron/cli.py) runs the processing batch
+  directly or through a pool. Its completion report accounts for every input.
+  [Image contract and Python usage](processing.md#python-usage-and-module-ownership)
+- [`tachyron-benchmark`](../apps/server/tachyron/benchmark_cli.py) builds a
+  comparison or validates saved `runs.json` before recomputing exports. Its core
+  runner also serves HTTP benchmark jobs. [Benchmark CLI](benchmarking.md#cli-and-python-usage)
+- [`tachyron-execute`](../apps/server/tachyron/execution/cli.py) runs Manual,
+  Adaptive, and Reuse workloads or reads existing evidence. Its diagnostic export
+  uses a bounded, shareable summary. [Run and inspect](local-execution.md#run-and-inspect)
+
 ## Runtime overview
 
 ```mermaid
@@ -97,6 +114,14 @@ drains dispatched work. The details differ between a benchmark batch and an
 operational run with per-image acknowledgement. See the [worker lifecycle](workers.md#ownership-failure-and-shutdown)
 and [operational outcomes](local-execution.md#outcomes-and-interruption).
 
+The [batch pool](../apps/server/tachyron/workers/__init__.py) returns a completed
+batch to its caller. The [operational pool](../apps/server/tachyron/workers/operational.py)
+validates replies in the controller and passes each accepted outcome to the
+receipt writer. Only receipt publication acknowledges an outcome durably. A
+successful cancellation of a pending future proves its work never ran, while
+an attempted submission with no outcome can remain unknown. Preserve these
+distinctions when changing exception handling or collecting worker exit evidence.
+
 ## Benchmark flow
 
 ```mermaid
@@ -149,10 +174,16 @@ See [timing and methodology](benchmarking.md#timing-and-experiment-schedule),
 [v3 verification](benchmarking.md#sequential-comparison-v3), and
 [statistics and provenance](benchmarking.md#statistics-and-provenance).
 
-The source fingerprint hashes the loaded Python package files byte for byte.
-Comment and docstring edits within that package also change the fingerprint
-used by calibration reuse. Keep that compatibility boundary in mind when
-updating source documentation. [Recorded runtime compatibility](adaptive-execution.md#reuse-a-measured-selection)
+Follow [`benchmarking/runner.py`](../apps/server/tachyron/benchmarking/runner.py)
+for batch ownership and publication. It writes each batch record before invoking
+the progress callback. [`parity.py`](../apps/server/tachyron/benchmarking/parity.py)
+observes output files, while [`stats.py`](../apps/server/tachyron/benchmarking/stats.py)
+validates the resulting evidence against the plan and computes summaries.
+[`exports.py`](../apps/server/tachyron/benchmarking/exports.py) loads retained
+runs and sends them through the same validation path. Its field decoders in
+[`evidence.py`](../apps/server/tachyron/benchmarking/evidence.py) also serve
+operational receipt readers. Put checks for fresh and saved benchmarks at their
+shared validation boundary.
 
 ## Operational flows
 
@@ -173,6 +204,15 @@ updating source documentation. [Recorded runtime compatibility](adaptive-executi
   the dataset and READY receipt together in the catalog. Recovery uses that
   receipt after a lost response. [Import protocol and recovery](dataset-imports.md)
 
+[`adaptive.py`](../apps/server/tachyron/execution/adaptive.py) owns the workflow
+and publication order. [`calibration.py`](../apps/server/tachyron/execution/calibration.py)
+owns the policy and selection calculations used to validate that workflow later.
+[`adaptive_storage.py`](../apps/server/tachyron/execution/adaptive_storage.py)
+validates persisted reports with the policy recorded by their method version.
+[`reuse.py`](../apps/server/tachyron/execution/reuse.py) additionally requires
+linked execution contexts and checks current capacity before dispatch. A report
+can be valid for inspection without qualifying for reuse.
+
 Live monitoring uses bounded, sequenced worker observations. The dashboard
 polls and reconciles against authoritative snapshot counts. Event eviction,
 transport gaps, and receipt acknowledgement describe different evidence.
@@ -182,7 +222,20 @@ paths, dataset identities, and raw events should stay private. Error codes and
 observed exits support investigation within the available evidence. See
 [live telemetry](operational-telemetry.md) and [shareable diagnostics](local-execution.md#shareable-failure-diagnostics).
 
+[`execution/live.py`](../apps/server/tachyron/execution/live.py) owns snapshot
+updates. [`telemetry_storage.py`](../apps/server/tachyron/execution/telemetry_storage.py)
+checks retained observations against the execution receipt, and
+[`diagnostics.py`](../apps/server/tachyron/execution/diagnostics.py) projects
+bounded evidence into the CLI and API diagnostic summaries. Keep private event
+details and unsupported failure attributions outside that export boundary.
+
 ## State and recovery
+
+[`jobs/coordinator.py`](../apps/server/tachyron/jobs/coordinator.py) owns benchmark
+admission, workload scheduling and state transitions.
+[`persistence.py`](../apps/server/tachyron/persistence.py) owns history transactions
+and validation when reading stored results. For contract changes, trace the
+route, state transition and stored representation together.
 
 | State owner                 | Recovery boundary                                                                                                                                                                                                                                                                                        |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

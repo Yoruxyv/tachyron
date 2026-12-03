@@ -77,6 +77,27 @@ with the matching V8 coverage provider. Coverage includes all application source
 including the browser bootstrap, and produces text, HTML, and LCOV under the ignored
 `apps/web/coverage/` directory. There is no arbitrary percentage gate.
 
+## Choose a test boundary
+
+- For output, statistics, and historical compatibility, start with the Python
+  tests beside the affected contract. For example,
+  [`test_benchmark_parity.py`](../apps/server/tests/test_benchmark_parity.py)
+  exercises decoded-output comparisons and
+  [`test_benchmark_exports.py`](../apps/server/tests/test_benchmark_exports.py)
+  checks retained evidence and exports. Use saved fixtures to verify reader or
+  summary changes without rerunning performance experiments.
+- Use the `spawn` marker when the risk involves child startup, interruption, or
+  cleanup. [`test_worker_lifetime.py`](../apps/server/tests/test_worker_lifetime.py)
+  exercises real controller and child lifecycles. Run the ordinary and spawn
+  suites serially on the same account because some tests exercise the shared
+  workload lock. Use the [installed-package probe](#workflows) for packaging risks.
+- For dashboard contract changes, test the decoder and hook with Vitest and
+  React Testing Library. Use Playwright for browser behavior, including focus,
+  uploads and navigation. The [test API launcher](../apps/web/scripts/serve-test-api.py)
+  owns a temporary workspace and can generate fixtures and inject a real worker
+  exit. Playwright uses one worker and starts its own services. Lighthouse uses
+  the same launcher with an empty workspace.
+
 ## VS Code interpreter
 
 Open the repository root as the workspace. After the backend `uv sync` above,
@@ -196,9 +217,9 @@ checks committed changes with pinned TruffleHog. Secret verification is disabled
 to avoid contacting credential providers; suspected secrets still fail the scan.
 
 `pr-labeler.yml` uses `pull_request_target` only for label metadata. It never checks
-out or runs pull-request code, and title/body data enter the shell through quoted
-environment variables. Use the issue forms and PR template to supply sanitized
-evidence and disclose material AI assistance.
+out or runs pull-request code. The PR title is passed through an environment
+variable and expanded as quoted shell data. Use the issue forms and PR template
+to supply sanitized evidence and disclose material AI assistance.
 
 ## CodeScene policy
 

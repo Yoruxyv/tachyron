@@ -37,6 +37,24 @@ to exercise the CLI. Use a fresh output directory beneath an existing parent on
 a local filesystem that supports hard links. Keep API history, managed imports,
 and inputs in separate directories.
 
+## Trace a change through the code
+
+Start at the boundary whose caller observes the change. For a CLI option, read
+the entry point and shared runner before changing argument or exit handling. For
+an API response, follow the route through admission or storage, then check the
+dashboard decoder and the feature that consumes it. The
+[runtime map](docs/architecture.md#runtime-overview) links these paths and the
+reference pages that define their behavior.
+
+Place cross-module explanations in the existing reference guide. Use Google-style
+Python docstrings and JSDoc or TSDoc for local contracts that need to be visible at
+the call site, such as cancellation ownership or the meaning of partial results.
+Document only the arguments, returns, or exceptions that need explanation. Even
+Python comment and docstring edits inside the installed `tachyron` package change
+the fingerprint checked by calibration reuse. Prefer the guide for explanations
+that do not need to live beside the code.
+[Calibration compatibility](docs/adaptive-execution.md#reuse-a-measured-selection)
+
 ## Match checks to the change
 
 | Change                                      | Start here                                                                                                                                                                                                         |

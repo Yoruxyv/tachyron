@@ -142,6 +142,36 @@ table if chart rendering fails. The frontend keeps the registered dataset and
 worker-inspection selection across views. Benchmark and operational state remain
 independent.
 
+### State ownership
+
+- [`useWorkspace`](../apps/web/src/app/useWorkspace.ts) composes navigation,
+  catalog, benchmark recovery, history, and health. Keep job transitions with
+  the owning feature so navigating between views preserves active requests.
+  [`useNavigation`](../apps/web/src/components/useNavigation.ts) owns the hash
+  routes, including links to one experiment and its worker results.
+- [`useJob`](../apps/web/src/features/benchmarks/hooks/useJob.ts) owns benchmark
+  submission and polling. An unconfirmed submission can be replayed with its
+  original body and idempotency key. [`useHistory`](../apps/web/src/features/history/hooks/useHistory.ts)
+  owns retained list/detail requests and aborts superseded reads when the
+  selection changes.
+- [`useOperationalExecution`](../apps/web/src/features/operations/useOperationalExecution.ts)
+  owns local admission state. A lost response can leave admission uncertain.
+  The dashboard keeps that state for reconciliation because an operational POST
+  cannot be safely replayed. [`useOperationMonitor`](../apps/web/src/features/operations/useOperationMonitor.ts)
+  owns the per-run polling session and reconciles event windows from verified snapshots.
+- [`useDatasetImport`](../apps/web/src/features/datasets/hooks/useDatasetImport.ts)
+  owns preparation, upload and recovery. The hashing worker has one preparation
+  owner and is released before upload. Registration becomes selectable after the
+  API confirms READY. [Import protocol](dataset-imports.md#protocol)
+
+Keep abort and timer cleanup with the feature that owns a polling session. A
+browser abort stops the client from waiting or applying a response. Cancellation of
+accepted server work uses the feature's explicit API request. Keep wire checks
+in the [client and decoders](../apps/web/src/api) and use server-provided metrics
+in charts and tables so partial results stay identifiable.
+
+### Browser tooling
+
 Run the frontend quality checks and browser suite in the
 [contributor guide](quality.md#local-commands). Playwright uses a production
 preview on 4174 and a real isolated API on 8001. Its functional datasets and
