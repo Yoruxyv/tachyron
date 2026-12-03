@@ -1,0 +1,56 @@
+services:
+  backend:
+    build: ./apps/server
+    init: true
+    stop_grace_period: 2m
+    cpus: '${TACHYRON_COMPOSE_CPUS:-4}'
+    mem_limit: '${TACHYRON_COMPOSE_MEMORY:-4g}'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    environment:
+      TACHYRON_DATA_DIR: /var/lib/tachyron/results
+      TACHYRON_DATASET_DIR: /var/lib/tachyron/datasets
+    volumes:
+      - state:/var/lib/tachyron
+    networks: [api]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 5
+
+  dashboard:
+    build: ./apps/web
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:8000:8080'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    networks: [default, api]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q -O /dev/null http://127.0.0.1:8080/ && wget -q -O /dev/null http://127.0.0.1:8080/health
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+networks:
+  api:
+    internal: true
+
+volumes:
+  state:

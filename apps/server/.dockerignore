@@ -1,0 +1,8 @@
+*
+!LICENSE
+!pyproject.toml
+!uv.lock
+!tachyron/
+!tachyron/**
+**/__pycache__/
+**/*.py[cod]

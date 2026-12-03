@@ -6,6 +6,8 @@ receipts and measurements.
 
 ## Run locally
 
+For a containerized deployment, see the [Docker Compose guide](docker.md).
+
 Follow the [dashboard setup and prerequisites](../README.md#dashboard-users).
 Run the following commands from the repository root in two terminals.
 

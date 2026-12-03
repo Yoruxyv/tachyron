@@ -1,0 +1,17 @@
+*
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!vitest.config.ts
+!playwright.config.ts
+!nginx.conf
+!src/
+!src/**
+!tests/
+!tests/**
+!scripts/
+!scripts/**
+!e2e/
+!e2e/**

@@ -39,7 +39,8 @@ decoded-output checks and recorded the same pixel digest.
 
 ## Quickstart
 
-Install Git, CPython 3.11–3.14, and [uv 0.11.32](https://docs.astral.sh/uv/getting-started/installation/).
+Install Git to clone the repository. The native paths use CPython 3.11–3.14 and
+[uv 0.11.32](https://docs.astral.sh/uv/getting-started/installation/).
 Windows and Linux are covered by CI. Use a local output filesystem that supports
 hard links, such as NTFS or ext4. On Windows, a short checkout path helps if
 Pillow reports a DLL path length error.
@@ -82,7 +83,10 @@ root with `uv tool install --reinstall ./apps/server`.
 
 ### Dashboard users
 
-The dashboard also needs Node.js 24.18.0 or later in the 24.x series and npm 11.
+For a containerized local dashboard and API, follow the
+[Docker Compose guide](docs/docker.md).
+
+For native setup, use Node.js 24.18.0 or later in the 24.x series and npm 11.
 Use `npm.cmd` if PowerShell blocks the `npm` script.
 Start the API from the repository root and leave it running.
 
