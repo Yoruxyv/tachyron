@@ -41,6 +41,7 @@ it('can dismiss a toast during a slow retry without losing focus or clearing the
   const user = userEvent.setup();
   render(<App />);
   await screen.findByText('API offline', { exact: true });
+  const retry = await screen.findByRole('button', { name: 'Retry' });
   let fail: ((reason: Error) => void) | undefined;
   vi.mocked(healthApi.getHealth).mockImplementationOnce(
     () =>
@@ -49,7 +50,7 @@ it('can dismiss a toast during a slow retry without losing focus or clearing the
       }),
   );
   const checks = vi.mocked(healthApi.getHealth).mock.calls.length;
-  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  await user.click(retry);
   expect(screen.getByRole('button', { name: 'Checking…' })).toHaveAttribute(
     'aria-disabled',
     'true',

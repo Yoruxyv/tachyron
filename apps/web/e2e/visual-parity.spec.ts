@@ -25,7 +25,7 @@ test('keeps dropdowns compact, anchored, accessible and above cards at every lay
       });
     else await route.fulfill({ json: detail });
   });
-  await page.goto('/#history');
+  await page.goto('/#compare');
   const header = page.getByRole('combobox', {
     name: 'Select benchmark dataset',
   });
@@ -67,7 +67,7 @@ test('keeps dropdowns compact, anchored, accessible and above cards at every lay
         };
       });
     });
-    expect(controls).toHaveLength(2);
+    expect(controls).toHaveLength(1);
     for (const control of controls) {
       expect(control.height).toBe(34);
       expect(control.whiteSpace).toBe('nowrap');
@@ -75,7 +75,6 @@ test('keeps dropdowns compact, anchored, accessible and above cards at every lay
       expect(control.x).toBeGreaterThanOrEqual(control.groupLeft);
       expect(control.right).toBeLessThanOrEqual(control.groupRight);
     }
-    expect(controls[0]?.right).toBeLessThan(controls[1]?.x ?? 0);
     for (const control of [header, saved]) {
       await control.focus();
       await page.keyboard.press('ArrowDown');
@@ -107,7 +106,7 @@ test('keeps dropdowns compact, anchored, accessible and above cards at every lay
       });
       await page.screenshot({
         path: testInfo.outputPath(
-          `dropdown-${width}-${control === header ? 'header' : 'history'}.png`,
+          `dropdown-${width}-${control === header ? 'header' : 'saved'}.png`,
         ),
       });
       await page.keyboard.press('Escape');
@@ -122,12 +121,11 @@ test('keeps dropdowns compact, anchored, accessible and above cards at every lay
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
   await expect(header).toHaveJSProperty('value', 'second-registered-dataset');
-  const operation = page.getByRole('combobox', {
-    name: 'Select processing operation',
-  });
-  await operation.click();
-  await expect(page.getByRole('option')).toHaveCount(1);
-  await expect(page.getByRole('option')).toHaveText('Resize + Gray');
+  await expect(
+    page.getByRole('combobox', {
+      name: 'Select processing operation',
+    }),
+  ).toHaveCount(0);
   await testInfo.attach('dropdown-layout', {
     body: JSON.stringify(boxes, null, 2),
     contentType: 'application/json',

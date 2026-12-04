@@ -65,13 +65,18 @@ async function read(request: APIRequestContext, path: string) {
  */
 async function attach(page: Page, path: string) {
   const monitor = page.getByRole('region', { name: 'Live Worker Monitor' });
-  const id = monitor.getByLabel('Operational run ID');
-  if (!(await id.isVisible()))
-    await monitor
-      .getByText('Advanced · attach by run ID', { exact: true })
-      .click();
-  await id.fill(path.slice(path.lastIndexOf('/') + 1));
-  await id.press('Enter');
+  if (!(await monitor.isVisible()))
+    await page.getByText('Operational runs', { exact: true }).click();
+  const shortId = path.slice(path.lastIndexOf('/') + 1).slice(0, 8);
+  await monitor
+    .getByRole('button', { name: /^(Browse|Refresh) retained runs$/u })
+    .click();
+  await monitor
+    .getByRole('combobox', { name: 'Retained operational run' })
+    .click();
+  await monitor
+    .getByRole('option', { name: new RegExp(shortId + '$', 'u') })
+    .click();
   return monitor;
 }
 
@@ -123,11 +128,18 @@ test('observes a manual run and reconnects after the real event window rolls ove
   const monitor = await attach(page, path);
   await expectRunning(monitor);
   const placement = await monitor.evaluate((element) => {
-    const job = element.parentElement?.querySelector('.job-progress');
+    const workspace = element.closest('.experiment-workspace');
+    const job = workspace?.querySelector('.job-progress');
+    const configuration = workspace?.querySelector('#experiment-configuration');
+    const bounds = element.getBoundingClientRect();
     return (
-      job !== null &&
-      job !== undefined &&
-      element.getBoundingClientRect().top >= job.getBoundingClientRect().bottom
+      Boolean(job && bounds.top >= job.getBoundingClientRect().bottom) &&
+      Boolean(
+        configuration &&
+        bounds.top >= configuration.getBoundingClientRect().bottom &&
+        Math.abs(bounds.width - configuration.getBoundingClientRect().width) <
+          1,
+      )
     );
   });
   expect(placement).toBe(true);
@@ -300,7 +312,12 @@ test('shows an actual child exit, unknown outcomes and an unavailable run', asyn
     contentType: 'application/json',
   });
 
-  await attach(page, '/api/operations/00000000-0000-0000-0000-000000000000');
+  await page.route(
+    (url) => url.pathname === path,
+    (route) => route.fulfill({ status: 404 }),
+  );
+  await monitor.getByRole('button', { name: 'Detach' }).click();
+  await attach(page, path);
   await expect(monitor.getByText(/Run unavailable/)).toBeVisible();
   await expect(monitor.getByRole('progressbar')).toHaveCount(0);
 });

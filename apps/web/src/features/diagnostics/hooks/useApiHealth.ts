@@ -22,6 +22,16 @@ export function useApiHealth(verifiedResponseAt = 0) {
     },
     [],
   );
+  const report = useCallback((online: boolean) => {
+    if (online) {
+      setStatus('API online');
+    } else {
+      setFailedAt(performance.now());
+      setStatus(
+        'API unavailable. Check that the local server is running, then retry.',
+      );
+    }
+  }, []);
   const check = useCallback(async () => {
     if (request.current) return false;
     const controller = new AbortController();
@@ -29,20 +39,15 @@ export function useApiHealth(verifiedResponseAt = 0) {
     setChecking(true);
     try {
       await getHealth(controller.signal);
-      if (!controller.signal.aborted) setStatus('API online');
+      if (!controller.signal.aborted) report(true);
       return !controller.signal.aborted;
     } catch {
-      if (!controller.signal.aborted) {
-        setFailedAt(performance.now());
-        setStatus(
-          'API unavailable. Check that the local server is running, then retry.',
-        );
-      }
+      if (!controller.signal.aborted) report(false);
       return false;
     } finally {
       if (request.current === controller) request.current = null;
       if (!controller.signal.aborted) setChecking(false);
     }
-  }, []);
-  return { status, checking, failedAt, check };
+  }, [report]);
+  return { status, checking, failedAt, check, report };
 }

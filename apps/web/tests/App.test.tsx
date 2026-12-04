@@ -1,14 +1,21 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import App from '@/App';
 import * as api from '@/api/benchmarks';
+import * as diagnostics from '@/api/diagnostics';
 import * as healthApi from '@/api/health';
 import JobForm from '@/features/benchmarks/experiments/JobForm';
 import JobProgress from '@/features/benchmarks/experiments/JobProgress';
 import Results, { Kpis } from '@/features/benchmarks/results/Results';
-import ApiStatus from '@/features/diagnostics/ApiStatus';
+import WorkspaceStatus from '@/features/diagnostics/WorkspaceStatus';
 import { useApiHealth } from '@/features/diagnostics/hooks/useApiHealth';
 
 import { dataset, detail, job, request } from './fixtures';
@@ -30,9 +37,9 @@ beforeEach(() => {
  *
  * @returns The rendered view for the current inputs.
  */
-function ApiStatusHarness() {
+function WorkspaceStatusHarness() {
   const health = useApiHealth();
-  return <ApiStatus health={health} />;
+  return <WorkspaceStatus health={health} />;
 }
 
 describe('dashboard behavior', () => {
@@ -106,8 +113,10 @@ describe('dashboard behavior', () => {
     render(<App />);
     await waitFor(() =>
       expect(
-        screen.getByRole('combobox', { name: 'Saved comparison' }),
-      ).toHaveValue(detail.job.id),
+        within(
+          screen.getByRole('region', { name: 'Recorded experiments' }),
+        ).getByRole('button', { name: /test-images/ }),
+      ).toHaveAttribute('aria-pressed', 'true'),
     );
     vi.mocked(api.getHistory).mockRejectedValue(
       new api.ApiError('History connection unavailable'),
@@ -144,6 +153,11 @@ describe('dashboard behavior', () => {
       );
       const user = userEvent.setup();
       render(<App />);
+      expect(
+        screen.queryByRole('button', { name: 'Back to top ↑' }),
+      ).not.toBeInTheDocument();
+      vi.stubGlobal('scrollY', 400);
+      fireEvent.scroll(window);
       await user.click(screen.getByRole('button', { name: 'Back to top ↑' }));
       expect(window.scrollTo).toHaveBeenLastCalledWith({
         top: 0,
@@ -154,6 +168,12 @@ describe('dashboard behavior', () => {
   );
   it('uses shared liveness, registry and recovered job state in the compact sidebar', async () => {
     const user = userEvent.setup();
+    const probe = vi.spyOn(diagnostics, 'diagnoseEndpoint').mockResolvedValue({
+      status: 200,
+      headersMs: 1.5,
+      detail: 'Status: ok',
+      verified: true,
+    });
     sessionStorage.setItem(
       'tachyron.active.v1',
       JSON.stringify({ id: job().id }),
@@ -170,21 +190,26 @@ describe('dashboard behavior', () => {
     ).not.toBeInTheDocument();
     expect(healthApi.getHealth).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('link', { name: 'API Diagnostics' }));
-    expect(
-      within(screen.getByRole('main')).getByText('API online'),
-    ).toBeVisible();
+    await screen.findByText('Diagnostics finished');
     expect(healthApi.getHealth).toHaveBeenCalledTimes(1);
-    vi.mocked(healthApi.getHealth).mockRejectedValueOnce(
-      new Error('private connection details'),
+    expect(probe).toHaveBeenCalledTimes(3);
+    expect(
+      screen.queryByText(/Single-host process-pool measurements/),
+    ).not.toBeInTheDocument();
+    probe.mockResolvedValue({
+      status: null,
+      headersMs: null,
+      detail: 'No HTTP response',
+      verified: false,
+    });
+    await user.click(
+      screen.getByRole('button', { name: 'Refresh diagnostics' }),
     );
-    await user.click(screen.getByRole('button', { name: 'Check connection' }));
     expect(await within(sidebar).findByText('API offline')).toBeVisible();
     expect(
       within(sidebar).queryByText(/registered dataset/),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('private connection details'),
-    ).not.toBeInTheDocument();
+    expect(screen.getAllByText('No HTTP response')).toHaveLength(3);
   });
 
   it('distinguishes an unavailable registry from an empty registered dataset list', async () => {
@@ -225,15 +250,69 @@ describe('dashboard behavior', () => {
     await user.click(
       screen.getByRole('option', { name: new RegExp(dataset.dataset_id) }),
     );
-    expect(header).toHaveValue(dataset.dataset_id);
-    await user.click(
-      screen.getByRole('combobox', { name: 'Select processing operation' }),
-    );
-    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(form).toHaveValue(dataset.dataset_id);
+    expect(header).not.toBeInTheDocument();
+    const operation = within(
+      screen.getByRole('region', { name: 'Experiment Configuration' }),
+    ).getByRole('combobox', { name: 'Processing operation' });
+    await user.click(operation);
+    const choices = screen.getAllByRole('option');
+    expect(choices).toHaveLength(1);
+    expect(choices[0]).toHaveTextContent('Resize + Grayscale');
+    await user.keyboard('{Enter}');
+    expect(operation).toHaveValue('resize-grayscale-v1');
+    await user.click(screen.getByRole('link', { name: 'Overview' }));
     expect(
-      screen.getByRole('option', { name: 'Resize + Gray' }),
-    ).toHaveAttribute('aria-selected', 'true');
-    await user.keyboard('{Escape}');
+      screen.getByRole('combobox', { name: 'Select benchmark dataset' }),
+    ).toHaveValue(dataset.dataset_id);
+    await user.click(screen.getByText('Benchmark settings'));
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Quick experiment' }),
+      ).getByRole('combobox', { name: 'Processing operation' }),
+    ).toHaveValue('resize-grayscale-v1');
+  });
+
+  it('distinguishes same-name, same-size registrations and keeps their full IDs', async () => {
+    const user = userEvent.setup();
+    const first = 'import-000000000000000000000001cafefeed';
+    const second = 'import-000000000000000000000002cafefeed';
+    vi.mocked(api.getDatasets).mockResolvedValue([
+      {
+        ...dataset,
+        dataset_id: first,
+        display_name: 'Flowers',
+        input_count: 8,
+      },
+      {
+        ...dataset,
+        dataset_id: second,
+        display_name: 'Flowers',
+        input_count: 8,
+      },
+    ]);
+    render(<App />);
+    const header = screen.getByRole('combobox', {
+      name: 'Select benchmark dataset',
+    });
+    await waitFor(() => expect(header).toHaveValue(first));
+    await user.click(header);
+    expect(
+      screen.getAllByRole('option').map((option) => option.textContent),
+    ).toEqual([
+      'Flowers · 8 images · ID 1cafefeed',
+      'Flowers · 8 images · ID 2cafefeed',
+    ]);
+    await user.click(screen.getByRole('option', { name: /2cafefeed/ }));
+    const configuration = screen.getByRole('combobox', {
+      name: 'Dataset',
+    });
+    expect(header).toHaveValue(second);
+    expect(configuration).toHaveValue(second);
+    await user.click(configuration);
+    await user.click(screen.getByRole('option', { name: /1cafefeed/ }));
+    expect(configuration).toHaveValue(first);
+    expect(header).toHaveValue(first);
   });
 
   it('locks both dataset controls to an unconfirmed recovered submission', async () => {
@@ -325,15 +404,20 @@ describe('dashboard behavior', () => {
       await screen.findByRole('link', { name: /Open raw API evidence/ }),
     ).toHaveAttribute('href', `/api/benchmarks/${detail.job.id}`);
     await user.click(screen.getByRole('button', { name: /^8\s*workers$/ }));
-    await user.click(screen.getByRole('link', { name: 'History' }));
+    await user.click(screen.getByRole('link', { name: 'Search History' }));
     await waitFor(() =>
       expect(
         screen.getByRole('searchbox', { name: 'Search runs' }),
       ).toHaveFocus(),
     );
     expect(
-      screen.getByRole('combobox', { name: 'Saved comparison' }),
-    ).toHaveValue(detail.job.id);
+      screen.queryByRole('combobox', { name: 'Saved comparison' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Recorded experiments' }),
+      ).getByRole('button', { name: /test-images/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
     expect(
       screen.getByRole('button', { name: /^8\s*workers$/ }),
     ).toHaveAttribute('aria-pressed', 'true');
@@ -341,6 +425,98 @@ describe('dashboard behavior', () => {
     expect(
       screen.getByRole('button', { name: /^8\s*workers$/ }),
     ).toHaveAttribute('aria-pressed', 'true');
+    await user.keyboard('{Control>}k{/Control}');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('searchbox', { name: 'Search runs' }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it('searches named and imported datasets and only matches meaningful identifier queries', async () => {
+    const id = 'import-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const named = { ...dataset, dataset_id: id, display_name: 'Camera sample' };
+    const record = {
+      ...detail.job,
+      request: { ...detail.job.request, dataset_id: id },
+    };
+    const registered = {
+      ...detail.job,
+      id: 'f2822406-b29f-4cfd-a770-eca838bda0d1',
+      request: { ...detail.job.request, dataset_id: 'import-test-images' },
+    };
+    const oldId = 'import-cdefabcd12345678abcdef9876543210';
+    const unregistered = {
+      ...detail.job,
+      id: '89c61e82-a92a-44b9-95d1-46625fcda2a8',
+      request: { ...detail.job.request, dataset_id: oldId },
+    };
+    vi.mocked(api.getDatasets).mockResolvedValue([
+      named,
+      { ...dataset, dataset_id: registered.request.dataset_id },
+    ]);
+    vi.mocked(api.getHistory).mockResolvedValue([
+      { job: record, summaries: detail.result?.summaries ?? null },
+      { job: registered, summaries: detail.result?.summaries ?? null },
+      { job: unregistered, summaries: null },
+    ]);
+    vi.spyOn(api, 'getDetail').mockResolvedValue({ ...detail, job: record });
+    window.history.replaceState(null, '', '/#history');
+    const user = userEvent.setup();
+    render(<App />);
+    const list = screen.getByRole('region', { name: 'Recorded experiments' });
+    const row = await within(list).findByRole('button', {
+      name: /Camera sample/,
+    });
+    expect(within(row).getByText('Camera sample')).toHaveAttribute('title', id);
+    for (const identifier of await screen.findAllByText(id, {
+      selector: 'code',
+    })) {
+      expect(identifier).toBeVisible();
+    }
+    const search = screen.getByRole('searchbox', { name: 'Search runs' });
+    expect(search).toHaveAttribute(
+      'placeholder',
+      'Search dataset name or run ID',
+    );
+    for (const query of [
+      'AmErA',
+      id,
+      record.id,
+      record.id.slice(0, 8).toUpperCase(),
+    ]) {
+      await user.clear(search);
+      await user.type(search, query);
+      expect(
+        within(list).getByRole('button', { name: /Camera sample/ }),
+      ).toBeVisible();
+      expect(
+        within(list).queryByRole('button', { name: /test-images/ }),
+      ).not.toBeInTheDocument();
+    }
+    await user.clear(search);
+    await user.type(search, 'IMAGES');
+    expect(
+      within(list).getByRole('button', { name: /test-images/ }),
+    ).toBeVisible();
+    for (const query of ['aaaaaaaaaaaaaa', '-b29f-4cfd-', 'missing']) {
+      await user.clear(search);
+      await user.type(search, query);
+      expect(within(list).getByText(/No runs match/)).toBeVisible();
+    }
+    await user.clear(search);
+    await user.type(search, oldId);
+    expect(
+      within(list).getByRole('button', { name: /Imported dataset · cdefabcd/ }),
+    ).toBeVisible();
+    await user.click(screen.getByRole('link', { name: /^Compare$/ }));
+    await user.click(
+      screen.getByRole('combobox', { name: 'Saved comparison' }),
+    );
+    expect(screen.getByRole('option', { name: /Camera sample/ })).toBeVisible();
+    expect(
+      screen.getByRole('option', { name: /Imported dataset · cdefabcd/ }),
+    ).toBeVisible();
   });
 
   it('keeps dataset and history retries independent and exposes the empty registry', async () => {
@@ -446,12 +622,13 @@ describe('dashboard behavior', () => {
     expect(screen.getByLabelText('Width (px)')).toHaveValue(expected.width);
     expect(screen.getByLabelText('Height (px)')).toHaveValue(expected.height);
     expect(
-      screen.getByLabelText('Measured repetitions per worker'),
+      screen.getByLabelText('Measured repetitions per configuration'),
     ).toHaveValue(expected.repetitions);
+    await user.click(screen.getByText('Benchmark methodology'));
     expect(
       screen.getByText(
         new RegExp(
-          `Seed ${expected.seed} · sample interval ${expected.sampling_interval} s`,
+          `seed ${expected.seed} · resource sampling every ${expected.sampling_interval} s`,
           'u',
         ),
       ),
@@ -592,18 +769,24 @@ describe('dashboard behavior', () => {
       .mockResolvedValueOnce(new Response('secret traceback', { status: 500 }))
       .mockResolvedValueOnce(Response.json({ status: 'ok' }));
     vi.stubGlobal('fetch', fetchMock);
-    const { unmount } = render(<ApiStatusHarness />);
-    await user.click(screen.getByRole('button', { name: 'Check connection' }));
-    expect(await screen.findByText(/API unavailable/)).toBeVisible();
+    const { unmount } = render(<WorkspaceStatusHarness />);
+    await user.click(
+      screen.getByRole('button', { name: 'Recheck API connection' }),
+    );
+    expect(await screen.findByText('API offline')).toBeVisible();
     expect(screen.queryByText(/secret traceback/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Check connection' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Recheck API connection' }),
+    );
     expect(await screen.findByText('API online')).toBeVisible();
     let signal: AbortSignal | null | undefined;
     fetchMock.mockImplementation((_url, options) => {
       signal = options?.signal;
       return new Promise(() => {});
     });
-    await user.click(screen.getByRole('button', { name: 'Check connection' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Recheck API connection' }),
+    );
     unmount();
     expect(signal?.aborted).toBe(true);
   });

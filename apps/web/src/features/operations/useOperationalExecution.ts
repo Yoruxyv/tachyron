@@ -216,6 +216,5 @@ export function useOperationalExecution() {
     start,
     clearUncertainty,
     observe,
-    status,
   };
 }

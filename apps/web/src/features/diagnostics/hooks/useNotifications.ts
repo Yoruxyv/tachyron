@@ -16,7 +16,10 @@ import type { ImportFeedback } from '@/features/datasets/hooks/useDatasetImport'
 
 /** Feature state used to derive connection and request notifications. */
 export interface NotificationSources {
-  readonly health: ReturnType<typeof useApiHealth>;
+  readonly health: Pick<
+    ReturnType<typeof useApiHealth>,
+    'status' | 'checking' | 'failedAt' | 'check'
+  >;
   readonly catalog: ReturnType<typeof useCatalog>;
   readonly history: ReturnType<typeof useHistory>;
   readonly execution: ReturnType<typeof useJob>;

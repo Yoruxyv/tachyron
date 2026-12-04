@@ -1,8 +1,7 @@
-import { useRef, useState, type SubmitEvent } from 'react';
+import { useState } from 'react';
 
-import { isRunId } from '@/api/operations';
 import Icon from '@/components/Icon';
-import { timestamp } from '@/lib/format';
+import { datasetLabel, timestamp } from '@/lib/format';
 
 import OperationCancellation from './OperationCancellation';
 import OperationDetails, { OperationPhase } from './OperationDetails';
@@ -49,6 +48,7 @@ const runLabels = {
  * @param props.owned - Cancellation or identity state owned by this request attempt.
  * @param props.onReuse - Callback invoked for reuse.
  * @param props.reuseDisabled - Reason Reuse is unavailable or a flag disabling that control.
+ * @param props.nameDataset - Resolves the display label for a run's dataset.
  * @returns The rendered view for the current inputs.
  */
 function AttachedRun({
@@ -57,12 +57,14 @@ function AttachedRun({
   owned,
   onReuse,
   reuseDisabled,
+  nameDataset,
 }: {
   readonly runId: string;
   readonly onState: ((id: string, state: OperationalState) => void) | undefined;
   readonly owned: boolean;
   readonly onReuse: ReuseSelection | undefined;
   readonly reuseDisabled: boolean;
+  readonly nameDataset: (id: string) => string;
 }) {
   const { snapshot, connection, message, animateAfter, retry } =
     useOperationMonitor(runId, onState);
@@ -82,7 +84,14 @@ function AttachedRun({
           <p>
             {modeLabels[snapshot.mode]} ·{' '}
             <OperationPhase phase={snapshot.phase} />
-            {snapshot.dataset_id && ` · ${snapshot.dataset_id}`}
+            {snapshot.dataset_id && (
+              <>
+                {' · '}
+                <span title={snapshot.dataset_id}>
+                  {nameDataset(snapshot.dataset_id)}
+                </span>
+              </>
+            )}
           </p>
         )}
         {connection === 'unavailable' && (
@@ -164,6 +173,7 @@ interface Props {
   readonly onReuse?: ReuseSelection | undefined;
   readonly reuseDisabled?: boolean;
   readonly onState?: (id: string, state: OperationalState) => void;
+  readonly nameDataset?: (id: string) => string;
 }
 
 /**
@@ -174,6 +184,7 @@ interface Props {
  * @param props.onState - Callback notified of an observed run state or unavailability.
  * @param props.onReuse - Callback invoked for reuse.
  * @param props.reuseDisabled - Reason Reuse is unavailable or a flag disabling that control.
+ * @param props.nameDataset - Resolves the display label for a retained dataset.
  * @returns The rendered view for the current inputs.
  */
 export default function LiveWorkerMonitor({
@@ -182,28 +193,9 @@ export default function LiveWorkerMonitor({
   onState,
   onReuse,
   reuseDisabled = false,
+  nameDataset = datasetLabel,
 }: Props) {
-  const input = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState('');
   const [runId, setRunId] = useState<string | null>(acceptedRunId);
-  const [invalid, setInvalid] = useState(false);
-  const normalized = draft.trim().toLowerCase();
-
-  /**
-   * Validate a run identifier before attaching to its snapshot stream.
-   *
-   * @param event - Lifecycle observation or browser event being handled.
-   */
-  function attach(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (locked) return;
-    if (!isRunId(normalized)) {
-      setInvalid(true);
-      return;
-    }
-    setInvalid(false);
-    setRunId(normalized);
-  }
 
   return (
     <section
@@ -218,76 +210,25 @@ export default function LiveWorkerMonitor({
         </div>
         <div>
           <h2 id="live-worker-monitor-heading">Live Worker Monitor</h2>
-          <p>Runs started here attach automatically.</p>
+          <p>Operations started here attach automatically.</p>
         </div>
       </header>
       {!locked && (
         <RetainedRuns
           current={runId}
           onAttach={setRunId}
+          onDetach={() => setRunId(null)}
           describe={(run) =>
-            `${modeLabels[run.mode]} · ${runLabels[run.state]} · ${run.dataset_id ?? 'Dataset unavailable'} · ${timestamp(run.admitted_at)} · ${run.run_id.slice(0, 8)}`
+            `${modeLabels[run.mode]} · ${runLabels[run.state]} · ${run.dataset_id ? nameDataset(run.dataset_id) : 'Dataset unavailable'} · ${timestamp(run.admitted_at)} · ${run.run_id.slice(0, 8)}`
           }
         />
-      )}
-      {!locked && (
-        <details className="monitor-attach-options">
-          <summary className="disclosure-summary">
-            Advanced · attach by run ID
-          </summary>
-          <form className="monitor-attach" onSubmit={attach} noValidate>
-            <label htmlFor="monitor-run-id">Operational run ID</label>
-            <div className="monitor-attach-actions">
-              <input
-                id="monitor-run-id"
-                ref={input}
-                type="text"
-                autoCapitalize="none"
-                value={draft}
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={invalid}
-                aria-describedby={invalid ? 'monitor-invalid-id' : undefined}
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  setInvalid(false);
-                }}
-              />
-              <button
-                type="submit"
-                disabled={runId !== null && runId === normalized}
-              >
-                Attach
-              </button>
-              {runId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRunId(null);
-                    input.current?.focus();
-                  }}
-                >
-                  Detach
-                </button>
-              )}
-            </div>
-            {invalid && (
-              <p
-                className="monitor-notice"
-                role="alert"
-                id="monitor-invalid-id"
-              >
-                Enter a valid run ID in UUID format.
-              </p>
-            )}
-          </form>
-        </details>
       )}
       {runId && (
         <div className="monitor-attached">
           <RunIdentity key={`identity-${runId}`} runId={runId} />
           <AttachedRun
             key={runId}
+            nameDataset={nameDataset}
             runId={runId}
             owned={runId === acceptedRunId}
             onState={runId === acceptedRunId ? onState : undefined}

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { isTerminal, type Dataset } from '@/api/contracts';
 import type { View } from '@/components/useNavigation';
 
-import ApiStatus from '@/features/diagnostics/ApiStatus';
+import EndpointDiagnostics from '@/features/diagnostics/EndpointDiagnostics';
 import Comparison from '@/features/history/Comparison';
 import AllWorkerResults from '@/features/history/AllWorkerResults';
 import {
@@ -23,6 +23,7 @@ import {
   type ExecutionMode,
 } from '@/features/operations/OperationControls';
 import { useOperationalExecution } from '@/features/operations/useOperationalExecution';
+import { datasetLabel } from '@/lib/format';
 
 /** Feature state and handlers shared by the workspace views. */
 interface Props {
@@ -47,8 +48,7 @@ interface Props {
 }
 
 /**
- * Compose view content without owning requests or persistent selection.
- * App keeps lifecycle hooks and worker inspection mounted across navigation.
+ * Compose workspace views and keep operational admission mounted across navigation.
  * @param props - Inputs for this view or operation.
  * @param props.view - Current workspace destination selected by routing.
  * @param props.workerResults - Whether the route opens the full worker result view.
@@ -97,7 +97,14 @@ export default function BenchmarkWorkspace({
   const [calibrationId, setCalibrationId] = useState(
     operations.calibrationId ?? '',
   );
-  const formMode = execution.pending || active ? 'benchmark' : mode;
+  const [showOperationalRuns, setShowOperationalRuns] = useState(false);
+  const benchmarkOwnsMode = Boolean(execution.pending) || active;
+  const formMode = benchmarkOwnsMode ? 'benchmark' : mode;
+  const benchmark = formMode === 'benchmark';
+  const names = new Map(
+    datasets.map((dataset) => [dataset.dataset_id, dataset.display_name]),
+  );
+  const nameDataset = (id: string) => datasetLabel(id, names.get(id));
   const inspectionCounts = measuredCounts(
     history.detail?.result?.summaries ?? [],
   );
@@ -128,6 +135,7 @@ export default function BenchmarkWorkspace({
       {...(view === 'experiments' && {
         controls: {
           value: formMode,
+          locked: benchmarkOwnsMode || importing || operations.sending,
           select: setMode,
           execution: operations,
           calibrationId,
@@ -148,6 +156,7 @@ export default function BenchmarkWorkspace({
   const records = (
     <History
       items={history.items}
+      nameDataset={nameDataset}
       selectedId={history.selectedId}
       select={(id) => {
         history.select(id);
@@ -183,39 +192,59 @@ export default function BenchmarkWorkspace({
 
   if (view === 'experiments')
     return (
-      <div className="experiment-grid">
-        <div className="stack">{form}</div>
-        {formMode !== 'benchmark' ? (
-          <OperationStatus execution={operations} />
-        ) : (
-          <JobProgress
-            job={execution.job}
-            busy={execution.busy}
-            cancel={execution.cancel}
-            verified={jobVerified}
-            recovering={execution.recovering}
-            pending={Boolean(execution.pending)}
-            error={execution.error}
-            retryStatus={
-              execution.recovering ||
-              (execution.job && !isTerminal(execution.job.state))
-                ? execution.resume
-                : undefined
-            }
-          />
-        )}
-        <LiveWorkerMonitor
-          key={operations.runId}
-          acceptedRunId={operations.runId}
-          locked={operations.running}
-          onState={operations.observe}
-          onReuse={reuseSelection}
-          reuseDisabled={formDisabled}
-        />
+      <div className="stack experiment-workspace">
+        {form}
+        <div className="stack">
+          {benchmark && (
+            <JobProgress
+              job={execution.job}
+              nameDataset={nameDataset}
+              busy={execution.busy}
+              cancel={execution.cancel}
+              verified={jobVerified}
+              recovering={execution.recovering}
+              pending={Boolean(execution.pending)}
+              error={execution.error}
+              retryStatus={
+                execution.recovering ||
+                (execution.job && !isTerminal(execution.job.state))
+                  ? execution.resume
+                  : undefined
+              }
+            />
+          )}
+          {/* Keep the monitor mounted so switching modes preserves the attachment. */}
+          <details
+            className="experiment-monitor"
+            open={!benchmark || showOperationalRuns}
+            onToggle={(event) => {
+              if (benchmark) setShowOperationalRuns(event.currentTarget.open);
+            }}
+          >
+            <summary className="disclosure-summary" hidden={!benchmark}>
+              {operations.running
+                ? 'Active operational run'
+                : 'Operational runs'}
+            </summary>
+            <div className="stack">
+              <OperationStatus execution={operations} />
+              <LiveWorkerMonitor
+                key={operations.runId}
+                acceptedRunId={operations.runId}
+                locked={operations.running}
+                onState={operations.observe}
+                onReuse={reuseSelection}
+                nameDataset={nameDataset}
+                reuseDisabled={formDisabled}
+              />
+            </div>
+          </details>
+        </div>
       </div>
     );
 
-  if (view === 'api') return <ApiStatus health={health} />;
+  if (view === 'api')
+    return <EndpointDiagnostics reportConnection={health.report} />;
 
   if (workerResults)
     return (
@@ -224,12 +253,14 @@ export default function BenchmarkWorkspace({
         history={history}
         selected={selected}
         select={select}
+        nameDataset={nameDataset}
       />
     );
 
   return (
     <Comparison
       history={history}
+      nameDataset={nameDataset}
       selected={selected}
       select={select}
       historyView={view === 'history'}

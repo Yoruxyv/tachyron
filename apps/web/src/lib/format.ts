@@ -30,3 +30,18 @@ export function timestamp(value: string): string {
     timeStyle: 'medium',
   });
 }
+
+/**
+ * Label a dataset from the catalog or a stable identifier from saved evidence.
+ *
+ * @param id - Full dataset identifier retained by the API or receipt.
+ * @param name - Human-readable name when the registration still supplies one.
+ * @returns A readable label for the registered or historical dataset.
+ */
+export function datasetLabel(id: string, name?: string | null): string {
+  if (name) return name;
+  if (/^import-[a-f\d]{32}$/iu.test(id)) {
+    return `Imported dataset · ${id.slice(7, 15)}`;
+  }
+  return id;
+}

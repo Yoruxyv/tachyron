@@ -7,6 +7,7 @@ import { metric } from '@/lib/format';
  *
  * @param props - Inputs for this view or operation.
  * @param props.items - Available records or rows ordered for the currently displayed page.
+ * @param props.nameDataset - Resolves the display label for a retained dataset.
  * @param props.worker - Observed worker record used for identity or display.
  * @param props.selectedId - Identifier of the currently selected record.
  * @param props.select - Callback that selects a retained record or configuration for inspection.
@@ -14,11 +15,13 @@ import { metric } from '@/lib/format';
  */
 export default function RecentExperiments({
   items,
+  nameDataset,
   worker,
   selectedId,
   select,
 }: {
   readonly items: readonly HistoryItem[];
+  readonly nameDataset: (id: string) => string;
   readonly worker: number;
   readonly selectedId: string;
   readonly select: (id: string) => void;
@@ -59,7 +62,7 @@ export default function RecentExperiments({
                     aria-pressed={selectedId === job.id}
                     title={job.id}
                   >
-                    {job.request.dataset_id}
+                    {nameDataset(job.request.dataset_id)}
                     <small>{job.id.slice(0, 8)}</small>
                   </button>
                 </td>

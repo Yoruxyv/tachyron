@@ -8,13 +8,13 @@ import {
   type RunRequest,
   type WorkerCount,
 } from '@/api/contracts';
-import Select from '@/components/Select';
 import { parseWorkerCounts } from '@/api/decode';
 import {
   isRunId,
   type OperationMode,
   type OperationRequest,
 } from '@/api/operations';
+import Select from '@/components/Select';
 import {
   ManualWorkers,
   ModeField,
@@ -25,9 +25,16 @@ import type { useOperationalExecution } from '@/features/operations/useOperation
 import DatasetSelect from '@/features/datasets/components/DatasetSelect';
 import WorkerSelector from '../results/WorkerSelector';
 
+const processingOperations = [
+  { value: 'resize-grayscale-v1', label: 'Resize + Grayscale' },
+] as const satisfies readonly {
+  value: RunRequest['operation'];
+  label: string;
+}[];
+
 // Browser defaults and hints mirror RunRequest; the server validates every submission.
 const defaults: Omit<RunRequest, 'dataset_id'> = {
-  operation: 'resize-grayscale-v1',
+  operation: processingOperations[0].value,
   width: 256,
   height: 256,
   repetitions: 5,
@@ -37,10 +44,16 @@ const defaults: Omit<RunRequest, 'dataset_id'> = {
 };
 const dimensions = { minimum: 1, maximum: 4096 };
 const repetitionsRange = { minimum: 5, tinyMinimum: 1, maximum: 20 };
+const workerPresets = [
+  { id: 'default', label: '1 / 2 / 4 / 8', counts: workers },
+  { id: 'pair', label: '1 / 2', counts: [1, 2] },
+] as const;
+type WorkerPlan = (typeof workerPresets)[number]['id'] | 'custom';
 
 /** State and actions needed to select and submit a workload mode. */
 interface ModeControls {
   readonly value: ExecutionMode;
+  readonly locked: boolean;
   readonly select: (mode: ExecutionMode) => void;
   readonly execution: ReturnType<typeof useOperationalExecution>;
   readonly calibrationId: string;
@@ -87,6 +100,35 @@ function submitLabel(mode: ExecutionMode, pending: RunRequest | undefined) {
   if (mode === 'adaptive') return 'Start adaptive run';
   if (mode === 'reuse') return 'Start with reused calibration';
   return pending ? 'Retry same submission' : '▷ Run experiment';
+}
+
+/**
+ * Resolve worker counts for both the estimate and submission.
+ * @param plan - Selected preset or custom plan.
+ * @param draft - Comma-separated custom counts.
+ * @returns The valid schedule, or null when the custom counts need correction.
+ */
+function benchmarkCounts(plan: WorkerPlan, draft: string) {
+  const preset = workerPresets.find((option) => option.id === plan);
+  if (preset) return preset.counts;
+  try {
+    return parseWorkerCounts(
+      draft
+        .split(',')
+        .map((value) => (/^\d+$/u.test(value.trim()) ? Number(value) : NaN)),
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** Recover a pinned plan without converting explicit counts into the default comparison. */
+function recoveredWorkerPlan(request: RunRequest): WorkerPlan {
+  if (!request.worker_counts) return 'default';
+  const paired = workerPresets[1];
+  return request.worker_counts.join(',') === paired.counts.join(',')
+    ? paired.id
+    : 'custom';
 }
 
 /**
@@ -152,6 +194,74 @@ function blockedSubmission(
   );
 }
 
+/** Show the proposed run using configuration and catalog values only. */
+function ExperimentSummary({
+  mode,
+  request,
+  imageCount,
+  fixedWorkers,
+  counts,
+}: {
+  readonly mode: ExecutionMode;
+  readonly request: RunRequest;
+  readonly imageCount: number | null | undefined;
+  readonly fixedWorkers: WorkerCount;
+  readonly counts: readonly number[] | null;
+}) {
+  let size = 'Check dimensions';
+  if (mode === 'reuse') size = 'From calibration';
+  else if (validDimension(request.width) && validDimension(request.height)) {
+    size = `${request.width} × ${request.height} px`;
+  }
+  const benchmark = mode === 'benchmark';
+  const configurationCount =
+    counts && counts.length + Number(request.include_sequential === true);
+  let configurations = 'Chosen during calibration';
+  if (mode === 'reuse') configurations = 'From calibration';
+  if (mode === 'manual') configurations = `${fixedWorkers}W`;
+  if (benchmark) {
+    configurations = counts
+      ? [
+          ...(request.include_sequential ? ['Sequential'] : []),
+          ...counts.map((count) => `${count}W`),
+        ].join(' · ')
+      : 'Check worker counts';
+  }
+
+  return (
+    <dl className="experiment-summary" data-benchmark={benchmark}>
+      <div>
+        <dt>Images</dt>
+        <dd>{imageCount?.toLocaleString() ?? '—'}</dd>
+      </div>
+      <div>
+        <dt>Output</dt>
+        <dd>{size}</dd>
+      </div>
+      <div className="summary-configurations">
+        <dt>Configurations</dt>
+        <dd>{configurations}</dd>
+      </div>
+      {benchmark && (
+        <>
+          <div>
+            <dt>Measured batches</dt>
+            <dd>
+              {configurationCount !== null && validRepetitions(request)
+                ? configurationCount * request.repetitions
+                : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt>Warm-up batches</dt>
+            <dd>{configurationCount ?? '—'}</dd>
+          </div>
+        </>
+      )}
+    </dl>
+  );
+}
+
 /** Job form inputs, admission state, and workload action handlers. */
 interface Props {
   readonly importAction?: ReactNode;
@@ -213,21 +323,32 @@ export default function JobForm({
   const blocked = blockedSubmission(mode, operation?.uncertain, calibrationId);
   const fieldsDisabled = disabled || Boolean(pending);
   const [workerCount, setWorkerCount] = useState<WorkerCount>(1);
+  const [processingOperation, setProcessingOperation] = useState<
+    RunRequest['operation']
+  >(defaults.operation);
+  const [workerPlan, setWorkerPlan] = useState<WorkerPlan>('default');
   const [customCounts, setCustomCounts] = useState('');
   const [width, setWidth] = useState(String(defaults.width));
   const [height, setHeight] = useState(String(defaults.height));
   const [repetitions, setRepetitions] = useState(String(defaults.repetitions));
   const [tiny, setTiny] = useState(defaults.tiny);
   const [includeSequential, setIncludeSequential] = useState(false);
-  const showSequential = pending
-    ? pending.include_sequential === true
-    : includeSequential;
   const [error, setError] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(!compact);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const selected = pending?.dataset_id ?? datasetId;
-  const shownCounts = pending
-    ? (pending.worker_counts?.join(', ') ?? '')
-    : customCounts;
+  const dataset = datasets.find((item) => item.dataset_id === selected);
+  const plan = pending ? recoveredWorkerPlan(pending) : workerPlan;
+  const counts = pending?.worker_counts ?? benchmarkCounts(plan, customCounts);
+  const request: RunRequest = pending ?? {
+    ...defaults,
+    dataset_id: selected,
+    operation: processingOperation,
+    width: Number(width),
+    height: Number(height),
+    repetitions: Number(repetitions),
+    tiny,
+    ...(benchmark && includeSequential && { include_sequential: true }),
+  };
   /**
    * Prevent browser form navigation and submit only an admissible request.
    *
@@ -236,36 +357,16 @@ export default function JobForm({
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (disabled || blocked) return;
-    let request: RunRequest = pending ?? {
-      ...defaults,
-      dataset_id: selected,
-      width: Number(width),
-      height: Number(height),
-      repetitions: Number(repetitions),
-      tiny,
-      ...(benchmark && includeSequential && { include_sequential: true }),
-    };
-    if (benchmark && !compact && !pending && customCounts.trim()) {
-      try {
-        const values = customCounts
-          .split(',')
-          .map((value) => (/^\d+$/u.test(value.trim()) ? Number(value) : NaN));
-        request = { ...request, worker_counts: parseWorkerCounts(values) };
-      } catch {
-        setError(
-          `Enter up to ${maxCustomConfigurations} distinct worker counts from 1 to ${maxCustomWorkerCount}, separated by commas.`,
-        );
-        setSettingsOpen(true);
-        return;
-      }
+    if (benchmark && counts === null) {
+      setError(
+        `Enter up to ${maxCustomConfigurations} distinct worker counts from 1 to ${maxCustomWorkerCount}, separated by commas.`,
+      );
+      return;
     }
-    const dataset = datasets.find(
-      (item) => item.dataset_id === request.dataset_id,
-    );
     if (!pending && !configurationIsValid(request, mode, dataset)) {
       setError(
         benchmark
-          ? `Choose an available dataset, dimensions from ${dimensions.minimum} to ${dimensions.maximum}, and ${repetitionsRange.minimum}–${repetitionsRange.maximum} measured repetitions (${repetitionsRange.tinyMinimum}–${repetitionsRange.maximum} for a tiny functional test).`
+          ? `Choose an available dataset, dimensions from ${dimensions.minimum} to ${dimensions.maximum}, and ${repetitionsRange.minimum}–${repetitionsRange.maximum} measured repetitions (${repetitionsRange.tinyMinimum}–${repetitionsRange.maximum} with Quick test).`
           : 'Choose an available dataset and dimensions from 1 to 4096 pixels.',
       );
       setSettingsOpen(true);
@@ -278,10 +379,159 @@ export default function JobForm({
       );
       return;
     }
-    submit(request).catch(() =>
+    const submission =
+      !pending && plan !== 'default' && counts
+        ? { ...request, worker_counts: [...counts] }
+        : request;
+    submit(submission).catch(() =>
       setError('Unable to submit. Retry with the same configuration.'),
     );
   }
+  const outputSize = (
+    <fieldset
+      className="output-size"
+      aria-labelledby={compact ? undefined : `${id}-output-dimensions`}
+    >
+      {compact && <legend>Output dimensions</legend>}
+      <div className="form-columns">
+        <label className="form-field">
+          <span>Width (px)</span>
+          <input
+            type="number"
+            min={dimensions.minimum}
+            max={dimensions.maximum}
+            required
+            value={pending?.width ?? width}
+            onChange={(event) => setWidth(event.target.value)}
+          />
+        </label>
+        <label className="form-field">
+          <span>Height (px)</span>
+          <input
+            type="number"
+            min={dimensions.minimum}
+            max={dimensions.maximum}
+            required
+            value={pending?.height ?? height}
+            onChange={(event) => setHeight(event.target.value)}
+          />
+        </label>
+      </div>
+    </fieldset>
+  );
+  const operationField = (
+    <div className="form-field">
+      <label htmlFor={`${id}-operation`}>Operation</label>
+      <Select
+        id={`${id}-operation`}
+        label="Processing operation"
+        value={request.operation}
+        options={processingOperations}
+        disabled={fieldsDisabled}
+        onChange={(value) => {
+          const option = processingOperations.find(
+            (entry) => entry.value === value,
+          );
+          if (option) setProcessingOperation(option.value);
+        }}
+      />
+    </div>
+  );
+  const repetitionsField = (
+    <label>
+      <span>Measured repetitions per configuration</span>
+      <input
+        type="number"
+        min={
+          request.tiny ? repetitionsRange.tinyMinimum : repetitionsRange.minimum
+        }
+        max={repetitionsRange.maximum}
+        required
+        value={pending?.repetitions ?? repetitions}
+        onChange={(event) => setRepetitions(event.target.value)}
+      />
+    </label>
+  );
+  const benchmarkChoices = (
+    <div className="benchmark-choices">
+      <div className="benchmark-choice">
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={request.include_sequential === true}
+            aria-describedby={`${id}-sequential`}
+            onChange={(event) => setIncludeSequential(event.target.checked)}
+          />
+          <span>Compare with sequential execution</span>
+        </label>
+        <p id={`${id}-sequential`} className="fine-print">
+          Verify decoded outputs against direct execution in the controller. A
+          one-worker pool starts a separate process.
+        </p>
+      </div>
+      <div className="benchmark-choice">
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={request.tiny}
+            aria-describedby={`${id}-quick-test`}
+            onChange={(event) => setTiny(event.target.checked)}
+          />
+          <span>Quick test</span>
+        </label>
+        <p id={`${id}-quick-test`} className="fine-print">
+          Allows fewer repetitions for a functional check. Timings are
+          unsuitable for performance comparisons.
+        </p>
+      </div>
+    </div>
+  );
+  const datasetField = (
+    <div className="form-field">
+      <label htmlFor={`${id}-dataset`}>Dataset</label>
+      <DatasetSelect
+        id={`${id}-dataset`}
+        datasets={datasets}
+        value={selected}
+        onChange={selectDataset}
+        disabled={fieldsDisabled}
+      />
+      {importAction}
+    </div>
+  );
+  const processing =
+    mode === 'reuse' && controls ? (
+      <div className="form-field">
+        <label htmlFor={`${id}-calibration`}>Calibration run ID</label>
+        <input
+          type="text"
+          id={`${id}-calibration`}
+          value={controls.calibrationId}
+          onChange={(event) => controls.setCalibrationId(event.target.value)}
+          aria-describedby={`${id}-reuse-note`}
+          maxLength={36}
+          spellCheck={false}
+          autoComplete="off"
+        />
+        <p id={`${id}-reuse-note`} className="fine-print">
+          Use the same dataset. A completed adaptive run supplies the worker
+          count and output dimensions.
+        </p>
+      </div>
+    ) : (
+      <div className="processing-fields">
+        {outputSize}
+        {operationField}
+        {mode === 'manual' && (
+          <ManualWorkers
+            id={`${id}-workers`}
+            count={workerCount}
+            disabled={fieldsDisabled}
+            select={setWorkerCount}
+          />
+        )}
+      </div>
+    );
   return (
     <section
       className={`card quick-card${compact ? ' compact' : ''}`}
@@ -290,205 +540,137 @@ export default function JobForm({
       aria-labelledby={`${id}-title`}
     >
       <div className="panel-heading">
-        <div>
-          <h2 id={`${id}-title`}>
-            {compact ? 'Quick experiment' : 'Experiment Configuration'}
-          </h2>
-          <p>
-            {benchmark
-              ? 'Configure a measured benchmark run'
-              : 'Process a registered dataset once'}
-          </p>
-        </div>
-        <svg
-          viewBox="0 0 24 24"
-          width="20"
-          height="20"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          aria-hidden="true"
-        >
-          <path d="M8 3h8m-6 0v7L5 19a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 16h8" />
-        </svg>
+        <h2 id={`${id}-title`}>
+          {compact ? 'Quick experiment' : 'Experiment Configuration'}
+        </h2>
       </div>
       <form onSubmit={handleSubmit} noValidate>
-        <fieldset disabled={fieldsDisabled}>
-          {controls && (
-            <ModeField
-              id={`${id}-mode`}
-              mode={mode}
-              disabled={fieldsDisabled}
-              select={(value) => {
-                setError('');
-                controls.select(value);
-              }}
-            />
-          )}
-          <div className="form-field">
-            <label htmlFor={`${id}-operation`}>Processing operation</label>
-            <Select
-              id={`${id}-operation`}
-              label="Processing operation"
-              value={defaults.operation}
-              onChange={() => undefined}
-              disabled={disabled || Boolean(pending)}
-              options={[
-                { value: defaults.operation, label: 'Resize + Grayscale' },
-              ]}
-            />
-          </div>
-          <div className={compact ? 'form-columns' : 'form-field'}>
-            <div className="form-field">
-              <label htmlFor={`${id}-dataset`}>Dataset</label>
-              {importAction}
-              <DatasetSelect
-                id={`${id}-dataset`}
-                datasets={datasets}
-                value={selected}
-                onChange={selectDataset}
-                disabled={disabled || Boolean(pending)}
-              />
-            </div>
-            {compact && selectWorker && (
-              <WorkerSelector
-                value={selectedWorker}
-                counts={inspectionCounts}
-                onChange={selectWorker}
-              />
-            )}
-          </div>
-          {mode === 'manual' && (
-            <ManualWorkers
-              id={`${id}-workers`}
-              count={workerCount}
-              disabled={fieldsDisabled}
-              select={setWorkerCount}
-            />
-          )}
-          {mode === 'reuse' && controls && (
-            <div className="form-field">
-              <label htmlFor={`${id}-calibration`}>Calibration run ID</label>
-              <input
-                type="text"
-                id={`${id}-calibration`}
-                value={controls.calibrationId}
-                onChange={(event) =>
-                  controls.setCalibrationId(event.target.value)
-                }
-                aria-describedby={`${id}-reuse-note`}
-                maxLength={36}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <p id={`${id}-reuse-note`} className="fine-print">
-                Use the same dataset. A completed adaptive run supplies the
-                measured worker count and output dimensions.
-              </p>
-            </div>
-          )}
-          <details
-            hidden={mode === 'reuse'}
-            className="benchmark-settings"
-            open={settingsOpen}
-            onToggle={(event) => setSettingsOpen(event.currentTarget.open)}
-          >
-            <summary className="disclosure-summary">
-              {benchmark ? 'Benchmark settings' : 'Output settings'}{' '}
-              <span className="mono">
-                {pending?.width ?? width} × {pending?.height ?? height}
-                {benchmark && ` · ${pending?.repetitions ?? repetitions} runs`}
-                {benchmark && (pending?.tiny ?? tiny) && ' · tiny test'}
-              </span>
-            </summary>
-            <div className="settings-content">
-              <div className="form-columns">
-                <label>
-                  <span>Width (px)</span>
-                  <input
-                    type="number"
-                    min={dimensions.minimum}
-                    max={dimensions.maximum}
-                    required
-                    value={pending?.width ?? width}
-                    onChange={(event) => setWidth(event.target.value)}
-                  />
-                </label>
-                <label>
-                  <span>Height (px)</span>
-                  <input
-                    type="number"
-                    min={dimensions.minimum}
-                    max={dimensions.maximum}
-                    required
-                    value={pending?.height ?? height}
-                    onChange={(event) => setHeight(event.target.value)}
-                  />
-                </label>
-              </div>
-              {benchmark && (
-                <>
-                  {!compact && (
-                    <label>
-                      <span>Custom worker counts</span>
-                      <input
-                        type="text"
-                        value={shownCounts}
-                        aria-describedby={`${id}-custom-counts`}
-                        maxLength={60}
-                        placeholder="1, 2, 4, 8"
-                        onChange={(event) =>
-                          setCustomCounts(event.target.value)
-                        }
-                      />
-                      <small id={`${id}-custom-counts`} className="fine-print">
-                        Leave blank for 1, 2, 4 and 8. Enter up to{' '}
-                        {maxCustomConfigurations} distinct counts from 1 to{' '}
-                        {maxCustomWorkerCount}, separated by commas. Host limits
-                        apply.
-                      </small>
-                    </label>
-                  )}
-                  <label>
-                    <span>Measured repetitions per worker</span>
-                    <input
-                      type="number"
-                      min={
-                        tiny
-                          ? repetitionsRange.tinyMinimum
-                          : repetitionsRange.minimum
-                      }
-                      max={repetitionsRange.maximum}
-                      required
-                      value={pending?.repetitions ?? repetitions}
-                      onChange={(event) => setRepetitions(event.target.value)}
-                    />
-                  </label>
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={showSequential}
-                      onChange={(event) =>
-                        setIncludeSequential(event.target.checked)
-                      }
-                    />
-                    <span>
-                      Compare with sequential execution and verify outputs
-                    </span>
-                  </label>
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={pending?.tiny ?? tiny}
-                      onChange={(event) => setTiny(event.target.checked)}
-                    />
-                    <span>Tiny functional test (not performance evidence)</span>
-                  </label>
-                </>
+        {compact ? (
+          <fieldset className="quick-fields" disabled={fieldsDisabled}>
+            <div className="form-columns">
+              {datasetField}
+              {selectWorker && (
+                <WorkerSelector
+                  value={selectedWorker}
+                  counts={inspectionCounts}
+                  onChange={selectWorker}
+                />
               )}
             </div>
-          </details>
-        </fieldset>
+            <details
+              className="benchmark-settings"
+              open={settingsOpen}
+              onToggle={(event) => setSettingsOpen(event.currentTarget.open)}
+            >
+              <summary className="disclosure-summary">
+                Benchmark settings{' '}
+                <span className="mono">
+                  {pending?.width ?? width} × {pending?.height ?? height}
+                  {` · ${pending?.repetitions ?? repetitions} runs`}
+                  {request.tiny && ' · Quick test'}
+                </span>
+              </summary>
+              <div className="settings-content">
+                {operationField}
+                {outputSize}
+                {repetitionsField}
+                {benchmarkChoices}
+              </div>
+            </details>
+          </fieldset>
+        ) : (
+          <div className="configuration-groups">
+            <section aria-labelledby={`${id}-workload`}>
+              <h3 id={`${id}-workload`}>Workload</h3>
+              <div className="workload-fields">
+                {controls && (
+                  <ModeField
+                    id={`${id}-mode`}
+                    mode={mode}
+                    disabled={controls.locked}
+                    select={(value) => {
+                      setError('');
+                      controls.select(value);
+                    }}
+                  />
+                )}
+                <fieldset disabled={fieldsDisabled}>{datasetField}</fieldset>
+              </div>
+            </section>
+            <section aria-labelledby={`${id}-processing`}>
+              <header className="configuration-heading">
+                <h3 id={`${id}-processing`}>Processing</h3>
+                {mode !== 'reuse' && (
+                  <p id={`${id}-output-dimensions`}>Output dimensions</p>
+                )}
+              </header>
+              <fieldset disabled={fieldsDisabled}>{processing}</fieldset>
+            </section>
+            {benchmark && (
+              <section
+                className="benchmark-configuration"
+                aria-labelledby={`${id}-options`}
+              >
+                <h3 id={`${id}-options`}>Benchmark options</h3>
+                <fieldset
+                  className="benchmark-options"
+                  disabled={fieldsDisabled}
+                >
+                  <fieldset className="worker-plan">
+                    <legend>Worker counts</legend>
+                    <div className="worker-presets">
+                      {[
+                        ...workerPresets,
+                        { id: 'custom', label: 'Custom' } as const,
+                      ].map((option) => (
+                        <label key={option.id}>
+                          <input
+                            type="radio"
+                            name={`${id}-worker-plan`}
+                            checked={plan === option.id}
+                            onChange={() => {
+                              setWorkerPlan(option.id);
+                              setError('');
+                            }}
+                          />
+                          <span>{option.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                    {plan === 'custom' && (
+                      <div className="form-field custom-worker-field">
+                        <label htmlFor={`${id}-custom-counts`}>
+                          Custom worker counts
+                        </label>
+                        <input
+                          id={`${id}-custom-counts`}
+                          type="text"
+                          value={
+                            pending?.worker_counts?.join(', ') ?? customCounts
+                          }
+                          aria-describedby={`${id}-count-limits`}
+                          maxLength={60}
+                          placeholder="e.g. 1, 3, 6"
+                          onChange={(event) => {
+                            setCustomCounts(event.target.value);
+                            setError('');
+                          }}
+                        />
+                        <p id={`${id}-count-limits`} className="fine-print">
+                          Enter up to {maxCustomConfigurations} distinct counts
+                          from 1 to {maxCustomWorkerCount}, separated by commas.
+                          Host limits apply.
+                        </p>
+                      </div>
+                    )}
+                  </fieldset>
+                  {repetitionsField}
+                  {benchmarkChoices}
+                </fieldset>
+              </section>
+            )}
+          </div>
+        )}
         {datasetError && (
           <p className="request-error">
             {datasetError}{' '}
@@ -497,44 +679,65 @@ export default function JobForm({
             </button>
           </p>
         )}
-        {benchmark && (
-          <p className={compact ? 'matrix-label sr-only' : 'matrix-label'}>
-            Execution matrix{' '}
-            <span className="mono">
-              {showSequential && 'Sequential + '}
-              {pending || compact
-                ? (pending?.worker_counts ?? workers).join(' · ')
-                : shownCounts.trim() || workers.join(' · ')}{' '}
-              workers
-            </span>
-          </p>
-        )}
-        {mode === 'adaptive' && (
-          <p className="fine-print">
-            Experimental adaptive mode spends time calibrating before
-            processing. It may fall back to a safe worker count. Faster
-            execution is not guaranteed.
-          </p>
-        )}
         {error && (
           <p role="alert" className="error">
             {error}
           </p>
         )}
-        <button
-          type="submit"
-          className="primary run-button"
-          disabled={disabled || blocked || (!selected && !pending)}
-        >
-          {submitLabel(mode, pending)}
-        </button>
-        {benchmark && (
-          <p className="fine-print">
-            {compact && !pending?.worker_counts && !showSequential
-              ? `Measured locally · full ${workers.join('/')}-worker matrix.`
-              : `One local warm-up, then measured repetitions per configuration. Resize + grayscale uses Lanczos. Seed ${pending?.seed ?? defaults.seed} · sample interval ${pending?.sampling_interval ?? defaults.sampling_interval} s.`}
+        {compact ? (
+          <p className="sr-only">
+            Configurations{' '}
+            <span>
+              {request.include_sequential && 'Sequential + '}
+              {(counts ?? workers).join(' · ')} workers
+            </span>
           </p>
+        ) : (
+          <section
+            className="experiment-plan"
+            aria-labelledby={`${id}-run-plan`}
+          >
+            <h3 id={`${id}-run-plan`}>Run plan</h3>
+            <ExperimentSummary
+              mode={mode}
+              request={request}
+              imageCount={dataset?.input_count}
+              fixedWorkers={workerCount}
+              counts={counts}
+            />
+            <p className="fine-print">
+              More workers can use more CPU and memory, slow your system, and
+              yield little or no speedup.
+            </p>
+          </section>
         )}
+        <div className="form-action">
+          {benchmark && !compact && (
+            <details className="experiment-method">
+              <summary className="disclosure-summary">
+                Benchmark methodology
+              </summary>
+              <p className="fine-print">
+                One warm-up per configuration. Lanczos resize · seed{' '}
+                {request.seed} · resource sampling every{' '}
+                {request.sampling_interval} s.
+              </p>
+            </details>
+          )}
+          {mode === 'adaptive' && (
+            <p className="fine-print">
+              Calibration adds work before processing and may fall back to a
+              safe worker count.
+            </p>
+          )}
+          <button
+            type="submit"
+            className="primary run-button"
+            disabled={disabled || blocked || (!selected && !pending)}
+          >
+            {submitLabel(mode, pending)}
+          </button>
+        </div>
       </form>
     </section>
   );

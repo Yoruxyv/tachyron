@@ -4,7 +4,6 @@ import type { Dataset } from '@/api/contracts';
 import DatasetSelect from '@/features/datasets/components/DatasetSelect';
 
 import Icon from './Icon';
-import Select from './Select';
 import { views, type View } from './useNavigation';
 
 /** Navigation, workspace content, and availability passed to the dashboard shell. */
@@ -73,7 +72,9 @@ export default function Shell({
       if (document.querySelector('dialog[open]')) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        navigate('history');
+        if (view === 'history')
+          document.getElementById('history-search')?.focus();
+        else navigate('history');
       }
       if (event.key === 'Escape' && expanded) {
         setExpanded(false);
@@ -82,7 +83,7 @@ export default function Shell({
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [navigate, expanded]);
+  }, [navigate, expanded, view]);
   const meta = views.find((item) => item.id === view);
   return (
     <div className="app-shell">
@@ -102,28 +103,13 @@ export default function Shell({
           href="#overview"
           aria-label="Tachyron overview"
         >
-          <svg
+          <img
             className="brand-emblem"
-            viewBox="0 0 38 38"
-            fill="none"
-            aria-hidden="true"
-          >
-            <rect
-              x="1"
-              y="1"
-              width="36"
-              height="36"
-              rx="9"
-              fill="#252a31"
-              stroke="#333a43"
-            />
-            <path
-              d="M9 12H29M17 12V26M10 26V21M24 20V26M28 17V26"
-              stroke="#f1f3f5"
-              strokeWidth="2.1"
-              strokeLinecap="square"
-            />
-          </svg>
+            src={`${import.meta.env.BASE_URL}favicon.svg`}
+            alt=""
+            width="38"
+            height="38"
+          />
           <span className="brand-copy">
             <strong>
               tachyron<span className="brand-period">.</span>
@@ -164,7 +150,13 @@ export default function Shell({
         {workspaceStatus}
       </aside>
       <div className="main-wrapper">
-        <header className="top-header">
+        <header
+          className={
+            view === 'api' || view === 'history' || view === 'experiments'
+              ? 'top-header top-header--compact'
+              : 'top-header'
+          }
+        >
           <div className="header-title">
             <h1 ref={heading} tabIndex={workerResults ? -1 : undefined}>
               {workerResults ? 'All worker results' : meta?.title}
@@ -175,68 +167,52 @@ export default function Shell({
                 : meta?.subtitle}
             </p>
           </div>
-          <div className="header-actions">
-            <button
-              className="search-button"
-              type="button"
-              aria-label="Search benchmark history"
-              onClick={() => navigate('history')}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="15"
-                height="15"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                aria-hidden="true"
+          {view !== 'api' && view !== 'experiments' && (
+            <div className="header-actions">
+              {view !== 'history' && (
+                <>
+                  <a
+                    className="history-search-link"
+                    href="#history"
+                    aria-keyshortcuts="Control+K Meta+K"
+                  >
+                    <Icon name="history" />
+                    <span>Search History</span>
+                    <kbd aria-hidden="true">Ctrl K</kbd>
+                  </a>
+                  <div className="header-selects">
+                    <DatasetSelect
+                      datasets={datasets}
+                      value={datasetId}
+                      onChange={selectDataset}
+                      label="Select benchmark dataset"
+                      disabled={configurationLocked}
+                      header
+                    />
+                  </div>
+                </>
+              )}
+              <button
+                type="button"
+                className="primary"
+                aria-label="New experiment"
+                onClick={() => navigate('experiments')}
               >
-                <circle cx="10.5" cy="10.5" r="7.5" />
-                <path d="m16 16 5 5" />
-              </svg>
-              <span>Search runs...</span>
-              <kbd>Ctrl K</kbd>
-            </button>
-            <div className="header-selects">
-              <DatasetSelect
-                datasets={datasets}
-                value={datasetId}
-                onChange={selectDataset}
-                label="Select benchmark dataset"
-                disabled={configurationLocked}
-                header
-              />
-              <span className="pill-separator" aria-hidden="true" />
-              <Select
-                label="Select processing operation"
-                value="resize-grayscale-v1"
-                onChange={() => undefined}
-                header
-                options={[
-                  { value: 'resize-grayscale-v1', label: 'Resize + Gray' },
-                ]}
-              />
+                <svg
+                  viewBox="0 0 24 24"
+                  width="15"
+                  height="15"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  aria-hidden="true"
+                >
+                  <path d="M12 4v16M4 12h16" />
+                </svg>
+                <span>New experiment</span>
+              </button>
             </div>
-            <button
-              type="button"
-              className="primary"
-              aria-label="New experiment"
-              onClick={() => navigate('experiments')}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="15"
-                height="15"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                aria-hidden="true"
-              >
-                <path d="M12 4v16M4 12h16" />
-              </svg>
-              <span>New experiment</span>
-            </button>
-          </div>
+          )}
         </header>
         <main id="main-content" ref={main} tabIndex={-1}>
           {children}

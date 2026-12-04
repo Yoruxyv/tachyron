@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 import Shell from '@/components/Shell';
 import BenchmarkNotices from '@/app/BenchmarkNotices';
 import BenchmarkWorkspace from '@/app/BenchmarkWorkspace';
@@ -6,6 +8,41 @@ import ApiNotifications from '@/features/diagnostics/ApiNotifications';
 import { useWorkspace } from '@/app/useWorkspace';
 import DatasetImport from '@/features/datasets/components/DatasetImport';
 import DatasetFolderPicker from '@/features/datasets/components/DatasetFolderPicker';
+
+/** Keep guidance specific to benchmarks and offer a return action on long views. */
+function WorkspaceFooter({
+  showMethodology,
+  backToTop,
+}: {
+  readonly showMethodology: boolean;
+  readonly backToTop: () => void;
+}) {
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const update = () => setScrolled(window.scrollY >= 360);
+    window.addEventListener('scroll', update, { passive: true });
+    update();
+    return () => window.removeEventListener('scroll', update);
+  }, []);
+
+  if (!showMethodology && !scrolled) return null;
+  return (
+    <p className="methodology">
+      {showMethodology && (
+        <span>
+          ◉ &nbsp; Single-host process-pool measurements. Independent
+          experiments are never pooled into one scaling curve. Unavailable
+          metrics are not zero.
+        </span>
+      )}
+      {scrolled && (
+        <button type="button" className="back-to-top" onClick={backToTop}>
+          Back to top ↑
+        </button>
+      )}
+    </p>
+  );
+}
 
 /**
  * Compose the dashboard shell, routing state, and workspace feature owners.
@@ -101,16 +138,10 @@ export default function App() {
             </button>
           </output>
         )}
-        <p className="methodology">
-          <span>
-            ◉ &nbsp; Single-host process-pool measurements. Independent
-            experiments are never pooled into one scaling curve. Unavailable
-            metrics are not zero.
-          </span>
-          <button type="button" className="back-to-top" onClick={backToTop}>
-            Back to top ↑
-          </button>
-        </p>
+        <WorkspaceFooter
+          showMethodology={view !== 'api'}
+          backToTop={backToTop}
+        />
       </div>
     </Shell>
   );

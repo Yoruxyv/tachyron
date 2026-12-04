@@ -2,7 +2,6 @@ import { workers, type WorkerCount } from '@/api/contracts';
 import type { OperationMode } from '@/api/operations';
 import Select from '@/components/Select';
 
-import type { OperationalState } from './useOperationMonitor';
 import type { useOperationalExecution } from './useOperationalExecution';
 
 /** Benchmark and operational modes supported by the workspace form. */
@@ -98,51 +97,29 @@ export function ManualWorkers({
   );
 }
 
-const lifecycleLabels: Record<OperationalState, string> = {
-  QUEUED: 'Queued',
-  RUNNING: 'Running',
-  CANCELLING: 'Cancellation requested',
-  COMPLETED: 'Completed',
-  FAILED: 'Failed',
-  CANCELLED: 'Cancelled',
-  UNCONFIRMED: 'Outcome unconfirmed',
-  UNAVAILABLE: 'Snapshot unavailable',
-};
-
 /**
- * Render admission, recovery, or monitored state for the current operation.
+ * Surface submission and reconciliation messages alongside the monitor.
  *
  * @param props - Inputs for this view or operation.
- * @param props.execution - Benchmark request state and actions owned by the job hook.
- * @returns The rendered view for the current inputs.
+ * @param props.execution - Operational admission state and recovery actions.
+ * @returns Admission feedback when operator attention is needed.
  */
 export function OperationStatus({
   execution,
 }: {
   readonly execution: ReturnType<typeof useOperationalExecution>;
 }) {
-  const { sending, uncertain, error, runId, status, clearUncertainty } =
-    execution;
+  const { sending, uncertain, error, clearUncertainty } = execution;
+  if (!sending && !uncertain && !error) return null;
   return (
-    <section className="card stack" aria-labelledby="operation-status-heading">
-      <div className="panel-heading">
-        <div>
-          <h2 id="operation-status-heading">Operational execution</h2>
-          {runId && (
-            <p>
-              {status
-                ? `Last verified · ${lifecycleLabels[status]}`
-                : 'Run accepted · checking status'}
-            </p>
-          )}
-        </div>
-      </div>
+    <div className="card stack">
       {sending && <output>Submitting operation…</output>}
       {uncertain && (
         <div className="notice">
           <p role="alert">
             The server may have accepted this operation. Check the local server
-            before submitting again. If you find its run ID, attach it below.
+            before submitting again. Use Browse retained runs to check for the
+            operation.
           </p>
           <button type="button" onClick={clearUncertainty}>
             Allow a new submission
@@ -154,22 +131,6 @@ export function OperationStatus({
           {error}
         </p>
       )}
-      {runId && (
-        <p>
-          <a
-            href="#live-worker-monitor"
-            onClick={(event) => {
-              event.preventDefault();
-              document.getElementById('live-worker-monitor')?.focus();
-            }}
-          >
-            View run in Live Worker Monitor ↓
-          </a>
-        </p>
-      )}
-      {!sending && !uncertain && !error && !runId && (
-        <p>Choose a dataset and start an operation to see live progress.</p>
-      )}
-    </section>
+    </div>
   );
 }

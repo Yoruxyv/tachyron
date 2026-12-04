@@ -123,13 +123,21 @@ test('starts and automatically attaches a fixed run, recovers on navigation and 
   await expect(monitor(page).getByText('Run ID copied.')).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
   await expect(start).toBeDisabled();
-  await expect(page.getByText('Last verified · Running')).toBeVisible();
   await expect(
     monitor(page).getByText('Live · Running', { exact: true }),
   ).toBeVisible();
   await expect(
     monitor(page).getByRole('list', { name: 'Confirmed worker instances' }),
   ).toBeVisible();
+  await choose(page, 'Execution mode', /^Benchmark$/u);
+  await expect(monitor(page)).toBeHidden();
+  await expect(
+    page.getByRole('button', { name: /Run experiment/u }),
+  ).toBeDisabled();
+  await page.getByText('Active operational run', { exact: true }).click();
+  await expect(monitor(page).getByText(id, { exact: true })).toBeVisible();
+  await choose(page, 'Execution mode', /^Manual$/u);
+  await expect(monitor(page).getByText(id, { exact: true })).toBeVisible();
   await page.screenshot({
     fullPage: true,
     path: testInfo.outputPath('manual-dashboard.png'),
@@ -140,10 +148,6 @@ test('starts and automatically attaches a fixed run, recovers on navigation and 
   await expect(monitor(page).getByText(id, { exact: true })).toBeVisible();
   await page.reload();
   await expect(monitor(page).getByText(id, { exact: true })).toBeVisible();
-  await page
-    .getByRole('link', { name: /View run in Live Worker Monitor/u })
-    .press('Enter');
-  await expect(monitor(page)).toBeFocused();
   const stop = monitor(page).getByRole('button', { name: 'Cancel operation' });
   await stop.click();
   await expect(
@@ -151,7 +155,6 @@ test('starts and automatically attaches a fixed run, recovers on navigation and 
   ).toBeVisible();
   const terminal = await status(request, id);
   expect(terminal.cancel_requested).toBe(true);
-  await expect(page.getByText('Last verified · Cancelled')).toBeVisible();
   expect(terminal.progress.not_started).toBeGreaterThan(0);
   expect(terminal.progress.pending).toBe(0);
   await expect(start).toBeEnabled();
@@ -178,13 +181,15 @@ test('starts an experimental adaptive run and displays fallback separately from 
   request,
 }, testInfo) => {
   await configure(page, 'adaptive', 'browser-test');
-  await expect(page.getByText(/spends time calibrating/u)).toBeVisible();
+  await expect(
+    page.getByText(/Calibration adds work before processing/u),
+  ).toBeVisible();
   await expect(
     page.getByRole('combobox', { name: 'Worker count' }),
   ).toHaveCount(0);
-  await expect(page.getByLabel('Measured repetitions per worker')).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByLabel('Measured repetitions per configuration'),
+  ).toHaveCount(0);
   const { id, request: launch } = await accepted(page, () =>
     page.getByRole('button', { name: 'Start adaptive run' }).click(),
   );
@@ -340,10 +345,10 @@ test('keeps native disclosure keyboard behavior with reduced motion', async ({
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/#experiments');
   const live = monitor(page);
-  const disclosure = live.getByText('Advanced · attach by run ID', {
+  const disclosure = page.getByText('Operational runs', {
     exact: true,
   });
-  const field = live.getByLabel('Operational run ID');
+  const field = live.getByRole('button', { name: 'Browse retained runs' });
   await expect(field).toBeHidden();
   const chevron = () =>
     disclosure.evaluate(

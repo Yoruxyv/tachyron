@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDatasetImport } from '@/features/datasets/hooks/useDatasetImport';
 import { isTerminal, type Dataset } from '@/api/contracts';
 import { useNavigation } from '@/components/useNavigation';
@@ -106,8 +106,9 @@ export function useWorkspace() {
     Math.max(catalog.verifiedAt, history.verifiedAt, execution.verifiedAt),
   );
   const checkHealth = health.check;
+  const initialView = useRef(view);
   useEffect(() => {
-    void checkHealth();
+    if (initialView.current !== 'api') void checkHealth();
   }, [checkHealth]);
   const [selected, setSelected] = useState<number>(4);
   const [datasetId, setDatasetId] = useState('');

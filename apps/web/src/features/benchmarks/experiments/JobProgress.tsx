@@ -1,12 +1,13 @@
 import { isTerminal, type Job } from '@/api/contracts';
 
-import { timestamp } from '@/lib/format';
+import { datasetLabel, timestamp } from '@/lib/format';
 
 /**
  * Render current benchmark progress and cancellation controls from job state.
  *
  * @param props - Inputs for this view or operation.
  * @param props.job - Verified benchmark job, when the caller has one.
+ * @param props.nameDataset - Resolves the display label for the benchmark dataset.
  * @param props.busy - Whether the owning feature is currently performing an action.
  * @param props.cancel - Action that requests cancellation through the owning feature.
  * @param props.verified - Whether the evidence came from a successful validated response.
@@ -18,6 +19,7 @@ import { timestamp } from '@/lib/format';
  */
 export default function JobProgress({
   job,
+  nameDataset = datasetLabel,
   busy,
   cancel,
   verified = true,
@@ -27,6 +29,7 @@ export default function JobProgress({
   retryStatus,
 }: {
   readonly job: Job | null;
+  readonly nameDataset?: (id: string) => string;
   readonly busy: boolean;
   readonly cancel: () => Promise<void>;
   readonly verified?: boolean;
@@ -51,6 +54,9 @@ export default function JobProgress({
       <div className="panel-heading">
         <div>
           <h2 id="job-progress-title">Job execution</h2>
+          <p title={job.request.dataset_id}>
+            {nameDataset(job.request.dataset_id)} · {job.input_count} images
+          </p>
           <p className="mono">{job.id}</p>
         </div>
         <span className={`state ${verified ? job.state.toLowerCase() : ''}`}>
@@ -87,8 +93,7 @@ export default function JobProgress({
         </div>
       </dl>
       <p className="fine-print">
-        Image attempts include warm-ups and repeated images. Individual worker
-        progress and live CPU usage are unavailable.
+        Image attempts include warm-ups and repeated images.
       </p>
       {failed && (
         <p role="alert" className="error">
@@ -142,8 +147,7 @@ function InactiveExperiment({
   readonly error: string;
   readonly retryStatus: (() => void) | undefined;
 }) {
-  let message =
-    'Configure a dataset and start a real benchmark. Progress is reported at batch boundaries.';
+  let message = 'Start a benchmark to see progress at batch boundaries.';
   if (pending)
     message =
       'Submission acceptance is unconfirmed. Retry the same submission from the form to recover it safely.';
@@ -166,19 +170,7 @@ function InactiveExperiment({
         </span>
       </div>
       <JobRequestError error={error} retryStatus={retryStatus} />
-      <div className="job-idle">
-        <h2>
-          {recovering || pending ? 'Verification needed' : 'Ready to measure'}
-        </h2>
-        <p>{message}</p>
-      </div>
-      <div className="worker-activity">
-        <h2>Worker Activity</h2>
-        <p className="fine-print">
-          Benchmarks run locally. Individual worker progress and live CPU usage
-          are unavailable.
-        </p>
-      </div>
+      <p className="fine-print">{message}</p>
     </section>
   );
 }

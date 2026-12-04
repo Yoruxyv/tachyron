@@ -34,9 +34,16 @@ const metricOptions = chartDefinitions.map(({ id, title }) => ({
  *
  * @param props - Inputs for this view or operation.
  * @param props.detail - Retained detail for the selected benchmark, when available.
+ * @param props.datasetName - Readable label for the dataset used in the run.
  * @returns The rendered view for the current inputs.
  */
-function EvidenceHeader({ detail }: { readonly detail: HistoryDetail }) {
+function EvidenceHeader({
+  detail,
+  datasetName,
+}: {
+  readonly detail: HistoryDetail;
+  readonly datasetName: string;
+}) {
   const { job, result } = detail;
   const environment = result?.experiment.context.environment;
   const poolSource = job.request.worker_counts
@@ -52,7 +59,7 @@ function EvidenceHeader({ detail }: { readonly detail: HistoryDetail }) {
     >
       <div className="panel-heading">
         <div>
-          <h2 id="worker-evidence-heading">{job.request.dataset_id}</h2>
+          <h2 id="worker-evidence-heading">{datasetName}</h2>
           <p>
             {job.input_count} images · Resize + Grayscale · {job.request.width}{' '}
             × {job.request.height} px
@@ -61,6 +68,10 @@ function EvidenceHeader({ detail }: { readonly detail: HistoryDetail }) {
         <span className="badge">{source}</span>
       </div>
       <dl className="worker-evidence">
+        <div>
+          <dt>Dataset ID</dt>
+          <dd className="mono">{job.request.dataset_id}</dd>
+        </div>
         <div>
           <dt>Saved job</dt>
           <dd className="mono">{job.id}</dd>
@@ -232,6 +243,7 @@ function FullComparison({
  * @param props - Inputs for this view or operation.
  * @param props.id - Stable identifier of the selected or retained entity.
  * @param props.history - Retained benchmark history state and its navigation actions.
+ * @param props.nameDataset - Resolves the display label for a retained dataset.
  * @param props.selected - Current selection held by the owning feature.
  * @param props.select - Callback that selects a retained record or configuration for inspection.
  * @returns The rendered view for the current inputs.
@@ -239,11 +251,13 @@ function FullComparison({
 export default function AllWorkerResults({
   id,
   history,
+  nameDataset,
   selected,
   select,
 }: {
   readonly id: string | null;
   readonly history: ReturnType<typeof useHistory>;
+  readonly nameDataset: (id: string) => string;
   readonly selected: number;
   readonly select: (count: number) => void;
 }) {
@@ -274,12 +288,15 @@ export default function AllWorkerResults({
       )}
       {detail && !history.detailError && (
         <>
-          <EvidenceHeader detail={detail} />
+          <EvidenceHeader
+            detail={detail}
+            datasetName={nameDataset(detail.job.request.dataset_id)}
+          />
           <OutputVerification detail={detail} />
           {detail.job.request.tiny && (
             <p className="notice">
-              Tiny functional test. Timings verify functionality and are not
-              representative performance evidence.
+              Quick test. Use these results to check functionality. Timings are
+              unsuitable for performance comparisons.
             </p>
           )}
           {detail.job.state !== 'COMPLETED' && (

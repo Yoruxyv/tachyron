@@ -11,14 +11,17 @@ import { metric, timestamp } from '@/lib/format';
  *
  * @param props - Inputs for this view or operation.
  * @param props.detail - Retained detail for the selected benchmark, when available.
+ * @param props.datasetName - Catalog name for the selected dataset, when available.
  * @param props.selected - Current selection held by the owning feature.
  * @returns The rendered view for the current inputs.
  */
 export default function HistoryInspector({
   detail,
+  datasetName,
   selected: preferred,
 }: {
   readonly detail: HistoryDetail | null;
+  readonly datasetName: string | undefined;
   readonly selected: number;
 }) {
   const counts = measuredCounts(detail?.result?.summaries ?? []);
@@ -50,8 +53,17 @@ export default function HistoryInspector({
             full scaling evidence below
           </p>
           <dl className="inspector-metrics">
+            <div className="inspector-dataset">
+              <dt>Dataset</dt>
+              <dd>
+                {datasetName &&
+                  datasetName !== detail.job.request.dataset_id && (
+                    <strong>{datasetName}</strong>
+                  )}
+                <code>{detail.job.request.dataset_id}</code>
+              </dd>
+            </div>
             {[
-              ['Dataset', detail.job.request.dataset_id],
               ['Accepted', timestamp(detail.job.created_at)],
               ['Operation', 'Resize + Grayscale'],
               [
@@ -75,7 +87,7 @@ export default function HistoryInspector({
           </dl>
           {detail.job.request.tiny && (
             <p className="fine-print">
-              Tiny functional test; not performance evidence.
+              Quick test · timings unsuitable for performance comparisons.
             </p>
           )}
           <a

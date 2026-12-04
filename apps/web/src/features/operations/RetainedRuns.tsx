@@ -9,16 +9,19 @@ type Run = Awaited<ReturnType<typeof getRetainedOperations>>[number];
 export default function RetainedRuns({
   current,
   onAttach,
+  onDetach,
   describe,
 }: {
   readonly current: string | null;
   readonly onAttach: (id: string) => void;
+  readonly onDetach: () => void;
   readonly describe: (run: Run) => string;
 }) {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const browseButton = useRef<HTMLButtonElement>(null);
   useEffect(() => () => request.current?.abort(), []);
 
   /** Refresh the in-memory list without polling or reading execution receipts. */
@@ -44,10 +47,27 @@ export default function RetainedRuns({
 
   return (
     <div className="stack monitor-retained">
-      <div className="monitor-attach-actions">
-        <button type="button" onClick={() => void load()} disabled={loading}>
+      <div className="monitor-retained-actions">
+        <button
+          ref={browseButton}
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+        >
           {runs === null ? 'Browse retained runs' : 'Refresh retained runs'}
         </button>
+        {current && (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              browseButton.current?.focus();
+              onDetach();
+            }}
+          >
+            Detach
+          </button>
+        )}
         {loading && <output>Loading retained runs…</output>}
       </div>
       {failed && <output>Could not load retained runs. Try again.</output>}

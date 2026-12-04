@@ -10,6 +10,7 @@ import type { useHistory } from './hooks/useHistory';
 interface Props {
   readonly history: ReturnType<typeof useHistory>;
   readonly selected: number;
+  readonly nameDataset: (id: string) => string;
   readonly select: (workers: number) => void;
   readonly children: ReactNode;
   readonly historyView?: boolean;
@@ -21,6 +22,7 @@ interface Props {
  * @param props - Inputs for this view or operation.
  * @param props.history - Retained benchmark history state and its navigation actions.
  * @param props.selected - Current selection held by the owning feature.
+ * @param props.nameDataset - Resolves the display label for a retained dataset.
  * @param props.select - Callback that selects a retained record or configuration for inspection.
  * @param props.children - Content to render inside this view or boundary.
  * @param props.historyView - Whether the active navigation destination is History.
@@ -29,41 +31,47 @@ interface Props {
 export default function Comparison({
   history,
   selected,
+  nameDataset,
   select,
   children,
   historyView = false,
 }: Props) {
+  const datasetName = history.detail
+    ? nameDataset(history.detail.job.request.dataset_id)
+    : undefined;
   return (
     <>
-      <div className="history-toolbar">
-        <div className="form-field">
-          <label htmlFor="saved-comparison">Saved comparison</label>
-          <Select
-            id="saved-comparison"
-            label="Saved comparison"
-            value={history.selectedId}
-            placeholder="Choose an experiment"
-            disabled={history.items.length === 0}
-            onChange={history.select}
-            options={history.items.map(({ job }) => ({
-              value: job.id,
-              label:
-                job.request.dataset_id +
-                ' · ' +
-                job.id.slice(0, 8) +
-                ' · ' +
-                job.state,
-            }))}
-          />
+      {!historyView && (
+        <div className="history-toolbar">
+          <div className="form-field">
+            <label htmlFor="saved-comparison">Saved comparison</label>
+            <Select
+              id="saved-comparison"
+              label="Saved comparison"
+              value={history.selectedId}
+              placeholder="Choose an experiment"
+              disabled={history.items.length === 0}
+              onChange={history.select}
+              options={history.items.map(({ job }) => ({
+                value: job.id,
+                label:
+                  nameDataset(job.request.dataset_id) +
+                  ' · ' +
+                  job.id.slice(0, 8) +
+                  ' · ' +
+                  job.state,
+              }))}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={history.reload}
+            disabled={history.loading}
+          >
+            Refresh history
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={history.reload}
-          disabled={history.loading}
-        >
-          Refresh history
-        </button>
-      </div>
+      )}
       {history.error && !historyView && (
         <p className="request-error">
           {history.error}{' '}
@@ -86,10 +94,19 @@ export default function Comparison({
       {historyView ? (
         <div className="history-screen">
           {children}
-          <HistoryInspector detail={history.detail} selected={selected} />
+          <HistoryInspector
+            detail={history.detail}
+            datasetName={datasetName}
+            selected={selected}
+          />
         </div>
       ) : null}
-      <Results detail={history.detail} selected={selected} select={select} />
+      <Results
+        detail={history.detail}
+        datasetName={datasetName}
+        selected={selected}
+        select={select}
+      />
       {!historyView && history.detail && (
         <a
           href={`/api/benchmarks/${encodeURIComponent(history.detail.job.id)}`}

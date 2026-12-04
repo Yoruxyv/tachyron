@@ -15,6 +15,23 @@ import {
   runId,
 } from './operation-fixtures';
 
+const retainedRuns = [
+  {
+    run_id: runId,
+    mode: 'adaptive',
+    state: 'RUNNING',
+    dataset_id: 'browser-test',
+    admitted_at: '2026-01-01T00:00:00Z',
+  },
+  {
+    run_id: otherRunId,
+    mode: 'adaptive',
+    state: 'UNCONFIRMED',
+    dataset_id: 'second-dataset',
+    admitted_at: '2026-01-01T00:01:00Z',
+  },
+] as const;
+
 describe('live worker monitor presentation', () => {
   it('attaches to a retained run without an ID and explains when its snapshot has expired', async () => {
     const user = userEvent.setup();
@@ -120,7 +137,9 @@ describe('live worker monitor presentation', () => {
       api.parseOperation(operation(), runId, null),
     );
     render(<LiveWorkerMonitor acceptedRunId={runId} />);
-    expect(screen.getByLabelText('Operational run ID')).not.toBeVisible();
+    expect(
+      screen.queryByLabelText('Operational run ID'),
+    ).not.toBeInTheDocument();
     const button = screen.getByRole('button', { name: 'Copy run ID' });
     await user.click(button);
     expect(copy).toHaveBeenCalledWith(runId);
@@ -186,17 +205,17 @@ describe('live worker monitor presentation', () => {
         after === null ? snapshot : { ...snapshot, events: [] },
       );
     const user = userEvent.setup();
+    vi.spyOn(api, 'getRetainedOperations').mockResolvedValue([...retainedRuns]);
     render(<LiveWorkerMonitor />);
     expect(get).not.toHaveBeenCalled();
     await user.click(
-      screen.getByText('Advanced · attach by run ID', { exact: true }),
+      screen.getByRole('button', { name: 'Browse retained runs' }),
     );
-    const input = screen.getByLabelText('Operational run ID');
-    await user.type(input, 'invalid{Enter}');
-    expect(screen.getByRole('alert')).toHaveTextContent('UUID');
+    await user.click(
+      await screen.findByRole('combobox', { name: 'Retained operational run' }),
+    );
     expect(get).not.toHaveBeenCalled();
-    await user.clear(input);
-    await user.type(input, `${runId.toUpperCase()}{Enter}`);
+    await user.click(screen.getByRole('option', { name: /browser-test/ }));
     const pool = await screen.findByRole('region', { name: 'Worker pool' });
     expect(pool).toHaveTextContent('1 confirmed · 2 requested');
     expect(pool).toHaveTextContent('PID 12 Ready');
@@ -312,17 +331,25 @@ describe('live worker monitor presentation', () => {
           return Promise.resolve(api.parseOperation(body, runId, after));
         });
       const user = userEvent.setup();
+      vi.spyOn(api, 'getRetainedOperations').mockResolvedValue([
+        ...retainedRuns,
+      ]);
       render(<LiveWorkerMonitor />);
       await user.click(
-        screen.getByText('Advanced · attach by run ID', { exact: true }),
+        screen.getByRole('button', { name: 'Browse retained runs' }),
       );
-      const input = screen.getByLabelText('Operational run ID');
-      await user.type(input, `${runId}{Enter}`);
-      await screen.findByText(/browser-test/);
+      const picker = await screen.findByRole('combobox', {
+        name: 'Retained operational run',
+      });
+      await user.click(picker);
+      await user.click(screen.getByRole('option', { name: /browser-test/ }));
+      await screen.findByText(runId);
       const oldSignal = get.mock.calls[0]?.[2];
-      await user.clear(input);
-      await user.type(input, `${otherRunId}{Enter}`);
-      expect(await screen.findByText(/outcome unconfirmed/i)).toBeVisible();
+      await user.click(picker);
+      await user.click(screen.getByRole('option', { name: /second-dataset/ }));
+      expect(
+        await screen.findByText('Terminal snapshot · Outcome unconfirmed'),
+      ).toBeVisible();
       expect(oldSignal?.aborted).toBe(true);
       expect(get).toHaveBeenLastCalledWith(
         otherRunId,
@@ -340,7 +367,9 @@ describe('live worker monitor presentation', () => {
       expect(screen.getByRole('progressbar')).toHaveAttribute('value', '2');
       await user.click(screen.getByRole('button', { name: 'Detach' }));
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
-      expect(input).toHaveFocus();
+      expect(
+        screen.getByRole('button', { name: 'Refresh retained runs' }),
+      ).toHaveFocus();
     },
   );
 });

@@ -30,6 +30,7 @@ export interface EndpointResult {
   readonly status: number | null;
   readonly headersMs: number | null;
   readonly detail: string;
+  readonly verified: boolean;
 }
 
 /** Measure the time until response headers, then verify the endpoint payload. */
@@ -50,6 +51,7 @@ export async function diagnoseEndpoint(
     return {
       status: null,
       headersMs: null,
+      verified: false,
       detail: deadline.aborted
         ? 'Timed out waiting for headers'
         : 'No HTTP response',
@@ -60,13 +62,15 @@ export async function diagnoseEndpoint(
     status: response.status,
     headersMs: performance.now() - started,
   };
-  if (!response.ok) return { ...observed, detail: 'Request rejected' };
+  if (!response.ok)
+    return { ...observed, detail: 'Request rejected', verified: false };
   try {
     const body: unknown = await response.json();
-    return { ...observed, detail: endpoint.inspect(body) };
+    return { ...observed, detail: endpoint.inspect(body), verified: true };
   } catch {
     return {
       ...observed,
+      verified: false,
       detail: deadline.aborted
         ? 'Timed out reading response'
         : 'Invalid response body',

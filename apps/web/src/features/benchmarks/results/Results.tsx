@@ -12,7 +12,7 @@ import {
   measuredCounts,
 } from './chartData';
 import ChartPanel from './ChartPanel';
-import { metric, timestamp } from '@/lib/format';
+import { datasetLabel, metric, timestamp } from '@/lib/format';
 import WorkerSelector from './WorkerSelector';
 import ResultsTable from './ResultsTable';
 import OutputVerification from './OutputVerification';
@@ -24,6 +24,7 @@ interface Props {
   readonly selected: number;
   readonly select: (count: number) => void;
   readonly overview?: boolean;
+  readonly datasetName?: string | undefined;
 }
 
 /**
@@ -122,6 +123,7 @@ export function Kpis({
  * @param props.selected - Current selection held by the owning feature.
  * @param props.select - Callback that selects a retained record or configuration for inspection.
  * @param props.overview - Whether the results are rendered in the overview layout.
+ * @param props.datasetName - Readable dataset label for the retained run.
  * @returns The rendered view for the current inputs.
  */
 export default function Results({
@@ -129,6 +131,7 @@ export default function Results({
   selected: preferred,
   select,
   overview = false,
+  datasetName,
 }: Props) {
   const valid =
     detail?.job.state === 'COMPLETED' &&
@@ -150,6 +153,7 @@ export default function Results({
     <section className="card results-table">
       <h2>Measured results</h2>
       <p id="comparison-table-note" className="fine-print">
+        Saved comparisons show only the configurations measured in that run.
         Warm-ups excluded. Mean ± sample standard deviation (ddof = 1);
         unavailable observations stay unavailable. Ideal speedup is theoretical.
         {sequentialBaseline &&
@@ -166,7 +170,10 @@ export default function Results({
         {environment?.logical_cpus ?? 'Unknown'} logical CPUs ·{' '}
         {environment?.os_name} · Python {environment?.python_version}
       </p>
-      <p className="fine-print mono">Context {detail.result?.context_id}</p>
+      <p className="fine-print evidence-identifiers">
+        Dataset ID <code>{detail.job.request.dataset_id}</code> · Context{' '}
+        <code>{detail.result?.context_id}</code>
+      </p>
     </section>
   ) : null;
   return (
@@ -176,7 +183,7 @@ export default function Results({
           <div>
             <p className="eyebrow">
               {detail
-                ? `${detail.job.request.dataset_id} · ${detail.job.input_count} images`
+                ? `${datasetName ?? datasetLabel(detail.job.request.dataset_id)} · ${detail.job.input_count} images`
                 : 'Measured scaling'}
             </p>
             <p className="fine-print">
@@ -194,8 +201,8 @@ export default function Results({
       )}
       {detail?.job.request.tiny && (
         <p className="notice">
-          Tiny functional test. These timings verify functionality and are not
-          representative performance evidence.
+          Quick test. Use these results to check functionality. Timings are
+          unsuitable for performance comparisons.
         </p>
       )}
       {!overview && measurementTable}

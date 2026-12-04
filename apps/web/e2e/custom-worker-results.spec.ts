@@ -25,14 +25,18 @@ test('runs a custom comparison and opens its saved worker evidence', async ({
   );
   await page.getByLabel('Width (px)').fill('16');
   await page.getByLabel('Height (px)').fill('12');
-  await page.getByLabel('Tiny functional test', { exact: false }).check();
-  await page.getByLabel('Measured repetitions per worker').fill('1');
+  await page.getByLabel('Quick test').check();
+  await page.getByLabel('Measured repetitions per configuration').fill('1');
+  await page.getByText('Custom', { exact: true }).click();
   const counts = page.getByRole('textbox', { name: 'Custom worker counts' });
   await counts.fill('1, 1');
   await page.getByRole('button', { name: /Run experiment/ }).click();
   await expect(
     page.getByText(/Enter up to 10 distinct worker counts/),
   ).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Run plan' })).toContainText(
+    'Check worker counts',
+  );
   await counts.fill([...workerCounts].reverse().join(', '));
 
   const acceptedPromise = page.waitForResponse(

@@ -7,6 +7,52 @@ import {
   inspectLayout,
 } from './layout';
 
+test('aligns desktop controls and serves the sidebar mark as the favicon', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 981, height: 900 });
+  await page.goto('/#experiments');
+  const configuration = page.getByRole('region', {
+    name: 'Experiment Configuration',
+  });
+  const dimensions = configuration.getByRole('group', {
+    name: 'Output dimensions',
+  });
+  const operation = configuration.getByRole('combobox', {
+    name: 'Processing operation',
+  });
+  const controls = [
+    configuration.getByRole('combobox', { name: 'Execution mode' }),
+    configuration.getByRole('combobox', { name: 'Dataset', exact: true }),
+    dimensions.getByLabel('Width (px)'),
+    dimensions.getByLabel('Height (px)'),
+    operation,
+  ];
+  const boxes = await Promise.all(
+    controls.map((control) => control.boundingBox()),
+  );
+  const reference = boxes[0];
+  if (!reference) throw new Error('The execution mode control is missing.');
+  for (const box of boxes) {
+    expect(box?.y).toBeCloseTo(reference.y);
+    expect(box?.height).toBeCloseTo(reference.height);
+  }
+  expect(
+    await operation
+      .locator('.select-value')
+      .evaluate((label) => label.scrollWidth <= label.clientWidth),
+  ).toBe(true);
+  await operation.click();
+  await expect(page.getByRole('option')).toHaveText(['Resize + Grayscale']);
+  await page.keyboard.press('Escape');
+  const favicon = await page.locator('link[rel="icon"]').getAttribute('href');
+  if (!favicon) throw new Error('The favicon link is missing its asset URL.');
+  await expect(page.locator('.brand-emblem')).toHaveAttribute('src', favicon);
+  const iconResponse = await page.request.get(favicon);
+  expect(iconResponse.ok()).toBe(true);
+  expect(iconResponse.headers()['content-type']).toContain('image/svg+xml');
+});
+
 test('runs the real tiny 1/2/4/8-worker comparison and restores saved evidence', async ({
   page,
 }, testInfo) => {
@@ -16,10 +62,65 @@ test('runs the real tiny 1/2/4/8-worker comparison and restores saved evidence',
     'value',
     'browser-test',
   );
+  const configuration = page.getByRole('region', {
+    name: 'Experiment Configuration',
+  });
+  await expect(
+    configuration.getByRole('combobox', { name: 'Processing operation' }),
+  ).toHaveJSProperty('value', 'resize-grayscale-v1');
+  const plan = configuration.getByRole('region', { name: 'Run plan' });
+  await expect(plan.locator('dd')).toHaveText([
+    '8',
+    '256 × 256 px',
+    '1W · 2W · 4W · 8W',
+    '20',
+    '4',
+  ]);
+  const defaultPreset = page.getByRole('radio', { name: '1 / 2 / 4 / 8' });
+  await expect(defaultPreset).toBeChecked();
+  await defaultPreset.press('ArrowRight');
+  await expect(
+    page.getByRole('radio', { name: '1 / 2', exact: true }),
+  ).toBeChecked();
+  await expect(plan.locator('dd')).toHaveText([
+    '8',
+    '256 × 256 px',
+    '1W · 2W',
+    '10',
+    '2',
+  ]);
+  await page.getByText('Custom', { exact: true }).click();
+  await expect(
+    page.getByRole('textbox', { name: 'Custom worker counts' }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/up to 10 distinct counts from 1 to 16/u),
+  ).toBeVisible();
+  await page.getByText('1 / 2 / 4 / 8', { exact: true }).click();
+  await expect(defaultPreset).toBeChecked();
+  await expect(page.getByLabel('Width (px)')).toBeVisible();
+  await expect(
+    page.getByRole('checkbox', { name: /Compare with sequential execution/u }),
+  ).toHaveAccessibleDescription(/A one-worker pool starts a separate process/u);
   await page.getByLabel('Width (px)').fill('4');
   await page.getByLabel('Height (px)').fill('3');
-  await page.getByLabel('Tiny functional test', { exact: false }).check();
-  await page.getByLabel('Measured repetitions per worker').fill('1');
+  const quick = page.getByRole('checkbox', { name: 'Quick test' });
+  await expect(quick).not.toBeChecked();
+  await expect(
+    page.getByLabel('Measured repetitions per configuration'),
+  ).toHaveAttribute('min', '5');
+  await quick.check();
+  await expect(
+    page.getByLabel('Measured repetitions per configuration'),
+  ).toHaveAttribute('min', '1');
+  await page.getByLabel('Measured repetitions per configuration').fill('1');
+  await expect(plan.locator('dd')).toHaveText([
+    '8',
+    '4 × 3 px',
+    '1W · 2W · 4W · 8W',
+    '4',
+    '4',
+  ]);
   await page.getByRole('button', { name: /Run experiment/ }).click();
   await expect(page.getByRole('progressbar')).toBeVisible();
   await expect(page.getByText('COMPLETED', { exact: true })).toBeVisible({
@@ -31,9 +132,7 @@ test('runs the real tiny 1/2/4/8-worker comparison and restores saved evidence',
   await expect(
     page.getByText('CPU (% of 1 core)', { exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByText(/Tiny functional test\. These timings/),
-  ).toBeVisible();
+  await expect(page.getByText(/Quick test\. Use these results/)).toBeVisible();
   await page.getByRole('link', { name: /View all worker results/ }).click();
   await expect(
     page.getByRole('heading', { name: 'All worker results', level: 1 }),
@@ -100,6 +199,15 @@ test('runs the real tiny 1/2/4/8-worker comparison and restores saved evidence',
   await expect(
     page.getByRole('button', { name: /browser-test/ }).first(),
   ).toBeVisible();
+  const history = page.getByRole('region', { name: 'Recorded experiments' });
+  const search = history.getByPlaceholder('Search dataset name or run ID');
+  await search.fill('OWSER-TE');
+  await expect(
+    history.getByRole('button', { name: /browser-test/ }).first(),
+  ).toBeVisible();
+  await search.fill('no-such-dataset');
+  await expect(history.getByText(/No runs match/)).toBeVisible();
+  await search.clear();
   await page.screenshot({
     path: testInfo.outputPath('real-tiny-mobile-history.png'),
     fullPage: true,
@@ -113,7 +221,9 @@ test('reports real read-only endpoint status from API Diagnostics', async ({
   await expect(
     page.getByRole('heading', { name: 'API Diagnostics' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Check endpoints' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Refresh diagnostics' }),
+  ).toBeVisible();
   const table = page.getByRole('table', {
     name: 'Local HTTP endpoint diagnostics',
   });

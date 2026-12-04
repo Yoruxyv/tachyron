@@ -12,14 +12,15 @@ test('compares direct sequential and process-pool execution with verified output
     'value',
     'browser-test',
   );
-  await page.getByLabel('Custom worker counts').fill('1, 2');
+  await page.getByText('1 / 2', { exact: true }).click();
   await page.getByLabel('Width (px)').fill('16');
   await page.getByLabel('Height (px)').fill('12');
-  await page.getByLabel('Tiny functional test', { exact: false }).check();
-  await page.getByLabel('Measured repetitions per worker').fill('1');
-  await page
-    .getByLabel('Compare with sequential execution and verify outputs')
-    .check();
+  await page.getByLabel('Quick test').check();
+  await page.getByLabel('Measured repetitions per configuration').fill('1');
+  await page.getByLabel('Compare with sequential execution').check();
+  await expect(
+    page.getByRole('region', { name: 'Run plan' }).locator('dd'),
+  ).toHaveText(['8', '16 × 12 px', 'Sequential · 1W · 2W', '3', '3']);
 
   const responsePromise = page.waitForResponse(
     (response) =>
