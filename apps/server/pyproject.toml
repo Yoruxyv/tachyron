@@ -28,12 +28,16 @@ tachyron-execute = "tachyron.execution.cli:main"
 
 [project.optional-dependencies]
 api = ["fastapi>=0.115,<1", "pydantic>=2.10,<3", "uvicorn>=0.34,<1", "python-multipart==0.0.32"]
+remote = ["grpcio==1.86.0", "protobuf==7.35.1"]
 dev = [
-    "tachyron[api]",
+    "tachyron[api,remote]",
+    "cryptography>=46,<50",
     "pyright>=1.1.400,<2",
     "pytest>=8,<10",
     "ruff>=0.16.3,<0.17",
     "httpx2>=2.16,<3",
+    "types-grpcio>=1.85,<2",
+    "types-protobuf>=7.35.1,<8",
     "types-psutil>=7,<8",
 ]
 

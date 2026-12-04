@@ -1,5 +1,8 @@
 # Tachyron architecture
 
+The optional [remote worker transport](remote-workers.md) runs as a separate,
+explicitly enabled one-batch listener on its supported Linux runtime.
+
 Tachyron is a single-host tool for processing local image datasets and measuring
 the effect of process-worker counts. The CLI and loopback API use the same Python
 processing code. The dashboard submits work and presents server evidence. Its

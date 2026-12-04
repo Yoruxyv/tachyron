@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Hans Valerie
+syntax = "proto3";
+
+package tachyron.worker.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/wrappers.proto";
+
+// Control fields and transfer metadata are specified in docs/remote-workers.md.
+service WorkerTransport {
+  rpc Register(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc Pull(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc Heartbeat(google.protobuf.Struct) returns (google.protobuf.Struct);
+  rpc Download(google.protobuf.Struct) returns (stream google.protobuf.BytesValue);
+  rpc Upload(stream google.protobuf.BytesValue) returns (google.protobuf.Struct);
+  rpc Fail(google.protobuf.Struct) returns (google.protobuf.Struct);
+}
