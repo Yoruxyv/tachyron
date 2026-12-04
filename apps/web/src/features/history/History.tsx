@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { workers, type HistoryItem } from '@/api/contracts';
 import Select from '@/components/Select';
@@ -55,6 +55,7 @@ export default function History({
 }: Props) {
   const [search, setSearch] = useState('');
   const [state, setState] = useState('all');
+  const heading = useId();
   const query = search.trim().toLowerCase();
   const filtered = items.filter(({ job }) => {
     const id = job.request.dataset_id;
@@ -73,11 +74,12 @@ export default function History({
   return (
     <section
       className={`card history-card${compact ? ' compact' : ''}`}
-      aria-labelledby="history-heading"
+      aria-labelledby={heading}
+      data-tour-target="history"
     >
       <div className="panel-heading">
         <div>
-          <h2 id="history-heading">
+          <h2 id={heading}>
             {compact ? 'Recent experiments' : 'Recorded experiments'}
           </h2>
           <p>

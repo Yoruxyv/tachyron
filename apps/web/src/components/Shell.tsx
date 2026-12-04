@@ -18,6 +18,7 @@ interface Props {
   readonly selectDataset: (id: string) => void;
   readonly configurationLocked: boolean;
   readonly workspaceStatus: ReactNode;
+  readonly openQuickStart: () => void;
 }
 /**
  * Render the shared dashboard frame and accessible navigation controls.
@@ -33,6 +34,7 @@ interface Props {
  * @param props.selectDataset - Callback that changes the selected registered dataset.
  * @param props.configurationLocked - Whether outstanding work prevents editing workload configuration.
  * @param props.workspaceStatus - Current workspace notifications or resource availability.
+ * @param props.openQuickStart - Reopens the guided dashboard walkthrough.
  * @returns The rendered view for the current inputs.
  */
 export default function Shell({
@@ -46,6 +48,7 @@ export default function Shell({
   selectDataset,
   configurationLocked,
   workspaceStatus,
+  openQuickStart,
 }: Props) {
   const main = useRef<HTMLElement>(null);
   const screen = workerResults ? 'worker-results' : view;
@@ -147,6 +150,14 @@ export default function Shell({
             </a>
           ))}
         </nav>
+        <button
+          type="button"
+          className="sidebar-quick-start"
+          onClick={openQuickStart}
+        >
+          <Icon name="quickStart" />
+          Quick Start
+        </button>
         {workspaceStatus}
       </aside>
       <div className="main-wrapper">

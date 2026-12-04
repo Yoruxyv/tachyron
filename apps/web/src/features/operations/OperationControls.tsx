@@ -41,7 +41,7 @@ export function ModeField({
   readonly select: (mode: ExecutionMode) => void;
 }) {
   return (
-    <div className="form-field">
+    <div className="form-field" data-tour-target="mode">
       <label htmlFor={id}>Execution mode</label>
       <Select
         id={id}

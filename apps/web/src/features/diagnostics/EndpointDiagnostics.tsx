@@ -50,6 +50,7 @@ export default function EndpointDiagnostics({
   return (
     <section
       className="card stack endpoint-diagnostics"
+      data-tour-target="api"
       aria-labelledby="endpoint-diagnostics-heading"
     >
       <div className="api-connection">

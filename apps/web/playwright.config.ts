@@ -8,6 +8,18 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: 'http://127.0.0.1:4174',
+    // Workflow specs exercise returning users. The Quick Start spec starts fresh.
+    storageState: {
+      cookies: [],
+      origins: [
+        {
+          origin: 'http://127.0.0.1:4174',
+          localStorage: [
+            { name: 'tachyron.quick-start.v1', value: 'dismissed' },
+          ],
+        },
+      ],
+    },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

@@ -1,4 +1,5 @@
 const paths = {
+  quickStart: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM10 8l6 4-6 4Z',
   overview: 'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',
   experiments: 'M4 4h16v16H4ZM8 9h8M8 14h5',
   compare: 'M4 20V10m5 10V4m6 16v-7m5 7V7',

@@ -47,6 +47,7 @@ interface Props {
   readonly overview?: boolean;
   readonly sequentialBaseline?: boolean;
   readonly resultsHref?: string | undefined;
+  readonly tableNote?: string;
 }
 /**
  * Own one Chart.js instance; destroy it before replacing its data or selection.
@@ -59,6 +60,7 @@ interface Props {
  * @param props.full - Whether the current view shows all retained comparison evidence.
  * @param props.sequentialBaseline - Whether direct sequential execution is the reported baseline.
  * @param props.resultsHref - Link to the retained result or worker drilldown.
+ * @param props.tableNote - ID of the explanatory note for this chart's data table.
  * @returns The rendered view for the current inputs.
  */
 export function MetricChart({
@@ -70,6 +72,7 @@ export function MetricChart({
   full = false,
   sequentialBaseline = false,
   resultsHref,
+  tableNote = 'comparison-table-note',
 }: Props & { readonly kind: ChartMetric; readonly full?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const definition = chartDefinitions.find((item) => item.id === kind);
@@ -281,7 +284,7 @@ export function MetricChart({
           ref={canvas}
           aria-hidden="true"
           aria-label={`${definition.title} by worker count`}
-          aria-describedby="comparison-table-note"
+          aria-describedby={tableNote}
         >
           See the measured results table for values and availability.
         </canvas>

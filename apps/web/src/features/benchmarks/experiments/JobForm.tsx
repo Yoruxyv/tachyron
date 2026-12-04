@@ -535,7 +535,7 @@ export default function JobForm({
   return (
     <section
       className={`card quick-card${compact ? ' compact' : ''}`}
-      id="experiment-configuration"
+      id={compact ? undefined : 'experiment-configuration'}
       tabIndex={-1}
       aria-labelledby={`${id}-title`}
     >
@@ -594,10 +594,15 @@ export default function JobForm({
                     }}
                   />
                 )}
-                <fieldset disabled={fieldsDisabled}>{datasetField}</fieldset>
+                <fieldset data-tour-target="dataset" disabled={fieldsDisabled}>
+                  {datasetField}
+                </fieldset>
               </div>
             </section>
-            <section aria-labelledby={`${id}-processing`}>
+            <section
+              data-tour-target="processing"
+              aria-labelledby={`${id}-processing`}
+            >
               <header className="configuration-heading">
                 <h3 id={`${id}-processing`}>Processing</h3>
                 {mode !== 'reuse' && (
@@ -616,7 +621,7 @@ export default function JobForm({
                   className="benchmark-options"
                   disabled={fieldsDisabled}
                 >
-                  <fieldset className="worker-plan">
+                  <fieldset className="worker-plan" data-tour-target="workers">
                     <legend>Worker counts</legend>
                     <div className="worker-presets">
                       {[
@@ -696,6 +701,7 @@ export default function JobForm({
           <section
             className="experiment-plan"
             aria-labelledby={`${id}-run-plan`}
+            data-tour-target="plan"
           >
             <h3 id={`${id}-run-plan`}>Run plan</h3>
             <ExperimentSummary

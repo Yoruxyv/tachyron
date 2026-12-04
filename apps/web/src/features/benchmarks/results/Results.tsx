@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useId } from 'react';
 
 import { workers, type HistoryDetail } from '@/api/contracts';
 import Icon from '@/components/Icon';
@@ -97,7 +97,7 @@ export function Kpis({
     },
   ] as const;
   return (
-    <div className="kpi-grid">
+    <div className="kpi-grid" data-tour-target="overview">
       {values.map((item) => (
         <section className="card kpi" key={item.label} aria-label={item.label}>
           <h2>
@@ -133,6 +133,7 @@ export default function Results({
   overview = false,
   datasetName,
 }: Props) {
+  const tableNote = useId();
   const valid =
     detail?.job.state === 'COMPLETED' &&
     detail.result?.experiment.status === 'success';
@@ -150,9 +151,9 @@ export default function Results({
     ? chartDefinitions.slice(0, 2)
     : chartDefinitions;
   const measurementTable = valid ? (
-    <section className="card results-table">
+    <section className="card results-table" data-tour-target="compare">
       <h2>Measured results</h2>
-      <p id="comparison-table-note" className="fine-print">
+      <p id={tableNote} className="fine-print">
         Saved comparisons show only the configurations measured in that run.
         Warm-ups excluded. Mean ± sample standard deviation (ddof = 1);
         unavailable observations stay unavailable. Ideal speedup is theoretical.
@@ -217,6 +218,7 @@ export default function Results({
               overview={overview}
               resultsHref={resultsHref}
               sequentialBaseline={sequentialBaseline}
+              tableNote={tableNote}
             />
           </Suspense>
         </ChartBoundary>

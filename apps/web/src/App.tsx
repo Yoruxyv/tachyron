@@ -8,6 +8,8 @@ import ApiNotifications from '@/features/diagnostics/ApiNotifications';
 import { useWorkspace } from '@/app/useWorkspace';
 import DatasetImport from '@/features/datasets/components/DatasetImport';
 import DatasetFolderPicker from '@/features/datasets/components/DatasetFolderPicker';
+import QuickStart from '@/features/quick-start/QuickStart';
+import { useQuickStart } from '@/features/quick-start/useQuickStart';
 
 /** Keep guidance specific to benchmarks and offer a return action on long views. */
 function WorkspaceFooter({
@@ -70,11 +72,13 @@ export default function App() {
     confirmedActive,
     backToTop,
   } = useWorkspace();
+  const tour = useQuickStart();
+  const tourView = tour.step?.view;
 
   return (
     <Shell
-      view={view}
-      workerResults={workerResults}
+      view={tourView ?? view}
+      workerResults={workerResults && (!tourView || tourView === view)}
       navigate={navigate}
       active={confirmedActive}
       datasets={catalog.datasets}
@@ -82,6 +86,7 @@ export default function App() {
       selectDataset={selectDataset}
       configurationLocked={configurationLocked}
       workspaceStatus={<WorkspaceStatus health={health} />}
+      openQuickStart={tour.replay}
     >
       <div className="stack">
         <ApiNotifications
@@ -108,6 +113,7 @@ export default function App() {
             />
           }
           view={view}
+          tourView={tourView}
           workerResults={workerResults}
           comparisonId={comparisonId}
           navigate={navigate}
@@ -139,10 +145,11 @@ export default function App() {
           </output>
         )}
         <WorkspaceFooter
-          showMethodology={view !== 'api'}
+          showMethodology={(tourView ?? view) !== 'api'}
           backToTop={backToTop}
         />
       </div>
+      {tour.index !== null && <QuickStart tour={tour} />}
     </Shell>
   );
 }

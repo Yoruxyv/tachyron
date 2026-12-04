@@ -30,6 +30,7 @@ interface Props {
   readonly importAction?: ReactNode;
   readonly importing?: boolean;
   readonly view: View;
+  readonly tourView: View | undefined;
   readonly workerResults: boolean;
   readonly comparisonId: string | null;
   readonly navigate: (view: View) => void;
@@ -51,6 +52,7 @@ interface Props {
  * Compose workspace views and keep operational admission mounted across navigation.
  * @param props - Inputs for this view or operation.
  * @param props.view - Current workspace destination selected by routing.
+ * @param props.tourView - Temporary walkthrough destination that leaves the route intact.
  * @param props.workerResults - Whether the route opens the full worker result view.
  * @param props.comparisonId - Identifier of the experiment selected by the URL.
  * @param props.navigate - Callback that changes the current workspace route.
@@ -72,6 +74,7 @@ interface Props {
  */
 export default function BenchmarkWorkspace({
   view,
+  tourView,
   workerResults,
   comparisonId,
   navigate,
@@ -109,11 +112,8 @@ export default function BenchmarkWorkspace({
     history.detail?.result?.summaries ?? [],
   );
   const formDisabled =
-    execution.busy ||
-    active ||
-    execution.coolingDown ||
-    importing ||
-    (view === 'experiments' && (operations.sending || operations.running));
+    execution.busy || active || execution.coolingDown || importing;
+  const operationsBusy = operations.sending || operations.running;
   /**
    * Populate Reuse controls and move focus to configuration for operator review.
    *
@@ -126,13 +126,15 @@ export default function BenchmarkWorkspace({
     setMode('reuse');
     document.getElementById('experiment-configuration')?.focus();
   }
-  const form = (
+  const form = (destination: View) => (
     <JobForm
       datasets={datasets}
       datasetError={datasetError}
       retryDatasets={retryDatasets}
-      disabled={formDisabled}
-      {...(view === 'experiments' && {
+      disabled={
+        formDisabled || (destination === 'experiments' && operationsBusy)
+      }
+      {...(destination === 'experiments' && {
         controls: {
           value: formMode,
           locked: benchmarkOwnsMode || importing || operations.sending,
@@ -142,130 +144,146 @@ export default function BenchmarkWorkspace({
           setCalibrationId,
         },
       })}
-      importAction={view === 'experiments' ? importAction : undefined}
+      importAction={destination === 'experiments' ? importAction : undefined}
       pending={execution.pending?.request}
       submit={execution.submit}
       datasetId={datasetId}
       selectDataset={selectDataset}
-      compact={view === 'overview'}
+      compact={destination === 'overview'}
       selectedWorker={inspectedCount(inspectionCounts, selected)}
       {...(inspectionCounts.length > 0 && { inspectionCounts })}
       selectWorker={select}
     />
   );
-  const records = (
+  const records = (destination: View) => (
     <History
       items={history.items}
       nameDataset={nameDataset}
       selectedId={history.selectedId}
       select={(id) => {
         history.select(id);
-        if (view === 'overview') navigate('compare');
+        if (destination === 'overview') navigate('compare');
       }}
       loading={history.loading}
       initialLoading={history.initialLoading}
       offset={history.offset}
       setOffset={history.setOffset}
-      compact={view === 'overview'}
+      compact={destination === 'overview'}
       worker={selected}
       error={history.error}
       retry={history.reload}
     />
   );
 
-  if (view === 'overview')
-    return (
-      <>
-        <Kpis detail={history.detail} selected={selected} />
-        <Results
-          detail={history.detail}
+  /** Render real workspace content for the current route or a tour destination. */
+  function workspace(destination: View) {
+    if (destination === 'overview')
+      return (
+        <>
+          <Kpis detail={history.detail} selected={selected} />
+          <Results
+            detail={history.detail}
+            selected={selected}
+            select={select}
+            overview
+          />
+          <div className="overview-bottom">
+            {records(destination)}
+            {form(destination)}
+          </div>
+        </>
+      );
+
+    if (destination === 'experiments')
+      return (
+        <div className="stack experiment-workspace">
+          {form(destination)}
+          <div className="stack" data-tour-target="execution">
+            {benchmark && (
+              <JobProgress
+                job={execution.job}
+                nameDataset={nameDataset}
+                busy={execution.busy}
+                cancel={execution.cancel}
+                verified={jobVerified}
+                recovering={execution.recovering}
+                pending={Boolean(execution.pending)}
+                error={execution.error}
+                retryStatus={
+                  execution.recovering ||
+                  (execution.job && !isTerminal(execution.job.state))
+                    ? execution.resume
+                    : undefined
+                }
+              />
+            )}
+            {/* Keep the monitor mounted so switching modes preserves the attachment. */}
+            <details
+              className="experiment-monitor"
+              open={!benchmark || showOperationalRuns}
+              onToggle={(event) => {
+                if (benchmark) setShowOperationalRuns(event.currentTarget.open);
+              }}
+            >
+              <summary className="disclosure-summary" hidden={!benchmark}>
+                {operations.running
+                  ? 'Active operational run'
+                  : 'Operational runs'}
+              </summary>
+              <div className="stack">
+                <OperationStatus execution={operations} />
+                <LiveWorkerMonitor
+                  key={operations.runId}
+                  acceptedRunId={operations.runId}
+                  locked={operations.running}
+                  onState={operations.observe}
+                  onReuse={reuseSelection}
+                  nameDataset={nameDataset}
+                  reuseDisabled={formDisabled || operationsBusy}
+                />
+              </div>
+            </details>
+          </div>
+        </div>
+      );
+
+    if (destination === 'api')
+      return <EndpointDiagnostics reportConnection={health.report} />;
+
+    if (destination === view && workerResults)
+      return (
+        <AllWorkerResults
+          id={comparisonId}
+          history={history}
           selected={selected}
           select={select}
-          overview
+          nameDataset={nameDataset}
         />
-        <div className="overview-bottom">
-          {records}
-          {form}
-        </div>
-      </>
-    );
+      );
 
-  if (view === 'experiments')
     return (
-      <div className="stack experiment-workspace">
-        {form}
-        <div className="stack">
-          {benchmark && (
-            <JobProgress
-              job={execution.job}
-              nameDataset={nameDataset}
-              busy={execution.busy}
-              cancel={execution.cancel}
-              verified={jobVerified}
-              recovering={execution.recovering}
-              pending={Boolean(execution.pending)}
-              error={execution.error}
-              retryStatus={
-                execution.recovering ||
-                (execution.job && !isTerminal(execution.job.state))
-                  ? execution.resume
-                  : undefined
-              }
-            />
-          )}
-          {/* Keep the monitor mounted so switching modes preserves the attachment. */}
-          <details
-            className="experiment-monitor"
-            open={!benchmark || showOperationalRuns}
-            onToggle={(event) => {
-              if (benchmark) setShowOperationalRuns(event.currentTarget.open);
-            }}
-          >
-            <summary className="disclosure-summary" hidden={!benchmark}>
-              {operations.running
-                ? 'Active operational run'
-                : 'Operational runs'}
-            </summary>
-            <div className="stack">
-              <OperationStatus execution={operations} />
-              <LiveWorkerMonitor
-                key={operations.runId}
-                acceptedRunId={operations.runId}
-                locked={operations.running}
-                onState={operations.observe}
-                onReuse={reuseSelection}
-                nameDataset={nameDataset}
-                reuseDisabled={formDisabled}
-              />
-            </div>
-          </details>
-        </div>
-      </div>
-    );
-
-  if (view === 'api')
-    return <EndpointDiagnostics reportConnection={health.report} />;
-
-  if (workerResults)
-    return (
-      <AllWorkerResults
-        id={comparisonId}
+      <Comparison
         history={history}
+        nameDataset={nameDataset}
         selected={selected}
         select={select}
-        nameDataset={nameDataset}
-      />
+        historyView={destination === 'history'}
+      >
+        {destination === 'history' && records(destination)}
+      </Comparison>
     );
+  }
 
-  return (
-    <Comparison
-      history={history}
-      nameDataset={nameDataset}
-      selected={selected}
-      select={select}
-      historyView={view === 'history'}
+  // Keep the real route mounted so a walkthrough cannot discard its draft or selection.
+  const destinations =
+    tourView && tourView !== view ? [view, tourView] : [view];
+  return destinations.map((destination) => (
+    <div
+      key={destination}
+      data-workspace-view
+      hidden={destination !== (tourView ?? view)}
     >
-      {view === 'history' && records}
-    </Comparison>
-  );
+      {workspace(destination)}
+    </div>
+  ));
 }

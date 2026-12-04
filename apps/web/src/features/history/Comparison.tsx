@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 import Select from '@/components/Select';
 
@@ -36,17 +36,18 @@ export default function Comparison({
   children,
   historyView = false,
 }: Props) {
+  const comparisonSelect = useId();
   const datasetName = history.detail
     ? nameDataset(history.detail.job.request.dataset_id)
     : undefined;
   return (
     <>
       {!historyView && (
-        <div className="history-toolbar">
+        <div className="history-toolbar" data-tour-target="compare-empty">
           <div className="form-field">
-            <label htmlFor="saved-comparison">Saved comparison</label>
+            <label htmlFor={comparisonSelect}>Saved comparison</label>
             <Select
-              id="saved-comparison"
+              id={comparisonSelect}
               label="Saved comparison"
               value={history.selectedId}
               placeholder="Choose an experiment"
