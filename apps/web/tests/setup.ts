@@ -3,7 +3,6 @@ import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 
 beforeEach(() => {
-  localStorage.setItem('tachyron.quick-start.v1', 'dismissed');
   // jsdom has no layout or scrolling; the real browser test exercises navigation.
   vi.stubGlobal('scrollTo', vi.fn());
   // jsdom lacks dialog methods; real browser tests verify top-layer/focus behavior.
@@ -25,7 +24,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  localStorage.removeItem('tachyron.quick-start.v1');
   vi.unstubAllGlobals();
   vi.useRealTimers();
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');

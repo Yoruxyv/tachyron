@@ -17,6 +17,7 @@ import JobProgress from '@/features/benchmarks/experiments/JobProgress';
 import Results, { Kpis } from '@/features/benchmarks/results/Results';
 import WorkspaceStatus from '@/features/diagnostics/WorkspaceStatus';
 import { useApiHealth } from '@/features/diagnostics/hooks/useApiHealth';
+import { quickStartKey } from '@/features/quick-start/useQuickStart';
 
 import { dataset, detail, job, request } from './fixtures';
 
@@ -25,6 +26,7 @@ vi.mock('@/features/benchmarks/results/Charts', () => ({
 }));
 
 beforeEach(() => {
+  localStorage.setItem(quickStartKey, 'dismissed');
   sessionStorage.clear();
   window.history.replaceState(null, '', '/');
   vi.spyOn(api, 'getDatasets').mockResolvedValue([dataset]);

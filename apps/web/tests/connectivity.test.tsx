@@ -13,10 +13,12 @@ import App from '@/App';
 import * as api from '@/api/benchmarks';
 import * as healthApi from '@/api/health';
 import type { Job } from '@/api/contracts';
+import { quickStartKey } from '@/features/quick-start/useQuickStart';
 
 import { dataset, job, request } from './fixtures';
 
 beforeEach(() => {
+  localStorage.setItem(quickStartKey, 'dismissed');
   sessionStorage.clear();
   window.history.replaceState(null, '', '/#experiments');
   vi.spyOn(healthApi, 'getHealth').mockRejectedValue(
