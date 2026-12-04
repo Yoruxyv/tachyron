@@ -476,6 +476,8 @@ def test_rgb_api_benchmark_history_survives_restart(
         monkeypatch: Scoped fixture that restores changes after the test.
     """
     monkeypatch.setattr(runner, "run_parallel", sequential_pool)
+    environment = runner.capture_environment()
+    monkeypatch.setattr(runner, "capture_environment", lambda: environment)
     settings = Settings(
         {"tiny": make_manifest(tmp_path / "input").root}, tmp_path / "history"
     )
