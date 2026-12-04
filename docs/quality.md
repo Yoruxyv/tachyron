@@ -212,6 +212,17 @@ It fails if any prerequisite fails, is cancelled, or is skipped. Regression test
 exercise the actual inline gate script and ensure its dependencies include every
 other quality job. No branch-protection bypass is used.
 
+A newer CI run on the same PR supersedes the earlier run. Push and manual runs
+get separate concurrency groups so a diagnostic dispatch on `main` does not
+replace validation of a merged revision. Lighthouse and external link checks run
+in separate workflows, so they can be absent without blocking the aggregate gate.
+
+Backend commands reuse the environment installed by `uv sync --locked`. The two
+pytest steps report their ten slowest durations. Frontend production builds run
+TypeScript checking before bundling. The browser workflows report Chromium system
+package installation and browser download as separate steps so setup failures can
+be distinguished from test failures.
+
 The reusable `security.yml` scans Python and JavaScript/TypeScript with CodeQL and
 checks committed changes with pinned TruffleHog. Secret verification is disabled
 to avoid contacting credential providers; suspected secrets still fail the scan.

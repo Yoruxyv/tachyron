@@ -932,7 +932,7 @@ html:has(.quick-start[open]) {
 }
 .configuration-groups {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(310px, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(330px, 1fr);
   gap: 16px 22px;
   align-items: start;
 }
@@ -972,7 +972,7 @@ html:has(.quick-start[open]) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
 }
 .processing-fields {
-  grid-template-columns: minmax(0, 1.45fr) minmax(150px, 1fr);
+  grid-template-columns: minmax(0, 1.45fr) minmax(170px, 1fr);
   align-items: start;
 }
 .output-size > legend,

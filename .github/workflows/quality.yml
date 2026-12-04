@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend-quality:
@@ -29,9 +29,9 @@ jobs:
           enable-cache: true
           cache-dependency-glob: apps/server/uv.lock
       - run: uv sync --locked --project apps/server --extra dev
-      - run: uv run --locked --project apps/server ruff check .
-      - run: uv run --locked --project apps/server ruff format --check .
-      - run: uv run --locked --project apps/server pyright --project pyrightconfig.json
+      - run: uv run --no-sync --project apps/server ruff check .
+      - run: uv run --no-sync --project apps/server ruff format --check .
+      - run: uv run --no-sync --project apps/server pyright --project pyrightconfig.json
 
   backend-tests:
     name: Backend Tests (${{ matrix.os == 'ubuntu-latest' && 'Ubuntu' || 'Windows' }}, Python ${{ matrix.python }})
@@ -53,9 +53,10 @@ jobs:
           enable-cache: true
           cache-dependency-glob: apps/server/uv.lock
       - run: uv sync --locked --project apps/server --extra dev
-      - run: uv run --locked --project apps/server pytest apps/server/tests -q -m "not spawn"
+      - name: Run ordinary backend tests
+        run: uv run --no-sync --project apps/server pytest apps/server/tests -q --durations=10 -m "not spawn"
       - name: Exercise real spawn workers, benchmarks, and failure cleanup
-        run: uv run --locked --project apps/server pytest apps/server/tests -q -m spawn
+        run: uv run --no-sync --project apps/server pytest apps/server/tests -q --durations=10 -m spawn
       - name: Build and smoke wheel and sdist outside the repository
         shell: bash
         run: |
@@ -95,7 +96,6 @@ jobs:
       - run: npm ci
       - run: npm run format:check
       - run: npm run lint
-      - run: npm run typecheck
       - run: npm run imports:check
       - run: npm run build
       - run: npm run bundle:check
@@ -127,7 +127,10 @@ jobs:
           cache-dependency-glob: apps/server/uv.lock
       - run: uv sync --locked --project ../server --extra api
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium system dependencies
+        run: npx --no-install playwright install-deps chromium
+      - name: Install the locked Chromium browser
+        run: npx --no-install playwright install chromium
       - run: npm run test:e2e
       - name: Retain browser failure evidence and real tiny-run screenshots
         if: ${{ always() }}
@@ -217,8 +220,14 @@ jobs:
           import sys
 
           results = json.loads(os.environ["REQUIRED_JOB_RESULTS"])
-          failed = [name for name, job in results.items() if job.get("result") != "success"]
-          if not results or failed:
+          if not results:
+              sys.exit("No required job results were reported")
+          failed = [
+              f"{name} ({job.get('result', 'missing result')})"
+              for name, job in results.items()
+              if job.get("result") != "success"
+          ]
+          if failed:
               sys.exit("Required jobs did not succeed: " + ", ".join(failed))
           print("All required jobs succeeded")
           PY

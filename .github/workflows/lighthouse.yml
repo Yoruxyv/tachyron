@@ -37,7 +37,11 @@ jobs:
       - run: npm install --global npm@11.6.4
       - run: npm --prefix apps/web ci
       - run: uv sync --locked --project apps/server --extra api
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium system dependencies
+        run: npx --no-install playwright install-deps chromium
+        working-directory: apps/web
+      - name: Install the locked Chromium browser
+        run: npx --no-install playwright install chromium
         working-directory: apps/web
       - name: Audit real production build with an empty isolated API
         run: npm run lighthouse
