@@ -146,9 +146,10 @@ Monitor** when the server returns an accepted run ID. The current tab remembers
 the ID across navigation and reloads. Use **Cancel operation** in the monitor to
 request a cooperative stop. Dispatched work can finish before the run settles.
 Use **Browse retained runs** to discover current snapshots and choose one in the
-monitor. Use **Copy run ID** to share the monitored ID. Open **Advanced · attach
-by run ID** to follow a known ID directly. Runs attached for observation do not
-take ownership of the active submission. [Persisted receipts](#inspect-persisted-receipts)
+monitor. In Benchmark mode, open **Operational runs** or **Active operational
+run** to access the same monitor. Use **Copy run ID** to share the monitored ID.
+Runs selected for observation do not take ownership of an active submission.
+[Persisted receipts](#inspect-persisted-receipts) remain available through the CLI.
 
 If a submission loses its response, the dashboard pauses further operational
 submissions. The operation may already be running. Browse retained runs to

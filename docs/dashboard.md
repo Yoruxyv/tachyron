@@ -50,12 +50,15 @@ frontend. The app assumes a trusted local operator. [API request boundary](api.m
    [Folder import limits and recovery](dataset-imports.md)
 2. Choose an execution mode. Set output dimensions for Benchmark, Manual, or Adaptive.
    - **Benchmark** repeats the same dataset and transform across 1, 2, 4 and 8
-     workers by default. **Benchmark settings → Custom worker counts** accepts
-     up to ten distinct integers from 1 through 16, subject to server admission.
-     Enable **Compare with sequential execution and verify outputs** to make
+     workers by default. Choose the **1 / 2** preset or **Custom** for up to ten
+     distinct counts from 1 through 16, subject to server admission. The **Run
+     plan** shows planned measured and warm-up batches.
+     Enable **Compare with sequential execution** to make
      direct execution the speedup baseline and show decoded-output coverage in
-     Compare and All Worker Results. Tiny functional tests are labeled
-     separately. [Benchmark policy](benchmarking.md)
+     Compare and All Worker Results. Sequential runs in the controller. A
+     one-worker pool starts a separate process. **Quick test** allows fewer
+     measured repetitions to check functionality. Its timings are unsuitable for
+     performance comparisons. [Benchmark policy](benchmarking.md)
    - **Manual** processes the registered dataset once with 1, 2, 4 or 8 workers.
    - **Adaptive** profiles and evaluates bounded samples before processing the full
      dataset once. It can abstain and fall back to one worker. Compare total time,
@@ -67,9 +70,11 @@ frontend. The app assumes a trusted local operator. [API request boundary](api.m
      test datasets can verify the workflow through fallback without yielding a
      reusable decision. [Reuse requirements](adaptive-execution.md#reuse-a-measured-selection)
 3. Start explicitly. An accepted job can still be queued. Operational
-   runs attach automatically to **Live Worker Monitor**, which shows acknowledged
-   progress and confirmed worker observations. Benchmark progress reports batches
-   including warm-ups and repeated image attempts. [Operational telemetry](operational-telemetry.md#live-worker-monitor)
+   runs attach automatically to **Live Worker Monitor** below the configuration.
+   The monitor shows acknowledged progress and confirmed worker observations.
+   Benchmark progress counts warm-up and repeated batches. Open **Operational
+   runs** from Benchmark mode to return to live or retained snapshots.
+   [Operational telemetry](operational-telemetry.md#live-worker-monitor)
 4. To stop, request cancellation from the corresponding job card or monitor.
    Dispatched work may still finish. Inspect the final outcome and counts before
    deciding whether to retry.
@@ -77,10 +82,13 @@ frontend. The app assumes a trusted local operator. [API request boundary](api.m
 ## Read a comparison
 
 **Overview** shows selected measured KPIs and the elapsed-time and CPU charts.
-**Compare** displays one selected saved benchmark with six metrics and a table.
+**Compare** displays six metrics and a table for the configurations measured in
+one saved benchmark.
 **History** shows terminal benchmarks, paginated at 20 per page. Search and status
-filters apply to the current page. Use the raw evidence link for the authoritative
-run records and provenance.
+filters apply to the current page. Search by dataset name or by short or full
+run ID. Saved runs use the registered display name when available, or a label
+derived from the saved identifier. Select a run to see the full identifier. Use the
+raw evidence link for the authoritative run records and provenance.
 
 **View all worker results** opens a saved comparison at
 `#compare/workers?experiment=<saved-job-id>`. The page shows all configurations
@@ -113,11 +121,10 @@ An ideal line is theoretical. Separate saved comparisons retain separate context
   [the health endpoint](http://127.0.0.1:8000/health) responds. The sidebar's
   **Troubleshoot** action provides the local startup command and a connection
   retry. Liveness alone leaves dataset and job availability unverified.
-- **Endpoint failure:** Open **API Diagnostics** and choose **Check endpoints**
-  to read liveness, dataset registry and operational snapshot responses. Each
-  read reports its HTTP status and browser-observed time until headers arrive.
-  This is one request per endpoint. Image-processing time and throughput are
-  measured in **Compare**.
+- **Endpoint failure:** **API Diagnostics** checks liveness, the dataset
+  registry and operational snapshots when you open it. **Refresh diagnostics**
+  repeats the checks. Each check reports its HTTP status and browser-observed
+  time to headers. Image-processing time and throughput are measured in **Compare**.
 - **Port conflict:** A listener already owns the port. Use the running intended
   service or stop the instance you own before restarting. If using another local
   API port, set `TACHYRON_API_URL` before starting Vite. Keep the dashboard on

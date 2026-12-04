@@ -85,7 +85,7 @@ root with `uv tool install --reinstall ./apps/server`.
 
 After launching either setup, choose **Experiments → Import folder**. Confirm a
 folder containing only PNG and JPEG images, then start a **Manual** run to see
-worker observations. For a quick **Benchmark**, enable **Tiny functional test**
+worker observations. To check the **Benchmark** workflow, enable **Quick test**
 and set measured repetitions to 1.
 
 #### Native setup
