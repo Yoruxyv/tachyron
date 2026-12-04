@@ -112,7 +112,9 @@ test('opens the native picker directly with a compact responsive row and no moda
     if (!row || !button || !selector)
       throw new Error('Missing import controls');
     expect(button.width).toBeLessThan(150);
-    expect(selector.y).toBeGreaterThanOrEqual(row.y + row.height);
+    expect(row.y).toBeGreaterThanOrEqual(selector.y + selector.height);
+    expect(row.x).toBeGreaterThanOrEqual(selector.x);
+    expect(row.x + row.width).toBeLessThanOrEqual(width);
   }
   await capture(page, testInfo, 'initial');
   const chooser = page.waitForEvent('filechooser');

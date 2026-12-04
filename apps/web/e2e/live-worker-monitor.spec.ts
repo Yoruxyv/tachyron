@@ -71,9 +71,12 @@ async function attach(page: Page, path: string) {
   await monitor
     .getByRole('button', { name: /^(Browse|Refresh) retained runs$/u })
     .click();
-  await monitor
-    .getByRole('combobox', { name: 'Retained operational run' })
-    .click();
+  const picker = monitor.getByRole('combobox', {
+    name: 'Retained operational run',
+  });
+  // Scroll to the picker before opening its popup, which dismisses on page scroll.
+  await picker.scrollIntoViewIfNeeded();
+  await picker.click();
   await monitor
     .getByRole('option', { name: new RegExp(shortId + '$', 'u') })
     .click();

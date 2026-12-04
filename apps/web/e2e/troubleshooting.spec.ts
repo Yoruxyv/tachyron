@@ -65,11 +65,15 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
     await document.fonts.ready;
     document.documentElement.style.scrollbarGutter = 'stable';
   });
-  await page.getByRole('combobox', { name: 'Saved comparison' }).click();
-  await page.getByRole('option').last().click();
-  await expect(
-    page.getByRole('combobox', { name: 'Saved comparison' }),
-  ).toHaveJSProperty('value', secondId);
+  const search = page.getByRole('searchbox', { name: 'Search runs' });
+  await search.fill(secondId);
+  const selectedRun = page
+    .getByRole('region', { name: 'Recorded experiments' })
+    .locator('.history-record');
+  await selectedRun.click();
+  await expect(selectedRun).toHaveAttribute('aria-pressed', 'true');
+  const evidence = page.getByRole('link', { name: /Open raw API evidence/ });
+  await expect(evidence).toHaveAttribute('href', `/api/benchmarks/${secondId}`);
   await page.getByRole('button', { name: '8 workers', exact: true }).click();
   await page
     .getByRole('searchbox', { name: 'Search runs' })
@@ -95,9 +99,9 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
       url: location.href,
       scrollY,
       width: document.documentElement.clientWidth,
-      selected: document.querySelector<HTMLButtonElement>(
-        '[aria-label="Saved comparison"]',
-      )?.value,
+      selected: document
+        .querySelector('.history-inspector a')
+        ?.getAttribute('href'),
       worker: document.querySelector('.worker-selector [aria-pressed="true"]')
         ?.textContent,
       search:
