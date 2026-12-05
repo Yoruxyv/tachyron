@@ -46,6 +46,24 @@ endpoint through the proxy. Liveness alone does not establish worker capacity.
 The tiny comparison checks the workflow. Use the
 [benchmark methodology](benchmarking.md) for a performance study.
 
+## Run the Compose smoke check
+
+With port 8000 free, run this from the repository root with Python 3.11 or newer.
+Give the script a new evidence directory outside the checkout.
+
+```sh
+python scripts/compose_smoke.py /path/to/new-compose-smoke-evidence
+```
+
+The script builds the production images, uploads two synthetic PNGs via the
+dashboard origin, and runs a tiny grayscale Benchmark and Manual job. It checks
+decoded pixels, recreates both containers, and verifies that the original state
+volume still serves the dataset, history and Manual outputs. It cleans up its
+generated Compose project and writes phase durations and verification evidence to
+the supplied directory. Service status and logs are saved on failure. The
+separate **Standalone Compose Smoke** GitHub Actions job runs the same script and
+retains failure artifacts.
+
 ## Data and shutdown
 
 The Compose project owns the `state` named volume at `/var/lib/tachyron`

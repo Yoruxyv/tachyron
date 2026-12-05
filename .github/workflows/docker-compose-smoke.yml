@@ -1,0 +1,45 @@
+name: Docker Compose Smoke
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  standalone-compose:
+    name: Standalone Compose Smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build, exercise and recreate the standalone stack
+        run: python3 scripts/compose_smoke.py "$RUNNER_TEMP/compose-smoke"
+      - name: Clean up an interrupted smoke run
+        if: ${{ always() }}
+        run: |
+          evidence="$RUNNER_TEMP/compose-smoke"
+          if [[ ! -f "$evidence/project.txt" || -f "$evidence/cleanup.txt" ]]; then
+            exit 0
+          fi
+          read -r project < "$evidence/project.txt"
+          [[ "$project" =~ ^tachyron-smoke-[a-f0-9]{32}$ ]] || exit 1
+          timeout 15s docker compose -f compose.yaml -p "$project" logs --no-color --tail 100 \
+            > "$evidence/interrupted.log" 2>&1 || true
+          timeout 60s docker compose -f compose.yaml -p "$project" down --volumes --rmi local --timeout 20
+      - name: Retain Compose failure evidence
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: standalone-compose-failure
+          path: ${{ runner.temp }}/compose-smoke/
+          retention-days: 7
