@@ -8,6 +8,7 @@ from tachyron.processing.dataset import build_manifest, dataset_root, validate_m
 from tachyron.processing.models import (
     BatchResult,
     DatasetManifest,
+    EdgeDetectionTransformConfig,
     GaussianBlurTransformConfig,
     ImageOutcome,
     ManifestEntry,
@@ -22,6 +23,7 @@ from tachyron.processing.processor import process_image, publish_bytes
 __all__ = [
     "BatchResult",
     "DatasetManifest",
+    "EdgeDetectionTransformConfig",
     "GaussianBlurTransformConfig",
     "ImageOutcome",
     "ManifestEntry",

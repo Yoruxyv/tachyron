@@ -37,6 +37,12 @@ For the fixed Gaussian Blur pipeline, use:
 uv run --locked --project apps/server --no-dev tachyron-process datasets/example --output results/example-blur --width 4 --height 3 --operation resize-gaussian-blur-v1
 ```
 
+For Edge Detection, choose a size that has an interior pixel region:
+
+```powershell
+uv run --locked --project apps/server --no-dev tachyron-process datasets/example --output results/example-edges --width 8 --height 6 --operation resize-edge-detection-v1
+```
+
 The CLI emits one JSON report to stdout. Each failed input has its own stable error
 code; absolute dataset paths, decoder messages, and tracebacks are excluded from
 expected failure reports. Filenames are JSON-escaped. Exit codes:
@@ -77,11 +83,12 @@ and encodes the resized pixels as an 8-bit mode `RGB` PNG with the same encoder
 settings. It preserves the normalized color, not the original alpha channel, ICC
 profile or EXIF data: transparent pixels are already composited onto white.
 
-| Pipeline                  | Stage after the shared resize                  | Output PNG mode |
-| ------------------------- | ---------------------------------------------- | --------------- |
-| `resize-grayscale-v1`     | ITU-R 601-2 luma conversion                    | `L`             |
-| `resize-rgb-v1`           | None                                           | `RGB`           |
-| `resize-gaussian-blur-v1` | Pillow Gaussian blur, radius 2.0 output pixels | `RGB`           |
+| Pipeline                   | Stage after the shared resize                      | Output PNG mode |
+| -------------------------- | -------------------------------------------------- | --------------- |
+| `resize-grayscale-v1`      | ITU-R 601-2 luma conversion                        | `L`             |
+| `resize-rgb-v1`            | None                                               | `RGB`           |
+| `resize-gaussian-blur-v1`  | Pillow Gaussian blur, radius 2.0 output pixels     | `RGB`           |
+| `resize-edge-detection-v1` | Existing luma conversion, then Pillow `FIND_EDGES` | `L`             |
 
 Gaussian Blur applies steps 1–5 first, then filters the resized RGB channels
 independently with `PIL.ImageFilter.GaussianBlur(radius=2.0)`. The radius is the
@@ -94,12 +101,38 @@ same lossless encoder settings, with no alpha or metadata.
 [Pillow filter reference](https://pillow.readthedocs.io/en/stable/reference/ImageFilter.html#PIL.ImageFilter.GaussianBlur) ·
 [Pinned boundary and rounding implementation](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/BoxBlur.c)
 
+Edge Detection takes the normalized, resized RGB image and converts it to
+the same 8-bit `L` samples as Grayscale. In locked Pillow 13.0.0, the RGB-to-L
+calculation is `(19595*R + 38470*G + 7471*B + 32768) >> 16`. The fixed
+`FIND_EDGES` stage applies this kernel to each interior pixel:
+
+```text
+-1 -1 -1
+-1  8 -1
+-1 -1 -1
+```
+
+The scale divisor is 1 and the offset is 0. The signed integer response is
+eight times the center luma minus the sum of all eight neighbors. Pillow
+adds 0.5, clamps to 0–255 and truncates for mode `L`. For these integer
+responses, the output is exactly the signed sum clipped to 0–255. The outer
+row and column on each side are copied from the resized luma image. If either
+dimension is smaller than 3, the whole resized luma image is copied.
+Negative responses become zero, strong positives can saturate, and the
+copied perimeter retains its luminance even on uniform input. This is a fixed
+local contrast response with these boundary and polarity limits.
+[Pillow's luma coefficients](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Convert.c) ·
+[Pillow's kernel](https://github.com/python-pillow/Pillow/blob/13.0.0/src/PIL/ImageFilter.py#L300-L306) ·
+[Pillow's clipping and border implementation](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/Filter.c)
+
 The pipeline is part of each run's identity. `run.json`, benchmark contexts and
 operational receipts record it in their `pipeline` field, beside an unchanged
 `width`/`height`/`output_format` configuration, so historical grayscale records
 and context digests keep their exact form. Python callers select RGB with
 `RgbTransformConfig(width, height)` and blur with
-`GaussianBlurTransformConfig(width, height)`. `TransformConfig` defaults to grayscale.
+`GaussianBlurTransformConfig(width, height)`. Use
+`EdgeDetectionTransformConfig(width, height)` for Edge Detection.
+`TransformConfig` defaults to grayscale.
 
 EXIF, ICC profiles, gamma, DPI, text, and other input metadata are discarded.
 ICC color management and linear-light resampling are not performed: the pipeline
@@ -115,16 +148,15 @@ when investigating parity. Do not assume JPEG input bytes should equal PNG outpu
 
 ### Operation identity
 
-| Dashboard label         | Versioned ID               | Post-resize contract                                                 | Status                                               |
-| ----------------------- | -------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------- |
-| Resize + Grayscale      | `resize-grayscale-v1`      | Existing luma conversion, mode `L`                                   | Supported and default                                |
-| Resize + RGB            | `resize-rgb-v1`            | Preserve normalized color, mode `RGB`                                | Supported for local processing, Benchmark and Manual |
-| Resize + Gaussian Blur  | `resize-gaussian-blur-v1`  | Fixed Pillow Gaussian blur at radius 2.0 output pixels, mode `RGB`   | Supported for CLI, Benchmark API and Manual API      |
-| Resize + Edge Detection | `resize-edge-detection-v1` | Proposed grayscale conversion and fixed Pillow edge filter, mode `L` | Reserved, unavailable                                |
+| Dashboard label         | Versioned ID               | Post-resize contract                                               | Status                                               |
+| ----------------------- | -------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
+| Resize + Grayscale      | `resize-grayscale-v1`      | Existing luma conversion, mode `L`                                 | Supported and default                                |
+| Resize + RGB            | `resize-rgb-v1`            | Preserve normalized color, mode `RGB`                              | Supported for local processing, Benchmark and Manual |
+| Resize + Gaussian Blur  | `resize-gaussian-blur-v1`  | Fixed Pillow Gaussian blur at radius 2.0 output pixels, mode `RGB` | Supported for CLI, Benchmark API and Manual API      |
+| Resize + Edge Detection | `resize-edge-detection-v1` | Grayscale conversion and fixed Pillow `FIND_EDGES`, mode `L`       | Supported for CLI, Benchmark API and Manual API      |
 
-The dashboard can read and label saved Gaussian Blur records. Its selector offers
-Grayscale and RGB. For Edge Detection, confirm the kernel, scaling,
-clipping, and border handling. A change in pixel semantics requires a new
+The dashboard can read and label saved Gaussian Blur and Edge Detection records.
+Its selector offers Grayscale and RGB. A change in pixel semantics requires a new
 versioned ID. Enable a new ID in API writers and readers together so a saved run
 can always be displayed. Adaptive, Reuse, and the distributed preview currently
 use the grayscale contract.
@@ -204,9 +236,12 @@ overhead. Operational disk-headroom admission scales with the output channels.
 Gaussian Blur uses the same three-channel PNG allowance, and its Benchmark and
 Manual admission adds `4 × (2 × width × height + max(width, height))` bytes to the
 existing per-worker host estimate. This covers Pillow's RGB result, transposed
-buffer, and longest scratch row, about 128 MiB plus 16 KiB at 4096 × 4096. When
-headers cannot be fully profiled, admission uses the configured input-pixel cap.
-These host observations are estimates. Direct sequential uses the existing
+buffer, and longest scratch row, about 128 MiB plus 16 KiB at 4096 × 4096.
+Edge Detection keeps Grayscale's single-channel PNG allowance and adds one
+`width × height` byte result plane to the worker estimate, up to 16 MiB per
+worker. For filtered Benchmark and Manual runs, admission uses the configured
+input-pixel cap when input headers cannot be fully profiled. These host
+observations are estimates. Direct sequential uses the existing
 per-image and aggregate pixel caps and processes one image at a time.
 Limits are checked before relevant reads/decodes/output
 creation; the sequential runner processes one image at a time. Full compressed snapshots and

@@ -343,7 +343,7 @@ test('rejects unsupported and malformed operations at the real API', async ({
         ...input,
         mode: 'manual',
         workers: 1,
-        operation: 'resize-edge-detection-v1',
+        operation: 'resize-edge-detection-v2',
       },
     ],
     ['/api/operations', { ...input, mode: 'adaptive', operation: rgb }],

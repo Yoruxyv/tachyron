@@ -14,6 +14,7 @@ from PIL import Image, ImageFilter, ImageOps
 from tachyron.processing.dataset import dataset_root, read_input, reject_link
 from tachyron.processing.models import (
     DEFAULT_LIMITS,
+    EdgeDetectionTransformConfig,
     GaussianBlurTransformConfig,
     ImageOutcome,
     ManifestEntry,
@@ -212,6 +213,32 @@ def _encode_png(image: Image.Image, config: TransformConfig) -> bytes:
     return buffer.getvalue()
 
 
+def _encode_filtered(
+    image: Image.Image,
+    image_filter: ImageFilter.Filter,
+    config: TransformConfig,
+    operation: str,
+) -> bytes:
+    """Encode a fixed filter's temporary image and report allocation failure.
+
+    Args:
+        image: Image already prepared in the filter's required mode and dimensions.
+        image_filter: Fixed stage selected by the versioned pipeline.
+        config: Validated output transform.
+        operation: Display name for allocation errors.
+
+    Raises:
+        ProcessingError: Filter or output allocation failed.
+    """
+    try:
+        with image.filter(image_filter) as filtered:
+            return _encode_png(filtered, config)
+    except MemoryError as error:
+        raise ProcessingError(
+            "resource_limit", f"{operation} output workspace could not be allocated"
+        ) from error
+
+
 def _encode_output(resized: Image.Image, config: TransformConfig) -> bytes:
     """Apply the pipeline's fixed color stage after the shared resize, then encode.
 
@@ -223,17 +250,16 @@ def _encode_output(resized: Image.Image, config: TransformConfig) -> bytes:
         Complete encoded PNG bytes in the pipeline's output mode.
     """
     if config.pipeline == GaussianBlurTransformConfig.pipeline:
-        try:
-            with resized.filter(ImageFilter.GaussianBlur(radius=2.0)) as blurred:
-                return _encode_png(blurred, config)
-        except MemoryError as error:
-            raise ProcessingError(
-                "resource_limit",
-                "Gaussian blur output workspace could not be allocated",
-            ) from error
+        return _encode_filtered(
+            resized, ImageFilter.GaussianBlur(radius=2.0), config, "Gaussian blur"
+        )
     if config.pipeline == "resize-rgb-v1":
         return _encode_png(resized, config)
     with resized.convert("L") as gray:
+        if config.pipeline == EdgeDetectionTransformConfig.pipeline:
+            return _encode_filtered(
+                gray, ImageFilter.FIND_EDGES(), config, "Edge detection"
+            )
         return _encode_png(gray, config)
 
 

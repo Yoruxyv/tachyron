@@ -32,7 +32,12 @@ class ProcessingError(ValueError):
         self.code: ErrorCode = code
 
 
-PipelineId = Literal["resize-grayscale-v1", "resize-rgb-v1", "resize-gaussian-blur-v1"]
+PipelineId = Literal[
+    "resize-grayscale-v1",
+    "resize-rgb-v1",
+    "resize-gaussian-blur-v1",
+    "resize-edge-detection-v1",
+]
 #: Supported versioned pipeline identifiers; grayscale remains the default.
 PIPELINES: tuple[PipelineId, ...] = get_args(PipelineId)
 
@@ -97,6 +102,9 @@ class TransformConfig:
         if self.pipeline == GaussianBlurTransformConfig.pipeline:
             # Pillow allocates an RGB result, a transpose and one scratch row.
             return 4 * (2 * self.width * self.height + max(self.width, self.height))
+        if self.pipeline == EdgeDetectionTransformConfig.pipeline:
+            # The filter produces a separate one-byte-per-pixel plane.
+            return self.width * self.height
         return 0
 
 
@@ -114,6 +122,13 @@ class GaussianBlurTransformConfig(RgbTransformConfig):
     """Blur resized RGB at a fixed radius of two output pixels."""
 
     pipeline: ClassVar[PipelineId] = "resize-gaussian-blur-v1"
+
+
+@dataclass(frozen=True, slots=True)
+class EdgeDetectionTransformConfig(TransformConfig):
+    """Apply the fixed eight-neighbor Laplacian to the resized grayscale image."""
+
+    pipeline: ClassVar[PipelineId] = "resize-edge-detection-v1"
 
 
 DEFAULT_TRANSFORM = TransformConfig()
@@ -137,6 +152,8 @@ def transform_config(pipeline: str, width: int, height: int) -> TransformConfig:
         return RgbTransformConfig(width, height)
     if pipeline == GaussianBlurTransformConfig.pipeline:
         return GaussianBlurTransformConfig(width, height)
+    if pipeline == EdgeDetectionTransformConfig.pipeline:
+        return EdgeDetectionTransformConfig(width, height)
     if pipeline == TransformConfig.pipeline:
         return TransformConfig(width, height)
     raise ValueError("Unsupported image pipeline")

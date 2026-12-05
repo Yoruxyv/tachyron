@@ -9,6 +9,7 @@ export const operationLabels = {
   'resize-grayscale-v1': 'Resize + Grayscale',
   'resize-rgb-v1': 'Resize + RGB',
   'resize-gaussian-blur-v1': 'Resize + Gaussian Blur',
+  'resize-edge-detection-v1': 'Resize + Edge Detection',
 } as const;
 export type ProcessingOperation = keyof typeof operationLabels;
 /** Backend benchmark lifecycle states transported to the dashboard. */

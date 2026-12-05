@@ -18,18 +18,20 @@ import {
 import { dataset, detail, job, metrics, request, summaries } from './fixtures';
 
 describe('benchmark API boundary', () => {
-  it.each(['resize-grayscale-v1', 'resize-rgb-v1', 'resize-gaussian-blur-v1'])(
-    'reads saved operation identity %s in list and detail',
-    (operation) => {
-      const saved = { ...job(), request: { ...request, operation } };
-      expect(
-        parseHistoryItem({ job: saved, summaries: null }).job.request.operation,
-      ).toBe(operation);
-      expect(
-        parseHistoryDetail({ ...detail, job: saved }).job.request.operation,
-      ).toBe(operation);
-    },
-  );
+  it.each([
+    'resize-grayscale-v1',
+    'resize-rgb-v1',
+    'resize-gaussian-blur-v1',
+    'resize-edge-detection-v1',
+  ])('reads saved operation identity %s in list and detail', (operation) => {
+    const saved = { ...job(), request: { ...request, operation } };
+    expect(
+      parseHistoryItem({ job: saved, summaries: null }).job.request.operation,
+    ).toBe(operation);
+    expect(
+      parseHistoryDetail({ ...detail, job: saved }).job.request.operation,
+    ).toBe(operation);
+  });
 
   it.each([
     undefined,
@@ -37,7 +39,7 @@ describe('benchmark API boundary', () => {
     1,
     'toString',
     'resize-rgb-v2',
-    'resize-edge-detection-v1',
+    'resize-edge-detection-v2',
   ])('refuses invalid benchmark operation metadata (%s)', (operation) => {
     expect(() =>
       parseHistoryItem({
