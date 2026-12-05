@@ -27,6 +27,7 @@ jobs:
       # SECURITY: pull_request_target has access to the base repository token.
       # Do not check out or execute pull-request code in this workflow.
       - name: Apply Conventional Commit type label
+        id: type-label
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -43,7 +44,6 @@ jobs:
             style
             refactor
             performance
-            tests
             maintenance
             ci
             build
@@ -145,13 +145,15 @@ jobs:
 
           echo "PR title type: $title_type"
           echo "Applied label: $target_label"
-      - name: Apply area and security labels
+          echo "label=$target_label" >> "$GITHUB_OUTPUT"
+      - name: Apply area, test, and security labels
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_TYPE_LABEL: ${{ steps.type-label.outputs.label }}
         shell: bash
         run: |
           set -euo pipefail
@@ -215,6 +217,18 @@ jobs:
               )"
             fi
           }
+
+          if [[ "$PR_TYPE_LABEL" != "tests" ]]; then
+            if grep -Eq \
+              -e '^apps/(server/tests|web/(tests|e2e))/' \
+              -e '\.(test|spec)\.[^/]+$' \
+              -e '^scripts/compose_smoke\.py$' \
+              -e '^\.github/workflows/docker-compose-smoke\.yml$' <<< "$changed_files"; then
+              add_label "tests" "bfdadc" "Test coverage or test infrastructure"
+            else
+              remove_label "tests"
+            fi
+          fi
 
           # Area labels are fully managed from the PR's current changed files.
           managed_area_labels=(
