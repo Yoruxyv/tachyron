@@ -106,27 +106,7 @@ class Batch:
         workers: Mapping[str, str],
     ) -> None:
         """Freeze verified inputs before the listener accepts worker requests."""
-        if (
-            not 1 <= len(workers) <= wire.MAX_WORKERS
-            or any(not wire.DIGEST.fullmatch(pin) for pin in workers.values())
-            or len(set(workers.values())) != len(workers)
-            or any(not name or len(name) > 128 for name in workers)
-        ):
-            raise ValueError(
-                "Configure 1-8 distinct worker identities and certificate pins"
-            )
-        manifest.limits.check_output(config, len(manifest.entries))
-        self.inputs = scratch
-        self.workers = dict(workers)
-        self.config = config
-        self.limit = manifest.limits.max_total_bytes
-        self.pending = deque(manifest.entries)
-        self.claims: dict[str, Claim] = {}
-        self.sessions: dict[str, Session] = {}
-        self.results: dict[str, tuple[str, str]] = {}
-        self.spool_bytes = 0
-        self.lock = RLock()
-        self.cancelled = False
+        self._initialize(manifest, config, scratch, output, workers)
         for entry in manifest.entries:
             data = read_input(manifest.root, entry.relative_path, manifest.limits)
             if (
@@ -139,6 +119,50 @@ class Batch:
                 with blob.open("xb") as stream:
                     stream.write(data)
         self.output = prepare_run(manifest, output, config)
+
+    def _initialize(
+        self,
+        manifest: DatasetManifest,
+        config: TransformConfig,
+        inputs: Path,
+        output: Path,
+        workers: Mapping[str, str],
+    ) -> None:
+        if (
+            not 1 <= len(workers) <= wire.MAX_WORKERS
+            or any(not wire.DIGEST.fullmatch(pin) for pin in workers.values())
+            or len(set(workers.values())) != len(workers)
+            or any(not name or len(name) > 128 for name in workers)
+        ):
+            raise ValueError(
+                "Configure 1-8 distinct worker identities and certificate pins"
+            )
+        manifest.limits.check_output(config, len(manifest.entries))
+        self.inputs = inputs
+        self.output = output
+        self.workers = dict(workers)
+        self.config = config
+        self.limit = manifest.limits.max_total_bytes
+        self.pending = deque(manifest.entries)
+        self.claims: dict[str, Claim] = {}
+        self.sessions: dict[str, Session] = {}
+        self.results: dict[str, tuple[str, str]] = {}
+        self.spool_bytes = 0
+        self.lock = RLock()
+        self.cancelled = False
+
+    def _assign(self, worker: str, session: Session) -> Claim:
+        return Claim(
+            self.pending.popleft(),
+            uuid.uuid4().hex,
+            worker,
+            session.token,
+            time.monotonic() + wire.ATTEMPT_SECONDS,
+        )
+
+    def _renew(self, _claim: Claim) -> None:
+        # Transient claims keep their original deadline.
+        return
 
     def _worker(self, context: grpc.ServicerContext) -> str:
         # gRPC supplies a sequence of peer certificate bytes for each auth property.
@@ -254,20 +278,14 @@ class Batch:
                 )
             if not self.pending:
                 return wire.record(state="done" if self.done() else "idle")
-            claim = Claim(
-                self.pending.popleft(),
-                uuid.uuid4().hex,
-                worker,
-                token,
-                time.monotonic() + wire.ATTEMPT_SECONDS,
-            )
+            claim = self._assign(worker, session)
             self.claims[claim.token] = claim
             session.requests[request_id] = claim
             session.claim = claim
             return self._offer(claim)
 
     def heartbeat(self, request: Struct, context: grpc.ServicerContext) -> Struct:
-        """Confirm current capacity and report revocation without extending deadlines."""
+        """Confirm current capacity and report revocation or renewal."""
         worker = self._worker(context)
         token = wire.uuid_field(request, "session")
         key = wire.uuid_field(request, "claim")
@@ -276,6 +294,8 @@ class Batch:
             self._session(worker, token)
             self._expire()
             claim = self._claim(worker, token, key)
+            if claim.state == "active":
+                self._renew(claim)
             return wire.record(state=claim.state)
 
     def _claim(self, worker: str, token: str, key: str) -> Claim:
@@ -431,6 +451,10 @@ def _unary(
             return method(request, context)
         except wire.RejectedError as error:
             _abort(context, error)
+        except wire.IndeterminateError:
+            context.abort(
+                grpc.StatusCode.UNAVAILABLE, "Batch ownership is indeterminate"
+            )
         except OSError as error:
             _abort(context, _io_failure(error))
 
@@ -451,6 +475,10 @@ def listener(
             yield from batch.download(request, context)
         except wire.RejectedError as error:
             _abort(context, error)
+        except wire.IndeterminateError:
+            context.abort(
+                grpc.StatusCode.UNAVAILABLE, "Batch ownership is indeterminate"
+            )
         except OSError as error:
             _abort(context, _io_failure(error))
 
@@ -460,6 +488,10 @@ def listener(
             return batch.upload(frames, context)
         except wire.RejectedError as error:
             _abort(context, error)
+        except wire.IndeterminateError:
+            context.abort(
+                grpc.StatusCode.UNAVAILABLE, "Batch ownership is indeterminate"
+            )
         except OSError as error:
             _abort(context, _io_failure(error))
 

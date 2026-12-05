@@ -130,6 +130,9 @@ docker compose stop
 Read the [Docker Compose guide](docs/docker.md) for configuration, persistence,
 resource limits, and troubleshooting.
 
+The optional [durable distributed batch guide](docs/distributed-batch.md)
+covers Cassandra task storage and authenticated grayscale workers.
+
 ### Contribute
 
 Use [CONTRIBUTING.md](CONTRIBUTING.md) to set up the development environment,

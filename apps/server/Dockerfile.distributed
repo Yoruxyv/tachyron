@@ -1,0 +1,19 @@
+FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS runtime
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 UV_NO_CACHE=1
+RUN python -m pip install --no-cache-dir uv==0.11.32 \
+    && groupadd --gid 10001 tachyron \
+    && useradd --uid 10001 --gid 10001 --no-create-home tachyron \
+    && install -d -o tachyron -g tachyron -m 0700 /state /scratch
+WORKDIR /app
+COPY pyproject.toml uv.lock LICENSE ./
+COPY tachyron ./tachyron
+
+FROM runtime AS worker
+RUN uv sync --locked --no-dev --extra remote --no-editable
+USER 10001:10001
+ENTRYPOINT ["/app/.venv/bin/python", "-m", "tachyron.remote"]
+
+FROM runtime AS coordinator
+RUN uv sync --locked --no-dev --extra distributed --no-editable
+USER 10001:10001
+ENTRYPOINT ["/app/.venv/bin/python", "-m", "tachyron.remote"]

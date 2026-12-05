@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Hans Valerie
-"""Explicit opt-in entry point for the bounded D2 transport."""
+"""Opt-in remote workers and transient or durable batch coordinators."""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ from threading import Event
 from time import monotonic
 from types import FrameType
 from typing import cast
+from uuid import UUID
 
 from tachyron.processing import TransformConfig, build_manifest
 
@@ -20,6 +21,9 @@ try:
 
     from tachyron.remote import wire
     from tachyron.remote.coordinator import Batch, listener
+    from tachyron.remote.durable import DurableBatch
+    from tachyron.remote.ledger import connect
+    from tachyron.remote.storage import IntegrityError, own_volume
     from tachyron.remote.worker import Worker
 except ModuleNotFoundError as error:
     if error.name not in ("grpc", "google", "google.protobuf"):
@@ -47,15 +51,28 @@ def _parser() -> argparse.ArgumentParser:
     coordinator.add_argument("--width", type=int, default=256)
     coordinator.add_argument("--height", type=int, default=256)
     coordinator.add_argument("--timeout", type=int, default=120)
+    durable = modes.add_parser(
+        "distributed-coordinator", help="Admit or resume one durable Cassandra batch"
+    )
+    durable.add_argument("--state", type=Path, required=True)
+    durable.add_argument("--batch-id", type=UUID, required=True)
+    durable.add_argument("--cassandra", action="append", required=True)
+    durable.add_argument("--input", type=Path)
+    durable.add_argument("--width", type=int)
+    durable.add_argument("--height", type=int)
+    durable.add_argument("--listen", default="127.0.0.1:5443")
+    durable.add_argument("--allow", type=Path, required=True)
+    durable.add_argument("--timeout", type=int, default=120)
     worker = modes.add_parser(
         "worker", help="Connect as one contained remote execution slot"
     )
     worker.add_argument("--target", required=True)
     worker.add_argument("--id", required=True)
-    for mode in (coordinator, worker):
+    for mode in (coordinator, durable, worker):
         mode.add_argument("--ca", type=Path, required=True)
         mode.add_argument("--cert", type=Path, required=True)
         mode.add_argument("--key", type=Path, required=True)
+    for mode in (coordinator, worker):
         mode.add_argument(
             "--scratch",
             type=Path,
@@ -78,7 +95,7 @@ def _pins(path: Path) -> dict[str, str]:
 
 
 def main() -> int:
-    """Run an explicitly enabled Linux Python 3.13 worker or D2 batch listener."""
+    """Run an explicitly enabled Linux Python 3.13 worker or batch listener."""
     parser = _parser()
     args = parser.parse_args()
     if (
@@ -90,69 +107,100 @@ def main() -> int:
     return _run(args)
 
 
+def _coordinate(
+    args: argparse.Namespace,
+    batch: Batch,
+    credentials: grpc.ServerCredentials,
+    stop: Event,
+) -> int:
+    with listener(batch, args.listen, credentials):
+        deadline = monotonic() + args.timeout
+        while not batch.done():
+            if stop.wait(0.1) or monotonic() >= deadline:
+                batch.cancel()
+                break
+        stop.wait(0.4)
+    sys.stdout.write(json.dumps(batch.results, sort_keys=True) + "\n")
+    return (
+        0 if all(result[0] == "succeeded" for result in batch.results.values()) else 1
+    )
+
+
+def _dispatch(args: argparse.Namespace, stop: Event) -> int:
+    ca, cert, key = args.ca.read_bytes(), args.cert.read_bytes(), args.key.read_bytes()
+    if args.mode == "worker":
+        credentials = grpc.ssl_channel_credentials(ca, key, cert)
+        with TemporaryDirectory(dir=args.scratch, prefix="tachyron-remote-") as scratch:
+            with grpc.secure_channel(
+                args.target, credentials, options=wire.OPTIONS
+            ) as channel:
+                Worker(channel, args.id, Path(scratch)).run(stop)
+            return 0 if not stop.is_set() else 1
+    if not 1 <= args.timeout <= 3600:
+        raise ValueError("Batch timeout must be 1-3600 seconds")
+    pins = _pins(args.allow)
+    credentials = grpc.ssl_server_credentials(
+        [(key, cert)], ca, require_client_auth=True
+    )
+    if args.mode == "distributed-coordinator":
+        if (args.width is None) != (args.height is None):
+            raise ValueError("Supply both transform dimensions together")
+        with own_volume(args.state) as volume, connect(args.cassandra) as ledger:
+            manifest = (
+                build_manifest(args.input)
+                if args.input is not None and not volume.sealed
+                else None
+            )
+            config = (
+                TransformConfig(args.width, args.height)
+                if args.width is not None
+                else TransformConfig()
+                if manifest is not None
+                else None
+            )
+            durable_batch = DurableBatch(
+                ledger, volume, args.batch_id.hex, manifest, config, pins
+            )
+            return _coordinate(args, durable_batch, credentials, stop)
+    with TemporaryDirectory(dir=args.scratch, prefix="tachyron-remote-") as scratch:
+        batch = Batch(
+            build_manifest(args.input),
+            TransformConfig(args.width, args.height),
+            Path(scratch),
+            args.output,
+            pins,
+        )
+        return _coordinate(args, batch, credentials, stop)
+
+
 def _run(args: argparse.Namespace) -> int:
     stop = Event()
 
     def halt(_signum: int, _frame: FrameType | None) -> None:
         stop.set()
 
-    with TemporaryDirectory(dir=args.scratch, prefix="tachyron-remote-") as scratch:
-        previous = signal.signal(signal.SIGTERM, halt)
-        try:
-            ca, cert, key = (
-                args.ca.read_bytes(),
-                args.cert.read_bytes(),
-                args.key.read_bytes(),
-            )
-            if args.mode == "worker":
-                credentials = grpc.ssl_channel_credentials(ca, key, cert)
-                with grpc.secure_channel(
-                    args.target, credentials, options=wire.OPTIONS
-                ) as channel:
-                    Worker(channel, args.id, Path(scratch)).run(stop)
-                return 0 if not stop.is_set() else 1
-            if not 1 <= args.timeout <= 3600:
-                raise ValueError("Batch timeout must be 1-3600 seconds")
-            batch = Batch(
-                build_manifest(args.input),
-                TransformConfig(args.width, args.height),
-                Path(scratch),
-                args.output,
-                _pins(args.allow),
-            )
-            credentials = grpc.ssl_server_credentials(
-                [(key, cert)], ca, require_client_auth=True
-            )
-
-            with listener(batch, args.listen, credentials):
-                deadline = monotonic() + args.timeout
-                while not batch.done():
-                    if stop.wait(0.1) or monotonic() >= deadline:
-                        batch.cancel()
-                        break
-                stop.wait(0.4)
-            sys.stdout.write(json.dumps(batch.results, sort_keys=True) + "\n")
-            return (
-                0
-                if all(result[0] == "succeeded" for result in batch.results.values())
-                else 1
-            )
-        except wire.IndeterminateError:
-            sys.stderr.write("Remote RPC outcome is indeterminate\n")
-            return 1
-        except grpc.RpcError as error:
-            status = error.code()
-            sys.stderr.write(
-                f"Remote RPC rejected ({status.name if status else 'UNKNOWN'})\n"
-            )
-            return 1
-        except (OSError, TypeError, ValueError) as error:
-            sys.stderr.write(f"Remote execution stopped ({type(error).__name__})\n")
-            return 1
-        except KeyboardInterrupt:
-            return 130
-        finally:
-            signal.signal(signal.SIGTERM, previous)
+    previous = signal.signal(signal.SIGTERM, halt)
+    try:
+        return _dispatch(args, stop)
+    except wire.IndeterminateError:
+        sys.stderr.write("Remote RPC or durable ledger outcome is indeterminate\n")
+        return 1
+    except IntegrityError:
+        sys.stderr.write("Durable batch blob missing, unreadable or corrupt\n")
+        return 1
+    except grpc.RpcError as error:
+        status = error.code()
+        sys.stderr.write(
+            f"Remote RPC rejected ({status.name if status else 'UNKNOWN'})\n"
+        )
+        return 1
+    except (OSError, TypeError, ValueError) as error:
+        sys.stderr.write(f"Remote execution stopped ({type(error).__name__})\n")
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":

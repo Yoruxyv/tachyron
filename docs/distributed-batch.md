@@ -1,0 +1,116 @@
+# Durable distributed batch execution
+
+Use the separate Compose configuration to run one sealed grayscale batch with two
+authenticated workers and Cassandra task storage. The supported preview runtime is
+Linux x86-64 with Python 3.13 in the supplied images. The
+[standalone Compose deployment](docker.md) has its own services and data.
+
+## Start a batch
+
+Prepare a dataset directory and a TLS directory outside the checkout. Keep the
+dataset separate from the coordinator's state volume. Use a
+private CA and a distinct leaf certificate and key per service. The coordinator
+certificate needs a DNS SAN for `coordinator`. Each of `coordinator`, `worker1`
+and `worker2` needs its own directory with `ca.pem`, `cert.pem` and `key.pem`.
+Place `allow.json` in the coordinator directory with a JSON object mapping
+`worker1` and `worker2` to their respective lowercase leaf DER SHA-256
+fingerprints. Each container mounts only its own TLS directory. Make its files
+readable by container UID 10001. Keep the CA signing key outside the mounts.
+
+Set `TACHYRON_BATCH_ID` to a new UUID, `TACHYRON_BATCH_INPUT` to the absolute
+dataset directory, and `TACHYRON_BATCH_TLS` to the absolute TLS parent directory.
+Choose a fresh Compose project name for each new batch and retain the project
+name, the UUID and all volumes when resuming that batch.
+
+```sh
+docker compose -p tachyron-batch-a -f compose.distributed.yaml --profile distributed up -d --build
+docker compose -p tachyron-batch-a -f compose.distributed.yaml --profile distributed logs -f coordinator
+```
+
+The storage and worker networks are private. The preview trusts services and
+administrators on the storage network. Cassandra CQL is used on that private
+network. Worker traffic uses pinned client identities and mTLS. The coordinator
+emits a JSON path-to-outcome report. Check its exit status with
+`docker compose -p tachyron-batch-a -f compose.distributed.yaml --profile distributed ps -a`.
+After a healthy run, copy the verified outputs from the named volume.
+
+```sh
+docker compose -p tachyron-batch-a -f compose.distributed.yaml --profile distributed cp coordinator:/state/results ./results
+```
+
+The default transform is 256 × 256 grayscale PNG. The initial snapshot holds up
+to 1,000 inputs at a combined compressed limit of 512 MiB and a per-file limit
+of 32 MiB. The result spool has its own 512 MiB budget, including active
+reservations. Each enrolled worker offers one contained spawn slot. The
+coordinator accepts up to eight enrolled workers and dispatches ready tasks in
+FIFO order. Heartbeats use a 12-second renewable lease with a 90-second attempt
+ceiling and up to three attempts per task. These are preview policy settings.
+
+Three Cassandra nodes have separate identities and named volumes in one logical
+data center. Each storage container is capped at 1,750 MiB and 1.5 CPUs. The
+coordinator and each worker are capped at 512 MiB and one CPU. The
+`storage-fourth` profile adds a fourth logical storage identity. Start it only
+after the three-node cluster is healthy and check available host resources first.
+
+## Recover or cancel
+
+Run the same Compose command with the same project, UUID and retained volumes
+after an abrupt coordinator stop. The sealed manifest supplies the input bytes
+and transform on restart. The standalone CLI for the same mode is
+`python -m tachyron.remote distributed-coordinator` with the optional
+`tachyron[distributed]` dependencies. Its `--help` lists connection, TLS and
+volume arguments. Use `--input` for initial admission and omit it for a
+direct CLI restart.
+
+A successful resume requires the original private local volume and reachable
+Cassandra quorum. The coordinator holds a kernel flock for the volume lifetime.
+The volume must support flock, hard links, atomic rename and file and directory
+fsync. A live owner, a different sealed volume for the same UUID, an admitted
+task missing from Cassandra, or a missing or corrupt committed blob causes an
+explicit failure. A restored clone running concurrently is outside the
+exclusive-volume model. Keep retained volumes and fix the underlying integrity
+or availability problem before retrying. Recovery checks the committed roster
+before recreating missing result links. Repeated success acknowledgements also
+check the retained candidate and its visible result.
+
+SIGTERM and the configured run timeout write a durable cancellation intent.
+Recovery finishes cancellation if the coordinator stops before all pending
+transitions complete. An abrupt process kill without that intent leaves
+nonterminal work eligible for recovery. A worker from the previous boot must
+register again. The old session cannot renew or submit an output.
+
+## Ownership and crash windows
+
+Cassandra uses NetworkTopologyStrategy with RF3 in `datacenter1` and batch
+commit-log synchronization in Compose. The schema is versioned as
+`tachyron_batch.batch_v1` and `tachyron_batch.task_v1`. A stable UUID and the
+ordered input manifest identify the workload. Each ordinal maps to one of
+16 task partitions. Recovery reads only the known partitions, with a
+64-row limit per read. The sealed manifest determines the expected roster.
+
+Conditional writes use `LOCAL_SERIAL` for Paxos and `LOCAL_QUORUM` for commit.
+A separate `LOCAL_SERIAL` read resolves a failed or missing conditional reply.
+The exact transition can be retried while the authoritative row still matches
+the prior revision. A conflicting or unavailable result stops dispatch with
+explicit uncertainty. A terminal reference names a verified, immutable
+candidate that was synced before the ledger transition.
+
+| Transition or interruption | Decision |
+| --- | --- |
+| Seal durable, roster incomplete | Resume bounded idempotent admission before opening the listener. |
+| Empty input | Account for it as `image_failed` without dispatch. |
+| Ready task claimed | Compare the whole prior revision. Persist the new attempt, fence, worker identity and incarnation, session, and coordinator boot. |
+| Active heartbeat | Compare the current owner and revision. Extend the lease within the attempt ceiling. |
+| Lease expires or worker reports a retryable failure | Fence the old attempt and requeue at the tail or record exhaustion. |
+| Cancellation or completion race | Serialize the coordinator transition and compare the authoritative prior revision. The terminal winner is immutable. |
+| Candidate synced, terminal transition unresolved | Keep the private candidate and stop. On recovery, reconcile the ledger before cleaning orphan files or exposing a result. |
+| Terminal transition committed, output alias absent | Verify the candidate, relink the result and sync its directory. |
+| Missing or corrupt committed blob | Stop with an integrity error and retain the terminal row. |
+| Coordinator process dies | Reacquire the same volume lock, serial-read the bounded roster and fence all previously active attempts before dispatch. |
+
+The terminal-state invariant covers visibility of at most one outcome per task.
+A task can execute multiple times. Cassandra replicates task metadata. Input
+and result blobs remain in the coordinator volume. The preview covers
+same-volume process restart and selected quorum faults in the lab. Physical
+failure domains, whole-cluster availability, power-loss behavior, and the
+physical LAN require separate evidence.
