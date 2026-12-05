@@ -117,6 +117,17 @@ class Receipt:
     sequence: int | None = None
 
 
+def _recover_staged(path: Path, expected: Event, image: Path | None) -> Event:
+    stored = Event.decode(expected.subject, read_input(path.parent, path.name, _LIMITS))
+    if stored.key != expected.key:
+        raise ValueError("Staged event differs from its requested identity")
+    if image is not None and stored.image != read_input(
+        image.parent, image.name, _LIMITS
+    ):
+        raise ValueError("Event identity already stages different bytes")
+    return stored
+
+
 def stage(
     root: Path, producer: str, event_id: UUID, generation: int, image: Path | None
 ) -> Event:
@@ -124,14 +135,7 @@ def stage(
     provisional = Event(producer, event_id.hex, generation, b"identity")
     path = root / f"{provisional.key}.event"
     if path.exists():
-        stored = Event.decode(provisional.subject, read_input(root, path.name, _LIMITS))
-        if stored.key != provisional.key:
-            raise ValueError("Staged event differs from its requested identity")
-        if image is not None:
-            candidate = read_input(image.parent, image.name, _LIMITS)
-            if stored.image != candidate:
-                raise ValueError("Event identity already stages different bytes")
-        return stored
+        return _recover_staged(path, provisional, image)
     if image is None:
         raise ValueError("A new event requires an image")
     # The outbox directory contains only application-managed event and receipt files.

@@ -131,20 +131,24 @@ def _coordinate(
     )
 
 
+def _run_worker(
+    args: argparse.Namespace, credentials: grpc.ChannelCredentials, stop: Event
+) -> int:
+    with TemporaryDirectory(dir=args.scratch, prefix="tachyron-remote-") as scratch:
+        with grpc.secure_channel(
+            args.target, credentials, options=wire.OPTIONS
+        ) as channel:
+            worker = Worker(channel, args.id, Path(scratch))
+            run = worker.run_continuous if args.mode == "stream-worker" else worker.run
+            run(stop)
+        return 0 if not stop.is_set() else 1
+
+
 def _dispatch(args: argparse.Namespace, stop: Event) -> int:
     ca, cert, key = args.ca.read_bytes(), args.cert.read_bytes(), args.key.read_bytes()
     if args.mode in ("worker", "stream-worker"):
         credentials = grpc.ssl_channel_credentials(ca, key, cert)
-        with TemporaryDirectory(dir=args.scratch, prefix="tachyron-remote-") as scratch:
-            with grpc.secure_channel(
-                args.target, credentials, options=wire.OPTIONS
-            ) as channel:
-                worker = Worker(channel, args.id, Path(scratch))
-                if args.mode == "stream-worker":
-                    worker.run_continuous(stop)
-                else:
-                    worker.run(stop)
-            return 0 if not stop.is_set() else 1
+        return _run_worker(args, credentials, stop)
     if not 1 <= args.timeout <= 3600:
         raise ValueError("Batch timeout must be 1-3600 seconds")
     pins = _pins(args.allow)

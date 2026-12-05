@@ -45,6 +45,7 @@ ALERT_STREAM = "TACHYRON_STREAM_ALERTS_V1"
 _ALERT_SUBJECT = f"$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.{STREAM}.{CONSUMER}"
 _FILTER = f"{SUBJECT}.*"
 _CAPACITY_ERRORS = frozenset(("maximum messages exceeded", "maximum bytes exceeded"))
+_UNCONFIRMED = Receipt("indeterminate", "Broker acceptance could not be confirmed")
 
 
 class _Provisioner(Protocol):
@@ -177,42 +178,51 @@ def _prior(path: Path) -> Receipt | None:
     return receipt
 
 
+def _refusal(error: APIError, *, uncertain: bool) -> Receipt | None:
+    if error.err_code == 10077 and error.description in _CAPACITY_ERRORS:
+        detail = "Stream capacity reached"
+    elif error.err_code in (10054, 10060):
+        detail = "Broker refused this offer"
+    else:
+        return None
+    return _UNCONFIRMED if uncertain else Receipt("rejected", detail)
+
+
+async def _offer(
+    js: JetStreamContext,
+    subject: str,
+    payload: bytes,
+    headers: dict[str, str],
+    *,
+    uncertain: bool,
+) -> Receipt | None:
+    """Return a final receipt or leave the offer eligible for another attempt."""
+    try:
+        ack = await js.publish(
+            subject, payload, timeout=1, stream=STREAM, headers=headers.copy()
+        )
+    except APIError as error:
+        return _refusal(error, uncertain=uncertain)
+    except (OSError, NATSError):
+        return None
+    if ack.stream != STREAM or ack.seq <= 0:
+        return _UNCONFIRMED
+    if not ack.duplicate:
+        return Receipt("accepted", "Broker accepted ingress", ack.seq)
+    # A stream-wide duplicate does not confirm this offer. Retry without the ID.
+    headers.clear()
+    return None
+
+
 async def _submit(js: JetStreamContext, event: Event, uncertain: bool) -> Receipt:
-    payload = event.encode()
+    subject, payload = event.subject, event.encode()
     headers = {"Nats-Msg-Id": event.transport_id}
     for _ in range(3):
-        try:
-            ack = await js.publish(
-                event.subject,
-                payload,
-                timeout=1,
-                stream=STREAM,
-                headers=headers.copy(),
-            )
-        except APIError as error:
-            pressure = error.err_code == 10077 and error.description in _CAPACITY_ERRORS
-            if pressure or error.err_code in (10054, 10060):
-                if not uncertain:
-                    detail = (
-                        "Stream capacity reached"
-                        if pressure
-                        else "Broker refused this offer"
-                    )
-                    return Receipt("rejected", detail)
-                break
-            uncertain = True
-        except (OSError, NATSError):
-            uncertain = True
-        else:
-            if ack.stream != STREAM or ack.seq <= 0:
-                break
-            if not ack.duplicate:
-                return Receipt("accepted", "Broker accepted ingress", ack.seq)
-            # JetStream deduplicates across the stream. A duplicate reply only
-            # identifies the previous message ID, so this offer needs a fresh ACK.
-            uncertain = True
-            headers = {}
-    return Receipt("indeterminate", "Broker acceptance could not be confirmed")
+        receipt = await _offer(js, subject, payload, headers, uncertain=uncertain)
+        if receipt is not None:
+            return receipt
+        uncertain = True
+    return _UNCONFIRMED
 
 
 async def publish(
