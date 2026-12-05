@@ -259,10 +259,12 @@ describe('dashboard behavior', () => {
     ).getByRole('combobox', { name: 'Processing operation' });
     await user.click(operation);
     const choices = screen.getAllByRole('option');
-    expect(choices).toHaveLength(1);
-    expect(choices[0]).toHaveTextContent('Resize + Grayscale');
-    await user.keyboard('{Enter}');
-    expect(operation).toHaveValue('resize-grayscale-v1');
+    expect(choices.map((choice) => choice.textContent)).toEqual([
+      'Resize + Grayscale',
+      'Resize + RGB',
+    ]);
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(operation).toHaveValue('resize-rgb-v1');
     await user.click(screen.getByRole('link', { name: 'Overview' }));
     expect(
       screen.getByRole('combobox', { name: 'Select benchmark dataset' }),
@@ -602,6 +604,7 @@ describe('dashboard behavior', () => {
       ...request,
       width: 17,
       height: 19,
+      operation: 'resize-rgb-v1' as const,
       seed: 7,
       sampling_interval: 0.25,
       tiny: true,
@@ -621,6 +624,9 @@ describe('dashboard behavior', () => {
       />,
     );
     const expected = pending ?? request;
+    expect(
+      screen.getByRole('combobox', { name: 'Processing operation' }),
+    ).toHaveValue(expected.operation);
     expect(screen.getByLabelText('Width (px)')).toHaveValue(expected.width);
     expect(screen.getByLabelText('Height (px)')).toHaveValue(expected.height);
     expect(

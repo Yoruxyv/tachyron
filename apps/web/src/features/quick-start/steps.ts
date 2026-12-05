@@ -40,8 +40,8 @@ export const steps: readonly {
     targets: ['processing'],
     title: 'Set the image transformation',
     notes: [
-      'Resize + Grayscale is the available operation. Width and height set the output size in pixels. Larger dimensions and different transforms can change the amount of processing and memory needed.',
-      'Keep the transformation and output size fixed across configurations. Reuse takes its transform from the saved calibration.',
+      'Benchmark and Manual can resize to Grayscale or RGB. Grayscale is the default. Width and height set the output size in pixels.',
+      'Keep the transformation and output size fixed across configurations. Adaptive uses Grayscale and Reuse uses its saved calibration.',
     ],
   },
   {

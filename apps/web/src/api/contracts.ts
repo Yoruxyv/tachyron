@@ -3,6 +3,7 @@ export const workers = [1, 2, 4, 8] as const;
 export type WorkerCount = (typeof workers)[number];
 export const maxCustomWorkerCount = 16;
 export const maxCustomConfigurations = 10;
+export const defaultOperation = 'resize-grayscale-v1';
 /** Processing identities supported by the standalone API. */
 export const operationLabels = {
   'resize-grayscale-v1': 'Resize + Grayscale',

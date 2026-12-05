@@ -43,7 +43,10 @@ test('aligns desktop controls and serves the sidebar mark as the favicon', async
       .evaluate((label) => label.scrollWidth <= label.clientWidth),
   ).toBe(true);
   await operation.click();
-  await expect(page.getByRole('option')).toHaveText(['Resize + Grayscale']);
+  await expect(page.getByRole('option')).toHaveText([
+    'Resize + Grayscale',
+    'Resize + RGB',
+  ]);
   await page.keyboard.press('Escape');
   const favicon = await page.locator('link[rel="icon"]').getAttribute('href');
   if (!favicon) throw new Error('The favicon link is missing its asset URL.');

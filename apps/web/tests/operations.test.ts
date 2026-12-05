@@ -69,6 +69,23 @@ describe('C2 dashboard writes', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps Manual acknowledgements with a different pipeline unverified', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json(operation({ operation: 'resize-grayscale-v1' }), {
+          status: 202,
+        }),
+      ),
+    );
+    await expect(
+      startOperation(
+        { ...input, operation: 'resize-rgb-v1' },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ status: 0 });
+  });
+
   it.each([
     ['{"detail":"history_unavailable"}', 503],
     ['<html>Proxy error</html>', 503],

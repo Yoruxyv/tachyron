@@ -71,6 +71,22 @@ describe('benchmark API boundary', () => {
     );
   });
 
+  it('keeps a benchmark acknowledgement with a different pipeline unverified', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(Response.json(job(), { status: 202 })),
+    );
+    await expect(
+      startJob(
+        { ...request, operation: 'resize-rgb-v1' },
+        'key-1',
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ status: 0 });
+  });
+
   it.each([404, 409, 422, 429, 503, 500])(
     'sanitizes HTTP %i and retains bounded retry timing',
     async (status) => {

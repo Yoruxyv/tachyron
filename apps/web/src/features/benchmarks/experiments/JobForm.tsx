@@ -1,14 +1,16 @@
 import { useId, useState, type ReactNode, type SubmitEvent } from 'react';
 
 import {
+  defaultOperation,
   maxCustomConfigurations,
   maxCustomWorkerCount,
+  operationLabels,
   workers,
   type Dataset,
   type RunRequest,
   type WorkerCount,
 } from '@/api/contracts';
-import { parseWorkerCounts } from '@/api/decode';
+import { parseProcessingOperation, parseWorkerCounts } from '@/api/decode';
 import {
   isRunId,
   type OperationMode,
@@ -25,16 +27,13 @@ import type { useOperationalExecution } from '@/features/operations/useOperation
 import DatasetSelect from '@/features/datasets/components/DatasetSelect';
 import WorkerSelector from '../results/WorkerSelector';
 
-const processingOperations = [
-  { value: 'resize-grayscale-v1', label: 'Resize + Grayscale' },
-] as const satisfies readonly {
-  value: RunRequest['operation'];
-  label: string;
-}[];
+const processingOperations = Object.entries(operationLabels).map(
+  ([value, label]) => ({ value, label }),
+);
 
 // Browser defaults and hints mirror RunRequest; the server validates every submission.
 const defaults: Omit<RunRequest, 'dataset_id'> = {
-  operation: processingOperations[0].value,
+  operation: defaultOperation,
   width: 256,
   height: 256,
   repetitions: 5,
@@ -160,19 +159,20 @@ function configurationIsValid(
  * @param props.dataset_id - Registered dataset ID used in the outgoing request.
  * @param props.width - Requested or observed width in pixels.
  * @param props.height - Requested or observed height in pixels.
+ * @param props.operation - Selected pipeline for a Manual run.
  * @param workerCount - Process worker count selected for the current configuration.
  * @param calibrationId - Identifier of the source calibration for the Reuse request.
  */
 function operationBody(
   mode: OperationMode,
-  { dataset_id, width, height }: RunRequest,
+  { dataset_id, width, height, operation }: RunRequest,
   workerCount: WorkerCount,
   calibrationId: string,
 ): OperationRequest {
   if (mode === 'reuse')
     return { dataset_id, mode, calibration_id: calibrationId };
   return mode === 'manual'
-    ? { dataset_id, mode, width, height, workers: workerCount }
+    ? { dataset_id, mode, width, height, operation, workers: workerCount }
     : { dataset_id, mode, width, height };
 }
 
@@ -342,7 +342,7 @@ export default function JobForm({
   const request: RunRequest = pending ?? {
     ...defaults,
     dataset_id: selected,
-    operation: processingOperation,
+    operation: mode === 'adaptive' ? defaultOperation : processingOperation,
     width: Number(width),
     height: Number(height),
     repetitions: Number(repetitions),
@@ -427,13 +427,10 @@ export default function JobForm({
         label="Processing operation"
         value={request.operation}
         options={processingOperations}
-        disabled={fieldsDisabled}
-        onChange={(value) => {
-          const option = processingOperations.find(
-            (entry) => entry.value === value,
-          );
-          if (option) setProcessingOperation(option.value);
-        }}
+        disabled={fieldsDisabled || mode === 'adaptive'}
+        onChange={(value) =>
+          setProcessingOperation(parseProcessingOperation(value))
+        }
       />
     </div>
   );
@@ -565,6 +562,7 @@ export default function JobForm({
               <summary className="disclosure-summary">
                 Benchmark settings{' '}
                 <span className="mono">
+                  {operationLabels[request.operation]} ·{' '}
                   {pending?.width ?? width} × {pending?.height ?? height}
                   {` · ${pending?.repetitions ?? repetitions} runs`}
                   {request.tiny && ' · Quick test'}

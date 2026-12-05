@@ -54,6 +54,9 @@ and delivery observations have distinct sources from saved benchmarks.
    remain available even if the picker shows a different dataset.
    [Folder import limits and recovery](dataset-imports.md)
 2. Choose an execution mode. Set output dimensions for Benchmark, Manual, or Adaptive.
+   Benchmark and Manual offer **Resize + Grayscale** (the default) and
+   **Resize + RGB**. Adaptive fixes the operation to grayscale. Reuse takes
+   its transform from the saved calibration. [Processing operation contract](processing.md#operation-identity)
    - **Benchmark** repeats the same dataset and transform across 1, 2, 4 and 8
      workers by default. Choose the **1 / 2** preset or **Custom** for up to ten
      distinct counts from 1 through 16, subject to server admission. The **Run
@@ -79,6 +82,7 @@ and delivery observations have distinct sources from saved benchmarks.
    The monitor shows acknowledged progress and confirmed worker observations.
    Benchmark progress counts warm-up and repeated batches. Open **Operational
    runs** from Benchmark mode to return to live or retained snapshots.
+   The job and monitor label the admitted operation from the server response.
    [Operational telemetry](operational-telemetry.md#live-worker-monitor)
 4. To stop, request cancellation from the corresponding job card or monitor.
    Dispatched work may still finish. Inspect the final outcome and counts before

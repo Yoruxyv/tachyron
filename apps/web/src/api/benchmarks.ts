@@ -164,18 +164,27 @@ export const getJob = (id: string, signal: AbortSignal) =>
 
 /**
  * Submit or recover one idempotent comparison. HTTP 202 means acceptance only.
- * @param body Fixed-pipeline benchmark configuration.
+ * @param body Benchmark configuration with the selected processing pipeline.
  * @param key Retained identity; retries must reuse the same request body and key.
  * @param signal Submission owner's cancellation.
  * @returns The server's durable job snapshot.
  * @throws {ApiError} Admission, transport, or response validation fails.
  */
 export const startJob = (body: RunRequest, key: string, signal: AbortSignal) =>
-  request('/api/jobs', parseJob, signal, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-    body: JSON.stringify(body),
-  });
+  request(
+    '/api/jobs',
+    (value) => {
+      const job = parseJob(value);
+      if (job.request.operation !== body.operation) throw invalid();
+      return job;
+    },
+    signal,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+      body: JSON.stringify(body),
+    },
+  );
 
 /**
  * Request cooperative cancellation; a running batch can still finish first.

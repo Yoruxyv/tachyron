@@ -1,5 +1,10 @@
 import { request } from './benchmarks';
-import { workers, type WorkerCount } from './contracts';
+import {
+  defaultOperation,
+  workers,
+  type ProcessingOperation,
+  type WorkerCount,
+} from './contracts';
 import {
   array,
   boolean,
@@ -326,7 +331,11 @@ interface OutputSize {
 /** Mode-specific API request, with Reuse tied to an existing calibration. */
 export type OperationRequest = OperationInput &
   (
-    | (OutputSize & { readonly mode: 'manual'; readonly workers: WorkerCount })
+    | (OutputSize & {
+        readonly mode: 'manual';
+        readonly workers: WorkerCount;
+        readonly operation?: ProcessingOperation;
+      })
     | (OutputSize & { readonly mode: 'adaptive' })
     | { readonly mode: 'reuse'; readonly calibration_id: string }
   );
@@ -415,7 +424,12 @@ export function startOperation(body: OperationRequest, signal: AbortSignal) {
         snapshot.mode !== body.mode
       )
         throw invalid();
-      if (body.mode === 'manual' && snapshot.requested_workers !== body.workers)
+      if (
+        body.mode === 'manual' &&
+        (snapshot.requested_workers !== body.workers ||
+          (snapshot.operation !== null &&
+            snapshot.operation !== (body.operation ?? defaultOperation)))
+      )
         throw invalid();
       if (
         body.mode === 'reuse' &&

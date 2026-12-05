@@ -1,4 +1,4 @@
-import { isTerminal, type Job } from '@/api/contracts';
+import { isTerminal, operationLabels, type Job } from '@/api/contracts';
 
 import { datasetLabel, timestamp } from '@/lib/format';
 
@@ -55,7 +55,8 @@ export default function JobProgress({
         <div>
           <h2 id="job-progress-title">Job execution</h2>
           <p title={job.request.dataset_id}>
-            {nameDataset(job.request.dataset_id)} · {job.input_count} images
+            {nameDataset(job.request.dataset_id)} · {job.input_count} images ·{' '}
+            {operationLabels[job.request.operation]}
           </p>
           <p className="mono">{job.id}</p>
         </div>

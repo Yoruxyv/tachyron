@@ -116,7 +116,10 @@ test('starts and automatically attaches a fixed run, recovers on navigation and 
   const { id, request: launch } = await accepted(page, () =>
     start.press('Enter'),
   );
-  expect(launch.postDataJSON()).toEqual(manualBody);
+  expect(launch.postDataJSON()).toEqual({
+    ...manualBody,
+    operation: 'resize-grayscale-v1',
+  });
   await monitor(page)
     .getByRole('button', { name: 'Copy run ID' })
     .press('Enter');
