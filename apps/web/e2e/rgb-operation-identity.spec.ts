@@ -335,7 +335,7 @@ test('rejects unsupported and malformed operations at the real API', async ({
   request,
 }) => {
   const invalidRequests = [
-    ['/api/jobs', { ...input, operation: 'resize-gaussian-blur-v1' }],
+    ['/api/jobs', { ...input, operation: 'resize-gaussian-blur-v2' }],
     ['/api/jobs', { ...input, operation: null }],
     [
       '/api/operations',

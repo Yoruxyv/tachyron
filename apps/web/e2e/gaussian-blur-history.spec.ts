@@ -50,4 +50,9 @@ test('opens API-created blur history while offering only released selector choic
     'Resize + Grayscale',
     'Resize + RGB',
   ]);
+  await page
+    .getByRole('region', { name: 'Experiment Configuration' })
+    .screenshot({
+      path: testInfo.outputPath('operation-dropdown.png'),
+    });
 });
