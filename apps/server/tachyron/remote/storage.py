@@ -128,16 +128,7 @@ class Volume:
         config: TransformConfig | None,
     ) -> tuple[DatasetManifest, TransformConfig, str]:
         """Stage inputs on first admission or validate the retained snapshot."""
-        path = self.root / "seal.json"
-        if self.sealed:
-            raw = read_input(self.root, path.name, DEFAULT_LIMITS)
-            if len(raw) > _SEAL_BYTES:
-                raise ValueError("Durable batch seal exceeds its byte limit")
-        else:
-            if manifest is None or config is None or self.admitted or self.cancelled:
-                raise ValueError("A new durable batch requires an input dataset")
-            raw = self._stage_inputs(batch, manifest, config)
-            _write(path, raw)
+        raw = self._seal_bytes(batch, manifest, config)
         data = cast("Mapping[str, object]", json.loads(raw))
         if (
             data["version"] != 1
@@ -162,6 +153,24 @@ class Volume:
         for digest, size in {(item.sha256, item.size_bytes) for item in entries}:
             self.verify(self.inputs / digest, size, digest)
         return retained, saved, sha256(raw).hexdigest()
+
+    def _seal_bytes(
+        self,
+        batch: str,
+        manifest: DatasetManifest | None,
+        config: TransformConfig | None,
+    ) -> bytes:
+        path = self.root / "seal.json"
+        if not self.sealed:
+            if manifest is None or config is None or self.admitted or self.cancelled:
+                raise ValueError("A new durable batch requires an input dataset")
+            raw = self._stage_inputs(batch, manifest, config)
+            _write(path, raw)
+            return raw
+        raw = read_input(self.root, path.name, DEFAULT_LIMITS)
+        if len(raw) > _SEAL_BYTES:
+            raise ValueError("Durable batch seal exceeds its byte limit")
+        return raw
 
     def _stage_inputs(
         self, batch: str, manifest: DatasetManifest, config: TransformConfig

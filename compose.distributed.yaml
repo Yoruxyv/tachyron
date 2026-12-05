@@ -24,7 +24,7 @@ x-storage: &storage
   cpus: 1.5
   networks: [storage]
   healthcheck:
-    test: ["CMD-SHELL", "nodetool statusbinary | grep -qx running"]
+    test: ['CMD-SHELL', 'nodetool statusbinary | grep -qx running']
     start_period: 90s
     interval: 15s
     timeout: 10s
@@ -46,7 +46,7 @@ x-worker: &worker
       condition: service_healthy
   tmpfs:
     - /scratch:uid=10001,gid=10001,mode=0700,size=256m
-  restart: "no"
+  restart: 'no'
 
 services:
   db1:
@@ -107,21 +107,45 @@ services:
     init: true
     mem_limit: 512m
     cpus: 1
-    restart: "no"
+    restart: 'no'
     healthcheck:
-      test: ["CMD", "/app/.venv/bin/python", "-c", "import socket; socket.create_connection(('127.0.0.1', 5443), 1).close()"]
+      test:
+        [
+          'CMD',
+          '/app/.venv/bin/python',
+          '-c',
+          "import socket; socket.create_connection(('127.0.0.1', 5443), 1).close()",
+        ]
       start_period: 30s
       interval: 2s
       timeout: 2s
       retries: 120
   worker1:
     <<: *worker
-    command: [worker, "--target=coordinator:5443", "--id=worker1", "--scratch=/scratch", "--ca=/tls/ca.pem", "--cert=/tls/cert.pem", "--key=/tls/key.pem"]
+    command:
+      [
+        worker,
+        '--target=coordinator:5443',
+        '--id=worker1',
+        '--scratch=/scratch',
+        '--ca=/tls/ca.pem',
+        '--cert=/tls/cert.pem',
+        '--key=/tls/key.pem',
+      ]
     volumes:
       - ${TACHYRON_BATCH_TLS:?Set the per-service TLS parent directory}/worker1:/tls:ro
   worker2:
     <<: *worker
-    command: [worker, "--target=coordinator:5443", "--id=worker2", "--scratch=/scratch", "--ca=/tls/ca.pem", "--cert=/tls/cert.pem", "--key=/tls/key.pem"]
+    command:
+      [
+        worker,
+        '--target=coordinator:5443',
+        '--id=worker2',
+        '--scratch=/scratch',
+        '--ca=/tls/ca.pem',
+        '--cert=/tls/cert.pem',
+        '--key=/tls/key.pem',
+      ]
     volumes:
       - ${TACHYRON_BATCH_TLS:?Set the per-service TLS parent directory}/worker2:/tls:ro
 

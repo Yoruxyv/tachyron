@@ -95,18 +95,18 @@ the prior revision. A conflicting or unavailable result stops dispatch with
 explicit uncertainty. A terminal reference names a verified, immutable
 candidate that was synced before the ledger transition.
 
-| Transition or interruption | Decision |
-| --- | --- |
-| Seal durable, roster incomplete | Resume bounded idempotent admission before opening the listener. |
-| Empty input | Account for it as `image_failed` without dispatch. |
-| Ready task claimed | Compare the whole prior revision. Persist the new attempt, fence, worker identity and incarnation, session, and coordinator boot. |
-| Active heartbeat | Compare the current owner and revision. Extend the lease within the attempt ceiling. |
-| Lease expires or worker reports a retryable failure | Fence the old attempt and requeue at the tail or record exhaustion. |
-| Cancellation or completion race | Serialize the coordinator transition and compare the authoritative prior revision. The terminal winner is immutable. |
-| Candidate synced, terminal transition unresolved | Keep the private candidate and stop. On recovery, reconcile the ledger before cleaning orphan files or exposing a result. |
-| Terminal transition committed, output alias absent | Verify the candidate, relink the result and sync its directory. |
-| Missing or corrupt committed blob | Stop with an integrity error and retain the terminal row. |
-| Coordinator process dies | Reacquire the same volume lock, serial-read the bounded roster and fence all previously active attempts before dispatch. |
+| Transition or interruption                          | Decision                                                                                                                          |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Seal durable, roster incomplete                     | Resume bounded idempotent admission before opening the listener.                                                                  |
+| Empty input                                         | Account for it as `image_failed` without dispatch.                                                                                |
+| Ready task claimed                                  | Compare the whole prior revision. Persist the new attempt, fence, worker identity and incarnation, session, and coordinator boot. |
+| Active heartbeat                                    | Compare the current owner and revision. Extend the lease within the attempt ceiling.                                              |
+| Lease expires or worker reports a retryable failure | Fence the old attempt and requeue at the tail or record exhaustion.                                                               |
+| Cancellation or completion race                     | Serialize the coordinator transition and compare the authoritative prior revision. The terminal winner is immutable.              |
+| Candidate synced, terminal transition unresolved    | Keep the private candidate and stop. On recovery, reconcile the ledger before cleaning orphan files or exposing a result.         |
+| Terminal transition committed, output alias absent  | Verify the candidate, relink the result and sync its directory.                                                                   |
+| Missing or corrupt committed blob                   | Stop with an integrity error and retain the terminal row.                                                                         |
+| Coordinator process dies                            | Reacquire the same volume lock, serial-read the bounded roster and fence all previously active attempts before dispatch.          |
 
 The terminal-state invariant covers visibility of at most one outcome per task.
 A task can execute multiple times. Cassandra replicates task metadata. Input

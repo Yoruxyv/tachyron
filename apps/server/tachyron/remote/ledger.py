@@ -236,25 +236,31 @@ class Ledger:
             raise ValueError("Distributed batch must have 1-1000 tasks")
         tasks: dict[int, Task] = {}
         for shard in range(min(count, _SHARDS)):
-            rows = self._read(
-                "SELECT ordinal, payload FROM tachyron_batch.task_v1 "
-                "WHERE batch_id = %s AND shard = %s LIMIT 64",
-                batch,
-                shard,
-            )
-            for row in rows:
-                ordinal = row.ordinal
-                if not 0 <= ordinal < count or ordinal % _SHARDS != shard:
-                    raise ValueError("Ledger contains a task outside the sealed roster")
-                tasks[ordinal] = Task(**json.loads(row.payload))
-        for ordinal in range(count):
-            if ordinal in tasks:
-                continue
-            if resume:
-                raise ValueError("Previously admitted task is missing from the ledger")
+            tasks.update(self._read_task_partition(batch, shard, count))
+        missing = set(range(count)) - tasks.keys()
+        if missing and resume:
+            raise ValueError("Previously admitted task is missing from the ledger")
+        for ordinal in sorted(missing):
             task = Task()
             self.write(batch, ordinal, None, task)
             tasks[ordinal] = task
+        return tasks
+
+    def _read_task_partition(
+        self, batch: str, shard: int, count: int
+    ) -> dict[int, Task]:
+        rows = self._read(
+            "SELECT ordinal, payload FROM tachyron_batch.task_v1 "
+            "WHERE batch_id = %s AND shard = %s LIMIT 64",
+            batch,
+            shard,
+        )
+        tasks: dict[int, Task] = {}
+        for row in rows:
+            ordinal = row.ordinal
+            if not 0 <= ordinal < count or ordinal % _SHARDS != shard:
+                raise ValueError("Ledger contains a task outside the sealed roster")
+            tasks[ordinal] = Task(**json.loads(row.payload))
         return tasks
 
     def write(self, batch: str, ordinal: int, before: Task | None, after: Task) -> None:
