@@ -138,7 +138,9 @@ function readableCode(code: string) {
   return code.replaceAll('_', ' ');
 }
 
-const calibrationErrors: Readonly<Partial<Record<string, string>>> = {
+const issueMessages: Readonly<Partial<Record<string, string>>> = {
+  resource_limit:
+    'The run exceeded an output, disk, or memory limit. Try smaller dimensions or fewer workers, and check free disk space.',
   calibration_unavailable:
     'The source calibration could not be found on this server.',
   calibration_invalid:
@@ -157,8 +159,8 @@ const calibrationErrors: Readonly<Partial<Record<string, string>>> = {
  * @param code - Machine-readable event or failure code to validate or present.
  */
 function reportedIssue(code: string) {
-  return Object.hasOwn(calibrationErrors, code)
-    ? calibrationErrors[code]
+  return Object.hasOwn(issueMessages, code)
+    ? issueMessages[code]
     : readableCode(code);
 }
 

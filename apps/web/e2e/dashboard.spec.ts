@@ -46,6 +46,8 @@ test('aligns desktop controls and serves the sidebar mark as the favicon', async
   await expect(page.getByRole('option')).toHaveText([
     'Resize + Grayscale',
     'Resize + RGB',
+    'Resize + Gaussian Blur',
+    'Resize + Edge Detection',
   ]);
   await page.keyboard.press('Escape');
   const favicon = await page.locator('link[rel="icon"]').getAttribute('href');

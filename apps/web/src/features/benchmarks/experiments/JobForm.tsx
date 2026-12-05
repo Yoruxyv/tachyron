@@ -7,6 +7,7 @@ import {
   operationLabels,
   workers,
   type Dataset,
+  type ProcessingOperation,
   type RunRequest,
   type WorkerCount,
 } from '@/api/contracts';
@@ -27,9 +28,18 @@ import type { useOperationalExecution } from '@/features/operations/useOperation
 import DatasetSelect from '@/features/datasets/components/DatasetSelect';
 import WorkerSelector from '../results/WorkerSelector';
 
-const processingOperations = ([defaultOperation, 'resize-rgb-v1'] as const).map(
-  (value) => ({ value, label: operationLabels[value] }),
+const processingOperations = Object.entries(operationLabels).map(
+  ([value, label]) => ({ value, label }),
 );
+
+const operationDescriptions: Record<ProcessingOperation, string> = {
+  'resize-grayscale-v1': 'Resize and convert to grayscale.',
+  'resize-rgb-v1': 'Resize and preserve normalized color in RGB.',
+  'resize-gaussian-blur-v1':
+    'Soften resized RGB with a fixed 2 px radius. Large outputs or more workers require more memory.',
+  'resize-edge-detection-v1':
+    'Highlight local contrast in resized grayscale. The outer border keeps its grayscale values.',
+};
 
 // Browser defaults and hints mirror RunRequest; the server validates every submission.
 const defaults: Omit<RunRequest, 'dataset_id'> = {
@@ -425,6 +435,7 @@ export default function JobForm({
       <Select
         id={`${id}-operation`}
         label="Processing operation"
+        descriptionId={`${id}-operation-note`}
         value={request.operation}
         options={processingOperations}
         disabled={fieldsDisabled || mode === 'adaptive'}
@@ -432,6 +443,9 @@ export default function JobForm({
           setProcessingOperation(parseProcessingOperation(value))
         }
       />
+      <p id={`${id}-operation-note`} className="fine-print">
+        {operationDescriptions[request.operation]}
+      </p>
     </div>
   );
   const repetitionsField = (

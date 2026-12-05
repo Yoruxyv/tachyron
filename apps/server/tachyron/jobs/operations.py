@@ -117,6 +117,12 @@ class OperationalJob:
             return "FAILED", "workload_busy"
         except WorkerExecutionError:
             return "UNCONFIRMED", "execution_unconfirmed"
+        except ProcessingError as error:
+            return "FAILED", (
+                "resource_limit"
+                if error.code == "resource_limit"
+                else "operation_failure"
+            )
         except (OSError, ValueError, psutil.Error):
             return "FAILED", "operation_failure"
 

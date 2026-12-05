@@ -54,9 +54,12 @@ and delivery observations have distinct sources from saved benchmarks.
    remain available even if the picker shows a different dataset.
    [Folder import limits and recovery](dataset-imports.md)
 2. Choose an execution mode. Set output dimensions for Benchmark, Manual, or Adaptive.
-   Benchmark and Manual offer **Resize + Grayscale** (the default) and
-   **Resize + RGB**. Adaptive fixes the operation to grayscale. Reuse takes
-   its transform from the saved calibration. [Processing operation contract](processing.md#operation-identity)
+   Benchmark and Manual offer **Resize + Grayscale** (the default), **Resize + RGB**,
+   **Resize + Gaussian Blur**, and **Resize + Edge Detection**. Gaussian Blur softens
+   resized RGB using a fixed 2 px radius and needs extra worker memory. Edge
+   Detection highlights local contrast in resized grayscale and keeps its outer
+   border. Adaptive uses Grayscale. Reuse takes its grayscale transform from the
+   saved calibration. [Processing operation contract](processing.md#operation-identity)
    - **Benchmark** repeats the same dataset and transform across 1, 2, 4 and 8
      workers by default. Choose the **1 / 2** preset or **Custom** for up to ten
      distinct counts from 1 through 16, subject to server admission. The **Run
@@ -68,6 +71,8 @@ and delivery observations have distinct sources from saved benchmarks.
      measured repetitions to check functionality. Its timings are unsuitable for
      performance comparisons. [Benchmark policy](benchmarking.md)
    - **Manual** processes the registered dataset once with 1, 2, 4 or 8 workers.
+     If the server reports a resource limit, reduce dimensions or workers and
+     check available memory and disk space.
    - **Adaptive** profiles and evaluates bounded samples before processing the full
      dataset once. It can abstain and fall back to one worker. Compare total time,
      including calibration, against a fixed run. [Adaptive policy](adaptive-execution.md)

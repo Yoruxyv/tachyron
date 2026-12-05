@@ -198,7 +198,7 @@ Select **Download diagnostics** in the Live Worker Monitor to save a JSON
 summary of the server's current retained snapshot. The loopback endpoint
 `GET /api/operations/{run_id}/diagnostics` uses the same request header as the
 status endpoint and returns the same export. It includes final-work counts,
-the cancellation flag, stable error codes, and grouped worker exits from
+the cancellation flag, the admitted operation when known, stable error codes, and grouped worker exits from
 the latest pool and retained events. Calibration exits are labeled separately.
 Eviction and transport counters describe observed gaps. The dashboard reports
 acknowledged image failures in aggregate. The CLI can also count each

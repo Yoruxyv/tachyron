@@ -40,7 +40,8 @@ export const steps: readonly {
     targets: ['processing'],
     title: 'Set the image transformation',
     notes: [
-      'Benchmark and Manual can resize to Grayscale or RGB. Grayscale is the default. Width and height set the output size in pixels.',
+      'Benchmark and Manual offer Grayscale (default), RGB, Gaussian Blur, and Edge Detection. Width and height set the output size before any filter runs.',
+      'Gaussian Blur uses a fixed 2 px radius and needs extra worker memory. Edge Detection highlights local contrast in grayscale and keeps the outer border.',
       'Keep the transformation and output size fixed across configurations. Adaptive uses Grayscale and Reuse uses its saved calibration.',
     ],
   },

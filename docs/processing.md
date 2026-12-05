@@ -152,11 +152,11 @@ when investigating parity. Do not assume JPEG input bytes should equal PNG outpu
 | ----------------------- | -------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
 | Resize + Grayscale      | `resize-grayscale-v1`      | Existing luma conversion, mode `L`                                 | Supported and default                                |
 | Resize + RGB            | `resize-rgb-v1`            | Preserve normalized color, mode `RGB`                              | Supported for local processing, Benchmark and Manual |
-| Resize + Gaussian Blur  | `resize-gaussian-blur-v1`  | Fixed Pillow Gaussian blur at radius 2.0 output pixels, mode `RGB` | Supported for CLI, Benchmark API and Manual API      |
-| Resize + Edge Detection | `resize-edge-detection-v1` | Grayscale conversion and fixed Pillow `FIND_EDGES`, mode `L`       | Supported for CLI, Benchmark API and Manual API      |
+| Resize + Gaussian Blur  | `resize-gaussian-blur-v1`  | Fixed Pillow Gaussian blur at radius 2.0 output pixels, mode `RGB` | Supported for local processing, Benchmark and Manual |
+| Resize + Edge Detection | `resize-edge-detection-v1` | Grayscale conversion and fixed Pillow `FIND_EDGES`, mode `L`       | Supported for local processing, Benchmark and Manual |
 
-The dashboard can read and label saved Gaussian Blur and Edge Detection records.
-Its selector offers Grayscale and RGB. A change in pixel semantics requires a new
+The dashboard exposes all four operations in Benchmark and Manual with
+Grayscale as the default. A change in pixel semantics requires a new
 versioned ID. Enable a new ID in API writers and readers together so a saved run
 can always be displayed. Adaptive, Reuse, and the distributed preview currently
 use the grayscale contract.

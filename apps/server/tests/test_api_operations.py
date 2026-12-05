@@ -336,6 +336,32 @@ def test_adaptive_api_reports_the_measured_decision(
     assert selection["fallback"] is fallback
 
 
+def test_manual_filter_capacity_refusal_is_retained(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the safe resource code and admitted pipeline when a pool cannot start.
+
+    Args:
+        tmp_path: Test-owned dataset and receipt directories.
+        monkeypatch: Scope the deterministic stale-headroom refusal.
+    """
+    settings = _settings(tmp_path)
+    operation = "resize-gaussian-blur-v1"
+    monkeypatch.setattr(runner, "has_worker_capacity", Mock(return_value=False))
+    with local_client(create_app(settings)) as client:
+        path, accepted = _submit(client, {**_MANUAL, "operation": operation})
+        finished = _wait(client, path, _state_is_terminal)
+        diagnostics = client.get(f"{path}/diagnostics").json()
+    assert finished.state == "FAILED"
+    assert finished.error_code == "resource_limit"
+    assert finished.pool is None
+    assert finished.progress["not_started"] == 3
+    assert diagnostics["operation"] == operation
+    assert diagnostics["error_code"] == "resource_limit"
+    assert not (settings.data_dir / "operations" / accepted.run_id).exists()
+
+
 def test_operation_never_overwrites_an_existing_output_namespace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

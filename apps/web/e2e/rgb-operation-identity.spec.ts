@@ -121,6 +121,8 @@ test('submits both benchmark operations and recovers the same RGB request after 
   await expect(page.getByRole('option')).toHaveText([
     'Resize + Grayscale',
     'Resize + RGB',
+    'Resize + Gaussian Blur',
+    'Resize + Edge Detection',
   ]);
   await page.screenshot({
     path: testInfo.outputPath('benchmark-selector-mobile.png'),
@@ -324,6 +326,7 @@ test('executes both Manual pipelines and shows the retained RGB identity after r
   expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({
     source: 'live_snapshot',
     state: 'COMPLETED',
+    operation: rgb,
     work: { succeeded: 8, failed: 0, unknown: 0 },
   });
   await page.screenshot({

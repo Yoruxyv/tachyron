@@ -13,7 +13,7 @@ from tachyron.execution.reuse import CalibrationErrorCode
 from tachyron.execution.storage import _array, _integer, _object, inspect_execution
 from tachyron.execution.telemetry_storage import _validated_telemetry
 from tachyron.processing.dataset import dataset_root
-from tachyron.processing.models import ErrorCode
+from tachyron.processing.models import ErrorCode, PipelineId
 
 _INPUT_CODES = {"input_changed", "invalid_image", "unsupported_image"}
 _IMAGE_CODES = frozenset(get_args(ErrorCode))
@@ -75,6 +75,7 @@ class DiagnosticSummary:
     failure_kinds: list[str]
     telemetry: TelemetryEvidence
     notes: list[str]
+    operation: PipelineId | None = None
     schema_version: Literal[1] = 1
     mode: Literal["worker-failure-diagnostics-v1"] = "worker-failure-diagnostics-v1"
 
@@ -325,6 +326,7 @@ def diagnose_snapshot(snapshot: LiveSnapshot) -> DiagnosticSummary:
         notes.append(_EXIT_NOTE)
     return DiagnosticSummary(
         source="live_snapshot",
+        operation=snapshot.operation,
         state=snapshot.state,
         requested_workers=(
             snapshot.pool.requested_workers

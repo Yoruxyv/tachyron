@@ -91,6 +91,7 @@ function rejection(error: unknown) {
       return 'The server declined this run because another workload is active. Wait for it to finish before starting again.';
     case 400:
     case 422:
+      if (error.code === 'resource_limit') return error.message;
       return 'The server rejected this configuration. Check the dataset, dimensions, and worker count.';
     case 404:
       return 'That dataset is unavailable. Choose a registered dataset and try again.';

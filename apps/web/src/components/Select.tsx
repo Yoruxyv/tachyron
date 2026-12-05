@@ -21,6 +21,7 @@ export interface SelectOption {
  * @param props.value - Raw value or current selection supplied to this operation.
  * @param props.onChange - Callback that receives a committed control value.
  * @param props.label - Accessible display label for the control or metric.
+ * @param props.descriptionId - Optional ID of the text describing this control.
  * @param props.id - Stable identifier of the selected or retained entity.
  * @param props.disabled - Whether the caller has blocked this interaction.
  * @param props.header - Header content or metadata shown with the control.
@@ -32,6 +33,7 @@ export default function Select({
   value,
   onChange,
   label,
+  descriptionId,
   id,
   disabled = false,
   header = false,
@@ -41,6 +43,7 @@ export default function Select({
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly label: string;
+  readonly descriptionId?: string;
   readonly id?: string | undefined;
   readonly disabled?: boolean;
   readonly header?: boolean;
@@ -282,6 +285,7 @@ export default function Select({
         type="button"
         role="combobox"
         aria-label={label}
+        aria-describedby={descriptionId}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listId}

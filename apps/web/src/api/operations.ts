@@ -505,6 +505,7 @@ export function getOperationDiagnostics(runId: string, signal: AbortSignal) {
         summary.source !== 'live_snapshot'
       )
         throw invalid();
+      optional(summary.operation, parseProcessingOperation);
       return summary;
     },
     signal,

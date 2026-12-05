@@ -36,14 +36,17 @@ const messages: Record<number, string> = {
 };
 
 /**
- * Read the allowlisted 503 code needed to distinguish a refused request from uncertain acceptance.
+ * Read an allowlisted admission code without exposing arbitrary response text.
  *
  * @param response - HTTP response carrying the status, headers, or body to inspect.
- * @param expected - Expected metadata used to match the retained evidence.
+ * @param unavailableCode - Caller-allowlisted service unavailable code.
  * @returns The recognized refusal code, or an unavailable value if the payload does not establish it.
  */
-async function readUnavailableCode(response: Response, expected?: string) {
-  if (response.status !== 503 || response.redirected || !expected) return '';
+async function readAdmissionCode(response: Response, unavailableCode?: string) {
+  if (response.redirected) return '';
+  const expected = response.status === 422 ? 'resource_limit' : unavailableCode;
+  if ((response.status !== 422 && response.status !== 503) || !expected)
+    return '';
   try {
     const body: unknown = await response.json();
     if (
@@ -101,11 +104,16 @@ export async function request<T>(
     const seconds = header === null ? NaN : Number(header);
     const dateDelay = header === null ? NaN : Date.parse(header) - Date.now();
     const delay = Number.isFinite(seconds) ? seconds * 1000 : dateDelay;
+    const code = await readAdmissionCode(response, unavailableCode);
+    const message =
+      code === 'resource_limit'
+        ? 'The configuration exceeds a processing resource limit. Try a smaller dataset or smaller output dimensions.'
+        : (messages[response.status] ?? 'The API request failed. Try again.');
     throw new ApiError(
-      messages[response.status] ?? 'The API request failed. Try again.',
+      message,
       response.status,
       Number.isFinite(delay) ? Math.max(1000, Math.min(delay, 60000)) : 1000,
-      await readUnavailableCode(response, unavailableCode),
+      code,
     );
   }
   try {

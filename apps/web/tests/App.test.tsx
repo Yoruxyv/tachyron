@@ -262,6 +262,8 @@ describe('dashboard behavior', () => {
     expect(choices.map((choice) => choice.textContent)).toEqual([
       'Resize + Grayscale',
       'Resize + RGB',
+      'Resize + Gaussian Blur',
+      'Resize + Edge Detection',
     ]);
     await user.keyboard('{ArrowDown}{Enter}');
     expect(operation).toHaveValue('resize-rgb-v1');

@@ -5,6 +5,7 @@ import argparse
 import os
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Thread
 from time import sleep
@@ -78,6 +79,19 @@ def prepare_operational_datasets(root: Path) -> dict[str, Path]:
     return datasets
 
 
+def prepare_filter_dataset(root: Path) -> Path:
+    """Register two copies of a patterned RGB input with distinct pixel impulses."""
+    directory = root / "filters"
+    directory.mkdir()
+    pixels = bytearray([0, 0, 50] * 15)
+    pixels[0] = 255
+    pixels[22] = 255
+    with Image.frombytes("RGB", (5, 3), bytes(pixels)) as image:
+        for name in ("a", "b"):
+            image.save(directory / f"{name}.png")
+    return directory
+
+
 def observed_test_image(
     root: Path,
     entry: ManifestEntry,
@@ -138,11 +152,18 @@ def serve(
     The audit default has no datasets or history and cannot start image work.
     Temporary files are removed only after the API lifespan finishes cleanup.
     """
-    with tempfile.TemporaryDirectory(prefix="tachyron-browser-") as directory:
+    evidence = os.environ.get("TACHYRON_BROWSER_EVIDENCE_DIR")
+    workspace = (
+        nullcontext(tempfile.mkdtemp(prefix="tachyron-browser-", dir=evidence))
+        if evidence
+        else tempfile.TemporaryDirectory(prefix="tachyron-browser-")
+    )
+    with workspace as directory:
         root = Path(directory)
         datasets = prepare_dataset(root) if with_test_dataset else {}
         if with_operational_datasets:
             datasets.update(prepare_operational_datasets(root))
+            datasets["filter-test"] = prepare_filter_dataset(root)
             operational.process_image = observed_test_image
         server = uvicorn.Server(
             uvicorn.Config(
