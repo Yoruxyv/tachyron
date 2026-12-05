@@ -86,34 +86,26 @@ def _equal(actual: object, expected: object) -> None:
         raise ValueError(f"Evidence mismatch: {actual!r} != {expected!r}")
 
 
-def recompute(data: Evidence) -> dict[str, object]:
-    """Check exported claims using only raw rows, clocks, and counters."""
-    _equal(data["version"], 1)
-    rows = data.get("rows", [])
-    _equal(
-        data["states"], dict(Counter(row["state"] for row in rows)) if rows else None
+def _verify_backlog(backlog: Backlog | None) -> None:
+    if backlog is None or "records" not in backlog:
+        return
+    counts = Counter(backlog["records"].values())
+    _equal(len(backlog["records"]), backlog.get("distinct_ids"))
+    _equal(counts["pending"], backlog.get("known_pending"))
+    _equal(counts["unknown"], backlog.get("unknown"))
+    variants = backlog.get("variant_counts", {})
+    conflicts = sum(
+        variants.get(key, 1) > 1 or state == "conflict"
+        for key, state in backlog["records"].items()
     )
-    _equal(data["attempts"], sum(row["attempt"] for row in rows) if rows else None)
+    _equal(conflicts, backlog.get("conflicts"))
     _equal(
-        data["retries"],
-        sum(max(0, row["attempt"] - 1) for row in rows) if rows else None,
+        backlog["logical_backlog"],
+        counts["pending"] if backlog["status"] == "verified" else None,
     )
-    backlog = data.get("logical_backlog")
-    if backlog and "records" in backlog:
-        counts = Counter(backlog["records"].values())
-        _equal(len(backlog["records"]), backlog.get("distinct_ids"))
-        _equal(counts["pending"], backlog.get("known_pending"))
-        _equal(counts["unknown"], backlog.get("unknown"))
-        variants = backlog.get("variant_counts", {})
-        conflicts = sum(
-            variants.get(key, 1) > 1 or state == "conflict"
-            for key, state in backlog["records"].items()
-        )
-        _equal(conflicts, backlog.get("conflicts"))
-        _equal(
-            backlog["logical_backlog"],
-            counts["pending"] if backlog["status"] == "verified" else None,
-        )
+
+
+def _verify_latencies(data: Evidence) -> None:
     for kind, reported in data["latencies"].items():
         intervals = [
             row
@@ -130,34 +122,59 @@ def recompute(data: Evidence) -> dict[str, object]:
         _equal(reported["observations"], len(intervals))
         _equal(reported["samples"], len(values))
         _equal(reported["censored"], len(intervals) - len(values))
-        for value, rank, minimum in (
-            (reported["p50"], 50, 1),
-            (reported["p95"], 95, 20),
-            (reported["p99"], 99, 100),
-        ):
-            _equal(value, _quantile(values, rank, minimum))
-    for node in data["node_resources"]:
-        measure = node.get("cpu_core_percent")
-        if measure is None:
-            continue
-        previous, current = node.get("previous"), node.get("current")
-        if previous is None or current is None:
-            raise ValueError("CPU reading is missing its raw samples")
-        _equal(current["boot"], previous["boot"])
-        _equal(current["start_ticks"], previous["start_ticks"])
-        used = current["usage_us"] - previous["usage_us"]
-        elapsed = current["uptime_us"] - previous["uptime_us"]
-        if not 0 < elapsed <= 90_000_000 or used < 0:
-            raise ValueError("CPU rate crosses an invalid sampling interval")
-        if not isclose(measure, used / elapsed * 100):
-            raise ValueError("CPU rate differs from raw cgroup counters")
+        _equal(reported["p50"], _quantile(values, 50, 1))
+        _equal(reported["p95"], _quantile(values, 95, 20))
+        _equal(reported["p99"], _quantile(values, 99, 100))
+
+
+def _verify_node(node: Node) -> None:
+    measure = node.get("cpu_core_percent")
+    if measure is None:
+        return
+    previous, current = node.get("previous"), node.get("current")
+    if previous is None or current is None:
+        raise ValueError("CPU reading is missing its raw samples")
+    _equal(current["boot"], previous["boot"])
+    _equal(current["start_ticks"], previous["start_ticks"])
+    used = current["usage_us"] - previous["usage_us"]
+    elapsed = current["uptime_us"] - previous["uptime_us"]
+    if not 0 < elapsed <= 90_000_000 or used < 0:
+        raise ValueError("CPU rate crosses an invalid sampling interval")
+    if not isclose(measure, used / elapsed * 100):
+        raise ValueError("CPU rate differs from raw cgroup counters")
+
+
+def _output_rates(samples: list[Point]) -> list[float]:
     rates: list[float] = []
-    for old, new in pairwise(data["samples"]):
+    for old, new in pairwise(samples):
         elapsed = new["elapsed_seconds"] - old["elapsed_seconds"]
         a, b = old["committed_successes"], new["committed_successes"]
         if 0 < elapsed <= 5 and a is not None and b is not None and b >= a:
             rates.append((b - a) / elapsed)
-    return {"task_rows": len(rows), "output_rates_per_second": rates, "verified": True}
+    return rates
+
+
+def recompute(data: Evidence) -> dict[str, object]:
+    """Check exported claims using only raw rows, clocks, and counters."""
+    _equal(data["version"], 1)
+    rows = data.get("rows", [])
+    _equal(
+        data["states"], dict(Counter(row["state"] for row in rows)) if rows else None
+    )
+    _equal(data["attempts"], sum(row["attempt"] for row in rows) if rows else None)
+    _equal(
+        data["retries"],
+        sum(max(0, row["attempt"] - 1) for row in rows) if rows else None,
+    )
+    _verify_backlog(data.get("logical_backlog"))
+    _verify_latencies(data)
+    for node in data["node_resources"]:
+        _verify_node(node)
+    return {
+        "task_rows": len(rows),
+        "output_rates_per_second": _output_rates(data["samples"]),
+        "verified": True,
+    }
 
 
 def main() -> None:

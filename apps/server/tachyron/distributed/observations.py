@@ -287,8 +287,8 @@ class Observations:
             )
             self.batch_requested = None
 
-    def _latency_rows(self) -> list[Interval]:
-        rows = list(self.intervals)
+    def _claim_intervals(self) -> list[Interval]:
+        rows: list[Interval] = []
         release = {
             (row.workload, row.boot): row.elapsed_seconds for row in self.releases
         }
@@ -297,34 +297,37 @@ class Observations:
             key = (row.workload, row.boot, row.ordinal)
             if row.after_state == "queued":
                 ready[key] = row.elapsed_seconds
-            if row.before_state == "queued" and row.after_state == "active":
-                kind = (
-                    "release_to_first_claim"
-                    if row.attempt == 1
-                    else "retry_ready_to_claim"
+                continue
+            if row.before_state != "queued" or row.after_state != "active":
+                continue
+            if row.attempt == 1:
+                kind, begin = "release_to_first_claim", release.get(key[:2])
+            else:
+                kind, begin = "retry_ready_to_claim", ready.get(key)
+            rows.append(
+                Interval(
+                    kind,
+                    self.boot,
+                    begin,
+                    row.elapsed_seconds,
+                    None if begin is not None else "boundary_not_observed",
                 )
-                begin = release.get(key[:2]) if row.attempt == 1 else ready.get(key)
-                rows.append(
-                    Interval(
-                        kind,
-                        self.boot,
-                        begin,
-                        row.elapsed_seconds,
-                        None if begin is not None else "boundary_not_observed",
-                    )
-                )
-        for key, started in self.offer_starts.items():
-            if key not in self.paired:
-                rows.append(
-                    Interval(
-                        "api_offer_to_confirmed_terminal",
-                        self.boot,
-                        started,
-                        None,
-                        "terminal_not_observed",
-                    )
-                )
+            )
         return rows
+
+    def _latency_rows(self) -> list[Interval]:
+        awaiting_terminal = (
+            Interval(
+                "api_offer_to_confirmed_terminal",
+                self.boot,
+                started,
+                None,
+                "terminal_not_observed",
+            )
+            for key, started in self.offer_starts.items()
+            if key not in self.paired
+        )
+        return [*self.intervals, *self._claim_intervals(), *awaiting_terminal]
 
     @staticmethod
     def _worker(identity: str, batch: DurableBatch) -> WorkerObservation:
