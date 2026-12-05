@@ -18,7 +18,7 @@ import {
 import { dataset, detail, job, metrics, request, summaries } from './fixtures';
 
 describe('benchmark API boundary', () => {
-  it.each(['resize-grayscale-v1', 'resize-rgb-v1'])(
+  it.each(['resize-grayscale-v1', 'resize-rgb-v1', 'resize-gaussian-blur-v1'])(
     'reads saved operation identity %s in list and detail',
     (operation) => {
       const saved = { ...job(), request: { ...request, operation } };
@@ -31,17 +31,21 @@ describe('benchmark API boundary', () => {
     },
   );
 
-  it.each([undefined, null, 1, 'toString', 'resize-rgb-v2'])(
-    'refuses invalid benchmark operation metadata (%s)',
-    (operation) => {
-      expect(() =>
-        parseHistoryItem({
-          job: { ...job(), request: { ...request, operation } },
-          summaries: null,
-        }),
-      ).toThrow('invalid response');
-    },
-  );
+  it.each([
+    undefined,
+    null,
+    1,
+    'toString',
+    'resize-rgb-v2',
+    'resize-edge-detection-v1',
+  ])('refuses invalid benchmark operation metadata (%s)', (operation) => {
+    expect(() =>
+      parseHistoryItem({
+        job: { ...job(), request: { ...request, operation } },
+        summaries: null,
+      }),
+    ).toThrow('invalid response');
+  });
 
   it('reads typed datasets and preserves the server-owned workload metadata', async () => {
     vi.stubGlobal(

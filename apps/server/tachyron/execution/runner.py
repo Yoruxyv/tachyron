@@ -23,6 +23,7 @@ from tachyron.execution.models import (
     validate_limits,
     validate_names,
 )
+from tachyron.execution.resources import has_worker_capacity
 from tachyron.execution.storage import (
     EXECUTION_ADMISSION_FILENAME,
     encode,
@@ -225,6 +226,12 @@ def _run_manifest(
         Known outcomes in manifest order and the observed execution state.
     """
     _admit(manifest, output, config)
+    if config.extra_working_bytes and not has_worker_capacity(
+        manifest, config, (workers,), cancelled
+    ):
+        raise ProcessingError(
+            "resource_limit", "Requested workers exceed observed host capacity"
+        )
     directory = prepare_run(manifest, output, config)
     (directory / "records").mkdir()
     execution_id = str(uuid4())

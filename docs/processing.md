@@ -31,6 +31,12 @@ in `run.json`. Omitting `--operation` selects `resize-grayscale-v1`:
 uv run --locked --project apps/server --no-dev tachyron-process datasets/example --output results/example-rgb --width 4 --height 3 --operation resize-rgb-v1
 ```
 
+For the fixed Gaussian Blur pipeline, use:
+
+```powershell
+uv run --locked --project apps/server --no-dev tachyron-process datasets/example --output results/example-blur --width 4 --height 3 --operation resize-gaussian-blur-v1
+```
+
 The CLI emits one JSON report to stdout. Each failed input has its own stable error
 code; absolute dataset paths, decoder messages, and tracebacks are excluded from
 expected failure reports. Filenames are JSON-escaped. Exit codes:
@@ -71,16 +77,29 @@ and encodes the resized pixels as an 8-bit mode `RGB` PNG with the same encoder
 settings. It preserves the normalized color, not the original alpha channel, ICC
 profile or EXIF data: transparent pixels are already composited onto white.
 
-| Pipeline              | Stage after the shared resize | Output PNG mode |
-| --------------------- | ----------------------------- | --------------- |
-| `resize-grayscale-v1` | ITU-R 601-2 luma conversion   | `L`             |
-| `resize-rgb-v1`       | None                          | `RGB`           |
+| Pipeline                  | Stage after the shared resize                  | Output PNG mode |
+| ------------------------- | ---------------------------------------------- | --------------- |
+| `resize-grayscale-v1`     | ITU-R 601-2 luma conversion                    | `L`             |
+| `resize-rgb-v1`           | None                                           | `RGB`           |
+| `resize-gaussian-blur-v1` | Pillow Gaussian blur, radius 2.0 output pixels | `RGB`           |
+
+Gaussian Blur applies steps 1–5 first, then filters the resized RGB channels
+independently with `PIL.ImageFilter.GaussianBlur(radius=2.0)`. The radius is the
+Gaussian standard deviation on both axes in output pixels. In locked Pillow
+13.0.0, the approximation uses three extended box passes horizontally followed
+by three vertically. Each pass repeats edge samples outside the image and
+rounds back to 8-bit channel values. A singleton axis therefore contributes no
+blur along that axis. The final PNG has the requested dimensions and uses the
+same lossless encoder settings, with no alpha or metadata.
+[Pillow filter reference](https://pillow.readthedocs.io/en/stable/reference/ImageFilter.html#PIL.ImageFilter.GaussianBlur) ·
+[Pinned boundary and rounding implementation](https://github.com/python-pillow/Pillow/blob/13.0.0/src/libImaging/BoxBlur.c)
 
 The pipeline is part of each run's identity. `run.json`, benchmark contexts and
 operational receipts record it in their `pipeline` field, beside an unchanged
 `width`/`height`/`output_format` configuration, so historical grayscale records
 and context digests keep their exact form. Python callers select RGB with
-`RgbTransformConfig(width, height)`; `TransformConfig` remains grayscale.
+`RgbTransformConfig(width, height)` and blur with
+`GaussianBlurTransformConfig(width, height)`. `TransformConfig` defaults to grayscale.
 
 EXIF, ICC profiles, gamma, DPI, text, and other input metadata are discarded.
 ICC color management and linear-light resampling are not performed: the pipeline
@@ -96,15 +115,15 @@ when investigating parity. Do not assume JPEG input bytes should equal PNG outpu
 
 ### Operation identity
 
-| Dashboard label         | Versioned ID               | Post-resize contract                                                        | Status                                               |
-| ----------------------- | -------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Resize + Grayscale      | `resize-grayscale-v1`      | Existing luma conversion, mode `L`                                          | Supported and default                                |
-| Resize + RGB            | `resize-rgb-v1`            | Preserve normalized color, mode `RGB`                                       | Supported for local processing, Benchmark and Manual |
-| Resize + Gaussian Blur  | `resize-gaussian-blur-v1`  | Proposed fixed Pillow Gaussian blur at radius 2.0 output pixels, mode `RGB` | Reserved, unavailable                                |
-| Resize + Edge Detection | `resize-edge-detection-v1` | Proposed grayscale conversion and fixed Pillow edge filter, mode `L`        | Reserved, unavailable                                |
+| Dashboard label         | Versioned ID               | Post-resize contract                                                 | Status                                               |
+| ----------------------- | -------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------- |
+| Resize + Grayscale      | `resize-grayscale-v1`      | Existing luma conversion, mode `L`                                   | Supported and default                                |
+| Resize + RGB            | `resize-rgb-v1`            | Preserve normalized color, mode `RGB`                                | Supported for local processing, Benchmark and Manual |
+| Resize + Gaussian Blur  | `resize-gaussian-blur-v1`  | Fixed Pillow Gaussian blur at radius 2.0 output pixels, mode `RGB`   | Supported for CLI, Benchmark API and Manual API      |
+| Resize + Edge Detection | `resize-edge-detection-v1` | Proposed grayscale conversion and fixed Pillow edge filter, mode `L` | Reserved, unavailable                                |
 
-Confirm the fixed filter and boundary behavior with reference pixels before
-enabling either reserved ID. For edge detection, include the kernel, scaling,
+The dashboard can read and label saved Gaussian Blur records. Its selector offers
+Grayscale and RGB. For Edge Detection, confirm the kernel, scaling,
 clipping, and border handling. A change in pixel semantics requires a new
 versioned ID. Enable a new ID in API writers and readers together so a saved run
 can always be displayed. Adaptive, Reuse, and the distributed preview currently
@@ -181,7 +200,15 @@ Default `ResourceLimits` are safety caps, not performance budgets:
 
 The output pixel cap counts pixels for every pipeline. It bounds the requested raw
 workload to 256 MiB for grayscale and 768 MiB for three-channel RGB, before PNG
-overhead. Operational disk-headroom admission scales with the output channels. Limits are checked before relevant reads/decodes/output
+overhead. Operational disk-headroom admission scales with the output channels.
+Gaussian Blur uses the same three-channel PNG allowance, and its Benchmark and
+Manual admission adds `4 × (2 × width × height + max(width, height))` bytes to the
+existing per-worker host estimate. This covers Pillow's RGB result, transposed
+buffer, and longest scratch row, about 128 MiB plus 16 KiB at 4096 × 4096. When
+headers cannot be fully profiled, admission uses the configured input-pixel cap.
+These host observations are estimates. Direct sequential uses the existing
+per-image and aggregate pixel caps and processes one image at a time.
+Limits are checked before relevant reads/decodes/output
 creation; the sequential runner processes one image at a time. Full compressed snapshots and
 several bounded image buffers are held in memory, so this is not a streaming
 decoder or an exact RSS quota. Python callers may explicitly supply another

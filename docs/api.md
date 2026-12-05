@@ -111,8 +111,8 @@ paths. `429 queue_full` and `503` storage/coordinator failures include
 Malformed stored model documents return `503 history_unavailable` rather than
 serving invented or inconsistent results.
 
-Requests select an `operation` of `resize-grayscale-v1` (default) or
-`resize-rgb-v1`, width/height 1–4096, repetitions 5–20
+Requests select an `operation` of `resize-grayscale-v1` (default),
+`resize-rgb-v1`, or `resize-gaussian-blur-v1`, width/height 1–4096, repetitions 5–20
 (1–20 with explicit `tiny: true`), seed 0–2³²−1, and sampling interval 0.01–10 s.
 The existing aggregate output-pixel limit is also enforced before admission.
 Unknown operations return `422`. Job history keeps the selected `operation`, and
@@ -133,7 +133,8 @@ Omit both options to use the legacy 1/2/4/8 schedule and unchanged v1 job and
 metrics formats. An optional `worker_counts` array, such as `[1, 3, 9]`, selects
 a custom schedule of 1–10 distinct integers from 1 to 16. Accepted custom requests
 store the counts in ascending order and return schema v2 metrics. Static custom
-schedule or workload overages return `422`. When a queued job exceeds host capacity
+schedule or workload overages return `422`. Custom schedules and Gaussian Blur
+also check worker capacity before beginning batches. When a queued job exceeds host capacity
 at execution time, it becomes `FAILED` with `worker_capacity_unavailable` and no
 batches are started. A successful request with `worker_counts: [3, 9]` returns
 v2 summaries for 3 and 9 workers with `speedup` and `efficiency_percent` set to

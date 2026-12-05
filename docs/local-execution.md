@@ -21,8 +21,10 @@ tachyron-execute inspect ./results/batch-1
 
 Choose a fresh output directory. The default output is 256 by 256 grayscale PNG.
 Use `--width` and `--height` to set the dimensions. Add
-`--operation resize-rgb-v1` to `run` for 8-bit RGB PNG output; `admission.json`
-then records `"pipeline": "resize-rgb-v1"`. `adaptive` and `reuse` support only
+`--operation resize-rgb-v1` or `--operation resize-gaussian-blur-v1` to `run` for
+8-bit RGB PNG output. `admission.json` records the selected `pipeline`.
+Gaussian Blur checks available host capacity for its extra working buffers before
+starting the pool. `adaptive` and `reuse` support only
 `resize-grayscale-v1`. Existing output directories are never reused or
 overwritten.
 Console JSON contains counts, identity, duration and state; individual outcomes

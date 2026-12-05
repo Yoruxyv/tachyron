@@ -27,8 +27,8 @@ import type { useOperationalExecution } from '@/features/operations/useOperation
 import DatasetSelect from '@/features/datasets/components/DatasetSelect';
 import WorkerSelector from '../results/WorkerSelector';
 
-const processingOperations = Object.entries(operationLabels).map(
-  ([value, label]) => ({ value, label }),
+const processingOperations = ([defaultOperation, 'resize-rgb-v1'] as const).map(
+  (value) => ({ value, label: operationLabels[value] }),
 );
 
 // Browser defaults and hints mirror RunRequest; the server validates every submission.

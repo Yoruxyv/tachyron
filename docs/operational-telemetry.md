@@ -30,8 +30,9 @@ the corresponding live snapshot disappears.
 
 Send a strict JSON body with `dataset_id`, `mode`, optional `width` and
 `height` (each 1–4096, default 256), and `workers` for manual mode. Manual mode
-also accepts an optional `operation` of `resize-grayscale-v1` (default) or
-`resize-rgb-v1`; adaptive mode accepts only `resize-grayscale-v1`, and reuse
+also accepts an optional `operation` of `resize-grayscale-v1` (default),
+`resize-rgb-v1`, or `resize-gaussian-blur-v1`. Adaptive accepts only
+`resize-grayscale-v1`, and reuse
 rejects `operation` because it uses the calibration's recorded transform. Workers must
 be 1, 2, 4, or 8. For adaptive mode, omit `workers`. The server derives the
 output namespace and writes PNGs in the admitted pipeline's mode.

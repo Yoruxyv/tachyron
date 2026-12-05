@@ -12,7 +12,7 @@ from time import perf_counter
 from typing import cast
 from uuid import uuid4
 
-from tachyron.benchmarking.capacity import admit_custom
+from tachyron.benchmarking.capacity import admit_benchmark
 from tachyron.benchmarking.exports import (
     encode_document,
     publish_exports,
@@ -395,9 +395,9 @@ def run_experiment(
         OSError: Output publication or successful-image cleanup failed.
     """
     with experiment_lock():
+        admit_benchmark(manifest, transform, config, cancelled)
         batch_runner = run_parallel
         if isinstance(config, CustomBenchmarkConfig):
-            admit_custom(manifest, transform, config, cancelled)
             batch_runner = partial(run_parallel, custom_comparison=True)
         directory, context, identifier, plan = _prepare_experiment(
             manifest, output_dir, transform, config

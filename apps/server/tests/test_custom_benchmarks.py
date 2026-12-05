@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from tachyron.api import create_app
-from tachyron.benchmarking import capacity, runner
+from tachyron.benchmarking import runner
 from tachyron.benchmarking.exports import publish_exports, read_experiment
 from tachyron.benchmarking.models import (
     CustomBenchmarkConfig,
@@ -19,6 +19,7 @@ from tachyron.benchmarking.models import (
     make_plan,
 )
 from tachyron.benchmarking.stats import summarize
+from tachyron.execution import resources
 from tachyron.jobs.coordinator import Settings
 from tachyron.processing import BatchResult, DatasetManifest, TransformConfig
 from tests.benchmark_helpers import example_experiment, make_manifest, sequential_pool
@@ -109,7 +110,7 @@ def test_custom_capacity_refusal_has_no_pool_or_false_measurements(
         monkeypatch: Scoped fixture that restores changes after the test.
     """
     monkeypatch.setattr(
-        capacity,
+        resources,
         "observe_resources",
         Mock(return_value=SimpleNamespace(candidates=(1,))),
     )
@@ -140,7 +141,7 @@ def test_custom_job_canonicalizes_retries_and_restores_versioned_history(
         monkeypatch: Scoped fixture that restores changes after the test.
     """
     monkeypatch.setattr(
-        capacity,
+        resources,
         "observe_resources",
         Mock(return_value=SimpleNamespace(candidates=(3, 9))),
     )
@@ -187,7 +188,7 @@ def test_custom_cancellation_stops_before_starting_the_next_batch(
         monkeypatch: Scoped fixture that restores changes after the test.
     """
     monkeypatch.setattr(
-        capacity,
+        resources,
         "observe_resources",
         Mock(return_value=SimpleNamespace(candidates=(1, 3))),
     )

@@ -13,8 +13,9 @@ import psutil
 import pytest
 
 from tachyron import benchmark_cli
-from tachyron.benchmarking import capacity, runner
+from tachyron.benchmarking import runner
 from tachyron.benchmarking.exports import publish_exports
+from tachyron.execution import resources
 from tests.benchmark_helpers import example_experiment, make_manifest
 
 
@@ -103,7 +104,7 @@ def test_benchmark_cli_reports_capacity_refusal_before_opening_output(
     manifest = make_manifest(tmp_path / "input")
     output = tmp_path / "experiment"
     monkeypatch.setattr(
-        capacity,
+        resources,
         "observe_resources",
         Mock(return_value=SimpleNamespace(candidates=(1,))),
     )

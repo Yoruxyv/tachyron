@@ -24,6 +24,13 @@ it('uses verified Manual operation metadata and keeps older snapshots attachable
     parseOperation(operation({ operation: 'resize-rgb-v1' }), runId, null)
       .operation,
   ).toBe('resize-rgb-v1');
+  expect(
+    parseOperation(
+      operation({ operation: 'resize-gaussian-blur-v1' }),
+      runId,
+      null,
+    ).operation,
+  ).toBe('resize-gaussian-blur-v1');
   expect(() =>
     parseOperation(operation({ operation: 'resize-rgb-v2' }), runId, null),
   ).toThrow('invalid response');

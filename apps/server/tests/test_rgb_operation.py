@@ -29,6 +29,7 @@ from tachyron.jobs.models import Metrics, RunRequest
 from tachyron.jobs.operations import OperationRequest
 from tachyron.processing import (
     BatchResult,
+    GaussianBlurTransformConfig,
     ProcessingError,
     RgbTransformConfig,
     TransformConfig,
@@ -401,14 +402,20 @@ def test_manual_receipt_records_rgb_and_rejects_forged_pipelines(
         inspect_execution(output)
 
 
+@pytest.mark.parametrize(
+    "color_config", [RgbTransformConfig, GaussianBlurTransformConfig]
+)
 def test_manual_disk_headroom_scales_with_output_channels(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    color_config: type[RgbTransformConfig],
 ) -> None:
-    """Admit grayscale and reject RGB when free space sits between their estimates.
+    """Admit grayscale and reject color output when disk headroom is insufficient.
 
     Args:
         tmp_path: Pytest-managed temporary workspace for the case.
         monkeypatch: Scoped fixture that restores changes after the test.
+        color_config: RGB-producing transform whose disk headroom is checked.
     """
     manifest = make_manifest(tmp_path / "input")
     pixels = 64 * 64 * len(manifest.entries)
@@ -420,7 +427,7 @@ def test_manual_disk_headroom_scales_with_output_channels(
     output.mkdir()
     execution_runner._admit(manifest, output / "gray", TransformConfig(64, 64))
     with pytest.raises(ProcessingError, match="disk headroom"):
-        execution_runner._admit(manifest, output / "rgb", RgbTransformConfig(64, 64))
+        execution_runner._admit(manifest, output / "color", color_config(64, 64))
     assert not tuple(output.iterdir())
 
 

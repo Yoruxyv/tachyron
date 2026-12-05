@@ -221,6 +221,7 @@ uv run --locked --project apps/server --no-dev tachyron-benchmark compare result
 uv run --locked --project apps/server --no-dev tachyron-benchmark run datasets/example --output results/tiny-benchmark --width 4 --height 3 --tiny
 uv run --locked --project apps/server --no-dev tachyron-benchmark run datasets/example --output results/custom-benchmark --tiny --worker-counts 1 3 9
 uv run --locked --project apps/server --no-dev tachyron-benchmark run datasets/example --output results/rgb-benchmark --width 4 --height 3 --tiny --operation resize-rgb-v1
+uv run --locked --project apps/server --no-dev tachyron-benchmark run datasets/example --output results/blur-benchmark --width 4 --height 3 --tiny --worker-counts 1 --include-sequential --operation resize-gaussian-blur-v1
 ```
 
 `--operation` selects the [image pipeline](processing.md#image-contract); the

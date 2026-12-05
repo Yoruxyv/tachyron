@@ -3,13 +3,15 @@
 
 import math
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from tachyron.benchmarking.models import Environment
 from tachyron.benchmarking.provenance import capture_environment
 from tachyron.execution.calibration import WORKERS
-from tachyron.processing import TransformConfig
+from tachyron.execution.sampling import profile_images
+from tachyron.processing import DatasetManifest, TransformConfig
 
 
 @dataclass(frozen=True)
@@ -176,7 +178,12 @@ def observe_resources(
     )
     estimate = (
         64
-        + (32 * pixels + 2 * compressed_bytes + 16 * config.width * config.height)
+        + (
+            32 * pixels
+            + 2 * compressed_bytes
+            + 16 * config.width * config.height
+            + config.extra_working_bytes
+        )
         / 1024**2
     )
     candidates = tuple(
@@ -187,3 +194,38 @@ def observe_resources(
     if budget is None or not capacities:
         candidates = tuple(worker for worker in candidates if worker == 1)
     return Resources(environment, quota, headroom, status, budget, estimate, candidates)
+
+
+def has_worker_capacity(
+    manifest: DatasetManifest,
+    transform: TransformConfig,
+    worker_counts: tuple[int, ...],
+    cancelled: Callable[[], bool] | None,
+) -> bool:
+    """Check the requested pools against a verified header or conservative input cap.
+
+    Args:
+        manifest: Frozen input identities and resource limits.
+        transform: Fixed image transformation and dimensions.
+        worker_counts: Pool sizes that execution may start.
+        cancelled: Workload's cooperative stop callback.
+
+    Returns:
+        Whether all counts fit. Cancellation remains the caller's responsibility.
+    """
+    stopped = cancelled or (lambda: False)
+    profiles, error = profile_images(manifest, stopped)
+    if stopped():
+        return True
+    pixels = (
+        max(profile.pixels for profile in profiles)
+        if profiles and error is None
+        else manifest.limits.max_pixels
+    )
+    resources = observe_resources(
+        transform,
+        pixels,
+        max((entry.size_bytes for entry in manifest.entries), default=0),
+        worker_counts=worker_counts,
+    )
+    return resources.candidates == worker_counts

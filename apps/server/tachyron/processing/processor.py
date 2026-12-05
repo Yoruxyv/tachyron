@@ -9,11 +9,12 @@ import tempfile
 import warnings
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 from tachyron.processing.dataset import dataset_root, read_input, reject_link
 from tachyron.processing.models import (
     DEFAULT_LIMITS,
+    GaussianBlurTransformConfig,
     ImageOutcome,
     ManifestEntry,
     ProcessingError,
@@ -221,6 +222,15 @@ def _encode_output(resized: Image.Image, config: TransformConfig) -> bytes:
     Returns:
         Complete encoded PNG bytes in the pipeline's output mode.
     """
+    if config.pipeline == GaussianBlurTransformConfig.pipeline:
+        try:
+            with resized.filter(ImageFilter.GaussianBlur(radius=2.0)) as blurred:
+                return _encode_png(blurred, config)
+        except MemoryError as error:
+            raise ProcessingError(
+                "resource_limit",
+                "Gaussian blur output workspace could not be allocated",
+            ) from error
     if config.pipeline == "resize-rgb-v1":
         return _encode_png(resized, config)
     with resized.convert("L") as gray:

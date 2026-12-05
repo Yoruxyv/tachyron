@@ -32,7 +32,7 @@ class ProcessingError(ValueError):
         self.code: ErrorCode = code
 
 
-PipelineId = Literal["resize-grayscale-v1", "resize-rgb-v1"]
+PipelineId = Literal["resize-grayscale-v1", "resize-rgb-v1", "resize-gaussian-blur-v1"]
 #: Supported versioned pipeline identifiers; grayscale remains the default.
 PIPELINES: tuple[PipelineId, ...] = get_args(PipelineId)
 
@@ -91,6 +91,14 @@ class TransformConfig:
         filtered = self.height * (self.width * self.output_channels + 1)
         return filtered + filtered // 256 + 64 * 1024
 
+    @property
+    def extra_working_bytes(self) -> int:
+        """Return filter workspace beyond the shared decode/resize/encode estimate."""
+        if self.pipeline == GaussianBlurTransformConfig.pipeline:
+            # Pillow allocates an RGB result, a transpose and one scratch row.
+            return 4 * (2 * self.width * self.height + max(self.width, self.height))
+        return 0
+
 
 @dataclass(frozen=True, slots=True)
 class RgbTransformConfig(TransformConfig):
@@ -99,6 +107,13 @@ class RgbTransformConfig(TransformConfig):
     pipeline: ClassVar[PipelineId] = "resize-rgb-v1"
     output_mode: ClassVar[Literal["L", "RGB"]] = "RGB"
     output_channels: ClassVar[int] = 3
+
+
+@dataclass(frozen=True, slots=True)
+class GaussianBlurTransformConfig(RgbTransformConfig):
+    """Blur resized RGB at a fixed radius of two output pixels."""
+
+    pipeline: ClassVar[PipelineId] = "resize-gaussian-blur-v1"
 
 
 DEFAULT_TRANSFORM = TransformConfig()
@@ -120,6 +135,8 @@ def transform_config(pipeline: str, width: int, height: int) -> TransformConfig:
     """
     if pipeline == RgbTransformConfig.pipeline:
         return RgbTransformConfig(width, height)
+    if pipeline == GaussianBlurTransformConfig.pipeline:
+        return GaussianBlurTransformConfig(width, height)
     if pipeline == TransformConfig.pipeline:
         return TransformConfig(width, height)
     raise ValueError("Unsupported image pipeline")
