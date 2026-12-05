@@ -1,6 +1,7 @@
 import {
   maxCustomConfigurations,
   maxCustomWorkerCount,
+  operationLabels,
   workers,
   type Dataset,
   type Distribution,
@@ -9,6 +10,7 @@ import {
   type Job,
   type JobState,
   type Metrics,
+  type ProcessingOperation,
   type RunRequest,
   type VerificationRecord,
   type WorkerSummary,
@@ -192,19 +194,25 @@ export function parseDataset(value: unknown): Dataset {
   };
 }
 
+/** Require an operation supported by the standalone API contract. */
+export function parseProcessingOperation(value: unknown): ProcessingOperation {
+  if (typeof value === 'string' && Object.hasOwn(operationLabels, value))
+    return value as ProcessingOperation;
+  throw invalid();
+}
+
 /**
  * Decode both API request snapshots and persisted submission recovery data.
  * Server admission remains authoritative for aggregate pixel limits and discovery.
  * @param value Untrusted request document.
- * @returns Configuration for the fixed resize/grayscale pipeline.
+ * @returns Configuration for a supported processing pipeline.
  * @throws {Error} A field is missing, invalid, or outside the public API bounds.
  */
 export function parseRequest(value: unknown): RunRequest {
   const data = object(value);
-  if (data.operation !== 'resize-grayscale-v1') throw invalid();
   const request: RunRequest = {
     dataset_id: string(data.dataset_id),
-    operation: data.operation,
+    operation: parseProcessingOperation(data.operation),
     width: integer(data.width),
     height: integer(data.height),
     repetitions: integer(data.repetitions),

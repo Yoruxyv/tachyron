@@ -3,13 +3,19 @@ export const workers = [1, 2, 4, 8] as const;
 export type WorkerCount = (typeof workers)[number];
 export const maxCustomWorkerCount = 16;
 export const maxCustomConfigurations = 10;
+/** Processing identities supported by the standalone API. */
+export const operationLabels = {
+  'resize-grayscale-v1': 'Resize + Grayscale',
+  'resize-rgb-v1': 'Resize + RGB',
+} as const;
+export type ProcessingOperation = keyof typeof operationLabels;
 /** Backend benchmark lifecycle states transported to the dashboard. */
 export type JobState =
   'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
 /** Benchmark submission options, including the requested pool sizes and optional sequential baseline. */
 export interface RunRequest {
   dataset_id: string;
-  operation: 'resize-grayscale-v1';
+  operation: ProcessingOperation;
   width: number;
   height: number;
   repetitions: number;

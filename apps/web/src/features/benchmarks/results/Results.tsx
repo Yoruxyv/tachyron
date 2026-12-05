@@ -1,6 +1,6 @@
 import { lazy, Suspense, useId } from 'react';
 
-import { workers, type HistoryDetail } from '@/api/contracts';
+import { operationLabels, workers, type HistoryDetail } from '@/api/contracts';
 import Icon from '@/components/Icon';
 import ChartBoundary from '@/components/ChartBoundary';
 import { comparisonHref } from '@/components/useNavigation';
@@ -141,6 +141,9 @@ export default function Results({
   const sequentialBaseline = detail?.result?.speedup_baseline === 'sequential';
   const counts = measuredCounts(summaries);
   const selected = inspectedCount(counts, preferred);
+  const operation = detail
+    ? operationLabels[detail.job.request.operation]
+    : undefined;
   const resultsHref = detail?.result
     ? comparisonHref(detail.job.id, true)
     : undefined;
@@ -189,7 +192,7 @@ export default function Results({
             </p>
             <p className="fine-print">
               {detail
-                ? `Accepted ${timestamp(detail.job.created_at)} · ${detail.job.request.width} × ${detail.job.request.height} px`
+                ? `${operation} · Accepted ${timestamp(detail.job.created_at)} · ${detail.job.request.width} × ${detail.job.request.height} px`
                 : 'Choose a saved experiment or run your first benchmark.'}
             </p>
           </div>
@@ -216,6 +219,7 @@ export default function Results({
               selected={selected}
               select={select}
               overview={overview}
+              badge={operation}
               resultsHref={resultsHref}
               sequentialBaseline={sequentialBaseline}
               tableNote={tableNote}
@@ -231,6 +235,7 @@ export default function Results({
               selected={selected}
               summaries={[]}
               overview={overview}
+              badge={operation}
               resultsHref={resultsHref}
               sequentialBaseline={sequentialBaseline}
             >

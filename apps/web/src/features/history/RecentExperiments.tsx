@@ -1,4 +1,4 @@
-import type { HistoryItem } from '@/api/contracts';
+import { operationLabels, type HistoryItem } from '@/api/contracts';
 
 import { metric } from '@/lib/format';
 
@@ -66,7 +66,7 @@ export default function RecentExperiments({
                     <small>{job.id.slice(0, 8)}</small>
                   </button>
                 </td>
-                <td>Resize + Grayscale</td>
+                <td>{operationLabels[job.request.operation]}</td>
                 <td className="mono">{worker === 0 ? 'Sequential' : worker}</td>
                 <td className="mono">
                   {metric(summary?.elapsed?.mean, 's', 1)}

@@ -34,7 +34,9 @@ also accepts an optional `operation` of `resize-grayscale-v1` (default) or
 `resize-rgb-v1`; adaptive mode accepts only `resize-grayscale-v1`, and reuse
 rejects `operation` because it uses the calibration's recorded transform. Workers must
 be 1, 2, 4, or 8. For adaptive mode, omit `workers`. The server derives the
-output namespace and writes grayscale PNGs. [Default adaptive policy](adaptive-execution.md)
+output namespace and writes PNGs in the admitted pipeline's mode.
+[Processing operation contract](processing.md#operation-identity) ·
+[Default adaptive policy](adaptive-execution.md)
 
 For reuse, send `{"dataset_id":"example","mode":"reuse","calibration_id":"<uuid>"}`.
 The source UUID identifies an adaptive operation in the server's stored
@@ -81,6 +83,7 @@ An abbreviated running manual response:
   "run_id": "fc146111-abcf-4320-93bf-7ca35e2f4ab0",
   "dataset_id": "tiny",
   "mode": "manual",
+  "operation": "resize-grayscale-v1",
   "requested_workers": 2,
   "state": "RUNNING",
   "phase": "execution",
@@ -106,6 +109,10 @@ An abbreviated running manual response:
   Queued cancellation proves the inputs unstarted. Active cancellation requests
   stop refill and drain dispatched work. Receipt acknowledgements can arrive after
   cancellation is requested. Unconfirmed shutdown closes admission until restart.
+- `operation` is the admitted Manual pipeline, also persisted as `pipeline` in
+  `admission.json` when execution starts. It is null for Adaptive and Reuse.
+  Omission is supported for snapshots from older servers. Reattachment still
+  requires a retained snapshot in the current coordinator.
 - `progress` counts final processing only. Before terminal reconciliation,
   `pending` is the number without an acknowledged image receipt or final
   classification. A terminal snapshot reconciles counts to the execution

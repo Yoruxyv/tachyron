@@ -9,6 +9,7 @@ import {
 } from '@/api/benchmarks';
 import {
   parseHistoryDetail,
+  parseHistoryItem,
   parseJob,
   parseMetrics,
   parseWorkerCounts,
@@ -17,6 +18,31 @@ import {
 import { dataset, detail, job, metrics, request, summaries } from './fixtures';
 
 describe('benchmark API boundary', () => {
+  it.each(['resize-grayscale-v1', 'resize-rgb-v1'])(
+    'reads saved operation identity %s in list and detail',
+    (operation) => {
+      const saved = { ...job(), request: { ...request, operation } };
+      expect(
+        parseHistoryItem({ job: saved, summaries: null }).job.request.operation,
+      ).toBe(operation);
+      expect(
+        parseHistoryDetail({ ...detail, job: saved }).job.request.operation,
+      ).toBe(operation);
+    },
+  );
+
+  it.each([undefined, null, 1, 'toString', 'resize-rgb-v2'])(
+    'refuses invalid benchmark operation metadata (%s)',
+    (operation) => {
+      expect(() =>
+        parseHistoryItem({
+          job: { ...job(), request: { ...request, operation } },
+          summaries: null,
+        }),
+      ).toThrow('invalid response');
+    },
+  );
+
   it('reads typed datasets and preserves the server-owned workload metadata', async () => {
     vi.stubGlobal(
       'fetch',

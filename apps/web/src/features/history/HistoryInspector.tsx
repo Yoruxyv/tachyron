@@ -1,4 +1,4 @@
-import type { HistoryDetail } from '@/api/contracts';
+import { operationLabels, type HistoryDetail } from '@/api/contracts';
 
 import {
   inspectedCount,
@@ -65,7 +65,7 @@ export default function HistoryInspector({
             </div>
             {[
               ['Accepted', timestamp(detail.job.created_at)],
-              ['Operation', 'Resize + Grayscale'],
+              ['Operation', operationLabels[detail.job.request.operation]],
               [
                 'Output',
                 `${detail.job.request.width} × ${detail.job.request.height} px`,

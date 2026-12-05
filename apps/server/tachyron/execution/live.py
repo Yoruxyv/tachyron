@@ -11,6 +11,7 @@ from typing import Literal
 from tachyron.execution.calibration import Selection
 from tachyron.execution.models import ExecutionResult, ExecutionState
 from tachyron.processing import ImageOutcome
+from tachyron.processing.models import PipelineId
 from tachyron.workers.telemetry import EVENT_WINDOW, ObservationChannel
 
 Mode = Literal["manual", "adaptive", "reuse"]
@@ -72,6 +73,7 @@ class LiveSnapshot:
     coverage: Coverage
     events: list[dict[str, object]]
     source_calibration_id: str | None = None
+    operation: PipelineId | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +200,7 @@ class LiveTelemetry:
         dataset_id: str | None = None,
         requested_workers: int | None = None,
         source_calibration_id: str | None = None,
+        operation: PipelineId | None = None,
     ) -> None:
         """Initialize sequenced live observations and work accounting for one operational
         run.
@@ -213,6 +216,7 @@ class LiveTelemetry:
             requested_workers: Requested worker capacity for this pool or run.
             source_calibration_id: Identifier of the calibration whose selection is
                 being reused, when known.
+            operation: Admitted Manual pipeline, also recorded in its execution receipt.
         """
         self.run_id = run_id
         self.mode: Mode = mode
@@ -220,6 +224,7 @@ class LiveTelemetry:
         self.manifest_sha256 = manifest_sha256
         self.dataset_id = dataset_id
         self.source_calibration_id = source_calibration_id
+        self.operation: PipelineId | None = operation
         self._admitted_at = datetime.now(UTC).isoformat()
         self._lock = Lock()
         self._cancel = Event()
@@ -530,4 +535,5 @@ class LiveTelemetry:
                 coverage=coverage,
                 events=events,
                 source_calibration_id=self.source_calibration_id,
+                operation=self.operation,
             )

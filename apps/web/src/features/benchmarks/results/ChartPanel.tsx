@@ -27,6 +27,7 @@ const selectionPrompts = {
  * @param props.selected - Current selection held by the owning feature.
  * @param props.summaries - Server-computed measurements by configuration.
  * @param props.overview - Whether the results are rendered in the overview layout.
+ * @param props.badge - Label for the saved operation when shown in the overview.
  * @param props.full - Whether the current view shows all retained comparison evidence.
  * @param props.sequentialBaseline - Whether direct sequential execution is the reported baseline.
  * @param props.resultsHref - Link to the retained result or worker drilldown.
@@ -38,6 +39,7 @@ export default function ChartPanel({
   selected,
   summaries,
   overview = false,
+  badge = 'Measured',
   full = false,
   sequentialBaseline = false,
   resultsHref,
@@ -47,6 +49,7 @@ export default function ChartPanel({
   readonly selected: number;
   readonly summaries: readonly WorkerSummary[];
   readonly overview?: boolean;
+  readonly badge?: string | undefined;
   readonly full?: boolean;
   readonly sequentialBaseline?: boolean;
   readonly resultsHref?: string | undefined;
@@ -98,9 +101,7 @@ export default function ChartPanel({
             <i /> CPU
           </span>
         ) : (
-          <span className="badge">
-            {overview ? 'Resize + Grayscale' : 'Measured'}
-          </span>
+          <span className="badge">{overview ? badge : 'Measured'}</span>
         )}
       </div>
       {overview && kind === 'elapsed' && (

@@ -299,6 +299,7 @@ class Coordinator:
                 dataset_id=request.dataset_id,
                 requested_workers=request.workers,
                 source_calibration_id=request.calibration_id,
+                operation=request.operation if request.mode == "manual" else None,
             )
             self._operation = OperationalJob(request, manifest, live)
             self._operational_snapshots[identifier] = live

@@ -45,6 +45,7 @@ interface Props {
   readonly selected: number;
   readonly select: (count: number) => void;
   readonly overview?: boolean;
+  readonly badge?: string | undefined;
   readonly sequentialBaseline?: boolean;
   readonly resultsHref?: string | undefined;
   readonly tableNote?: string;
@@ -57,6 +58,7 @@ interface Props {
  * @param props.select - Callback that selects a retained record or configuration for inspection.
  * @param props.kind - Allowlisted operation or event category.
  * @param props.overview - Whether the results are rendered in the overview layout.
+ * @param props.badge - Label for the saved operation when shown in the overview.
  * @param props.full - Whether the current view shows all retained comparison evidence.
  * @param props.sequentialBaseline - Whether direct sequential execution is the reported baseline.
  * @param props.resultsHref - Link to the retained result or worker drilldown.
@@ -69,6 +71,7 @@ export function MetricChart({
   select,
   kind,
   overview = false,
+  badge,
   full = false,
   sequentialBaseline = false,
   resultsHref,
@@ -275,6 +278,7 @@ export function MetricChart({
       selected={selected}
       summaries={summaries}
       overview={overview}
+      badge={badge}
       full={full}
       sequentialBaseline={sequentialBaseline}
       resultsHref={resultsHref}

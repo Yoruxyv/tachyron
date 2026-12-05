@@ -15,6 +15,20 @@ import {
   runId,
 } from './operation-fixtures';
 
+it('uses verified Manual operation metadata and keeps older snapshots attachable', () => {
+  expect(parseOperation(operation(), runId, null).operation).toBeNull();
+  expect(
+    parseOperation(operation({ operation: null }), runId, null).operation,
+  ).toBeNull();
+  expect(
+    parseOperation(operation({ operation: 'resize-rgb-v1' }), runId, null)
+      .operation,
+  ).toBe('resize-rgb-v1');
+  expect(() =>
+    parseOperation(operation({ operation: 'resize-rgb-v2' }), runId, null),
+  ).toThrow('invalid response');
+});
+
 it('rejects oversized, repeated, or invalid retained snapshot identities', () => {
   const run = {
     run_id: runId,

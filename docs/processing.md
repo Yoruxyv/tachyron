@@ -94,6 +94,28 @@ configuration, and software environment. Cross-version/platform codec changes ma
 affect bytes or pixels; use the locked Pillow version and compare decoded content
 when investigating parity. Do not assume JPEG input bytes should equal PNG output.
 
+### Operation identity
+
+| Dashboard label         | Versioned ID               | Post-resize contract                                                        | Status                                               |
+| ----------------------- | -------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Resize + Grayscale      | `resize-grayscale-v1`      | Existing luma conversion, mode `L`                                          | Supported and default                                |
+| Resize + RGB            | `resize-rgb-v1`            | Preserve normalized color, mode `RGB`                                       | Supported for local processing, Benchmark and Manual |
+| Resize + Gaussian Blur  | `resize-gaussian-blur-v1`  | Proposed fixed Pillow Gaussian blur at radius 2.0 output pixels, mode `RGB` | Reserved, unavailable                                |
+| Resize + Edge Detection | `resize-edge-detection-v1` | Proposed grayscale conversion and fixed Pillow edge filter, mode `L`        | Reserved, unavailable                                |
+
+Confirm the fixed filter and boundary behavior with reference pixels before
+enabling either reserved ID. For edge detection, include the kernel, scaling,
+clipping, and border handling. A change in pixel semantics requires a new
+versioned ID. Enable a new ID in API writers and readers together so a saved run
+can always be displayed. Adaptive, Reuse, and the distributed preview currently
+use the grayscale contract.
+
+The dashboard labels saved benchmarks from `job.request.operation`. Server
+deserialization supplies the original grayscale default for legacy saved
+requests that predate the field. A missing or invalid operation in the benchmark
+API response fails decoding. Manual reattachment labels the operation from the
+run snapshot, or shows “Operation unavailable” if an older snapshot lacks it.
+
 ## Manifest and output ownership
 
 Discovery recursively includes **every regular file**, including files with no

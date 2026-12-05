@@ -7,6 +7,7 @@ import {
   invalid,
   nullable,
   object,
+  parseProcessingOperation,
   string,
   timestamp,
 } from './decode';
@@ -352,6 +353,7 @@ export function parseOperation(
     run_id: id(data.run_id),
     dataset_id: nullable(data.dataset_id, string),
     mode,
+    operation: optional(data.operation, parseProcessingOperation),
     source_calibration_id: source,
     requested_workers: nullable(data.requested_workers, capacity),
     state: choice(data.state, runStates),

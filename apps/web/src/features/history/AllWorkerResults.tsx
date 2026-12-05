@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 
-import type { HistoryDetail } from '@/api/contracts';
+import { operationLabels, type HistoryDetail } from '@/api/contracts';
 import ChartBoundary from '@/components/ChartBoundary';
 import Select from '@/components/Select';
 import { comparisonHref } from '@/components/useNavigation';
@@ -61,8 +61,8 @@ function EvidenceHeader({
         <div>
           <h2 id="worker-evidence-heading">{datasetName}</h2>
           <p>
-            {job.input_count} images · Resize + Grayscale · {job.request.width}{' '}
-            × {job.request.height} px
+            {job.input_count} images · {operationLabels[job.request.operation]}{' '}
+            · {job.request.width} × {job.request.height} px
           </p>
         </div>
         <span className="badge">{source}</span>

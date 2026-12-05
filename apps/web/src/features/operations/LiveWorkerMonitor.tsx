@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { operationLabels } from '@/api/contracts';
 import Icon from '@/components/Icon';
 import { datasetLabel, timestamp } from '@/lib/format';
 
@@ -84,6 +85,8 @@ function AttachedRun({
           <p>
             {modeLabels[snapshot.mode]} ·{' '}
             <OperationPhase phase={snapshot.phase} />
+            {snapshot.mode === 'manual' &&
+              ` · ${snapshot.operation ? operationLabels[snapshot.operation] : 'Operation unavailable'}`}
             {snapshot.dataset_id && (
               <>
                 {' · '}

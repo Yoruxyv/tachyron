@@ -520,9 +520,8 @@ def test_rgb_manual_operation_api_publishes_rgb_receipt(tmp_path: Path) -> None:
     Args:
         tmp_path: Pytest-managed temporary workspace for the case.
     """
-    settings = Settings(
-        {"tiny": make_manifest(tmp_path / "input").root}, tmp_path / "history"
-    )
+    manifest = make_manifest(tmp_path / "input")
+    settings = Settings({"tiny": manifest.root}, tmp_path / "history")
     with local_client(create_app(settings)) as client:
         body: dict[str, object] = {
             "dataset_id": "tiny",
@@ -540,12 +539,27 @@ def test_rgb_manual_operation_api_publishes_rgb_receipt(tmp_path: Path) -> None:
         response = client.post("/api/operations", json={**body, "operation": RGB})
         assert response.status_code == 202, response.text
         identifier = response.json()["run_id"]
+        assert response.json()["operation"] == RGB
         _await_operation(client, identifier)
+        assert client.get(f"/api/operations/{identifier}").json()["operation"] == RGB
         manager = cast("Coordinator", client.app_state["coordinator"])
         directory = manager.directory / "operations" / identifier
         admission = json.loads((directory / "admission.json").read_text("utf-8"))
         assert admission["pipeline"] == RGB
-        assert inspect_execution(directory).state == "COMPLETED"
+        result = inspect_execution(directory)
+        assert result.state == "COMPLETED"
+        assert result.counts["succeeded"] == len(manifest.entries)
+        for item in result.items:
+            assert item.outcome is not None
+            assert item.outcome.output_name is not None
+            expected_pixel = bytes((int(Path(item.relative_path).stem) * 55, 60, 70))
+            with Image.open(directory / item.outcome.output_name) as actual:
+                assert (actual.format, actual.mode, actual.size) == (
+                    "PNG",
+                    "RGB",
+                    (2, 2),
+                )
+                assert actual.tobytes() == expected_pixel * 4
 
 
 def _await_operation(client: TestClient, identifier: str) -> None:
