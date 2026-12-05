@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
@@ -31,6 +31,42 @@ function Harness() {
     </>
   );
 }
+
+it('keeps the highlighted option when a scroll queued before opening arrives late', async () => {
+  const user = userEvent.setup();
+  const pendingScroll = new Event('scroll');
+  vi.spyOn(pendingScroll, 'timeStamp', 'get').mockReturnValue(
+    performance.now(),
+  );
+  render(<Harness />);
+  const trigger = screen.getByRole('combobox');
+  await user.tab();
+  await user.keyboard('{ArrowDown}{ArrowDown}');
+  const intended = screen.getByRole('option', { name: 'Charlie' });
+  expect(trigger).toHaveAttribute('aria-activedescendant', intended.id);
+
+  fireEvent(document, pendingScroll);
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute('aria-activedescendant', intended.id);
+  await user.keyboard('{Enter}');
+  expect(trigger).toHaveValue('c');
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('keeps list scrolling inside the popup and dismisses on a new document scroll', async () => {
+  const user = userEvent.setup();
+  render(<Harness />);
+  const trigger = screen.getByRole('combobox');
+  await user.click(trigger);
+  fireEvent.scroll(screen.getByRole('listbox'));
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+  const newScroll = new Event('scroll');
+  vi.spyOn(newScroll, 'timeStamp', 'get').mockReturnValue(performance.now());
+  fireEvent(document, newScroll);
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(trigger).toHaveValue('a');
+});
 
 it('navigates enabled options without changing selection until committed and restores focus', async () => {
   const user = userEvent.setup();

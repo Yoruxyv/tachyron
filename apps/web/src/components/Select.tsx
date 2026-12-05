@@ -207,6 +207,7 @@ export default function Select({
   }
   useEffect(() => {
     if (!open) return;
+    const openedAt = performance.now();
     /**
      * Dismiss the option list when interaction occurs outside its owner.
      *
@@ -226,6 +227,8 @@ export default function Select({
      */
     function scrolled(event: Event) {
       if (
+        // A scroll queued before opening can arrive after the popup is placed.
+        event.timeStamp >= openedAt &&
         event.target instanceof Node &&
         !popup.current?.contains(event.target)
       )

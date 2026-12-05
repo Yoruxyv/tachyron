@@ -74,6 +74,14 @@ async function parseAdmission(response: Response) {
   return parseOperation(await response.json(), runId, null);
 }
 
+function waitForAttachment(page: Page, runId: string) {
+  return page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === `/api/operations/${runId}`,
+  );
+}
+
 test('runs all four Benchmark operations and compares persisted exact-pixel evidence', async ({
   page,
   request,
@@ -235,13 +243,27 @@ test('runs all four Manual operations, then reattaches and exports the actual ad
   await monitor.getByRole('button', { name: 'Browse retained runs' }).click();
   const retained = selectControl(page, 'Retained operational run');
   await retained.scrollIntoViewIfNeeded();
-  // The menu closes on page scroll, including Playwright's automatic scroll
-  // during a click. Exercise the mobile keyboard path after positioning it.
-  await retained.press('Home');
+  await retained.focus();
+  const queuedScroll = await page.evaluateHandle(() => new Event('scroll'));
+  await page.keyboard.press('Home');
   await expect(
     monitor.getByRole('option', { name: new RegExp(runId.slice(0, 8), 'u') }),
   ).toHaveAttribute('data-highlighted', 'true');
-  await retained.press('Enter');
+  // Deliver a scroll created before opening after the active option is shown.
+  await queuedScroll.evaluate((event) => document.dispatchEvent(event));
+  await queuedScroll.dispose();
+  await expect(retained).toBeFocused();
+  await expect(retained).toHaveAttribute('aria-expanded', 'true');
+  const [attachment] = await Promise.all([
+    waitForAttachment(page, runId),
+    page.keyboard.press('Enter'),
+  ]);
+  expect(attachment.ok()).toBe(true);
+  expect(parseOperation(await attachment.json(), runId, null).operation).toBe(
+    'resize-edge-detection-v1',
+  );
+  await expect(retained).toHaveJSProperty('value', runId);
+  await expect(monitor.getByText(runId, { exact: true })).toBeVisible();
   await expect(monitor).toContainText(
     operationLabels['resize-edge-detection-v1'],
   );
@@ -264,6 +286,57 @@ test('runs all four Manual operations, then reattaches and exports the actual ad
     path: testInfo.outputPath('edge-reattached-mobile.png'),
   });
 });
+
+for (const gesture of ['click', 'tap'] as const) {
+  test.describe(`mobile retained-run ${gesture}`, () => {
+    test.use({
+      hasTouch: gesture === 'tap',
+      isMobile: gesture === 'tap',
+      viewport: { width: 390, height: 844 },
+    });
+
+    test('attaches the intended grayscale run', async ({ page, request }) => {
+      const admitted = await request.post('/api/operations', {
+        headers,
+        data: {
+          ...input,
+          operation: defaultOperation,
+          workers: 1,
+          mode: 'manual',
+        },
+      });
+      expect(admitted.status()).toBe(202);
+      const runId = admitted.headers().location?.split('/').at(-1);
+      if (!runId)
+        throw new Error('The admitted operation is missing its run ID.');
+      await page.goto('/#experiments');
+      await selectOption(page, 'Execution mode', 'Manual');
+      const monitor = page.getByRole('region', { name: 'Live Worker Monitor' });
+      const browse = monitor.getByRole('button', {
+        name: 'Browse retained runs',
+      });
+      await browse[gesture]();
+      const retained = selectControl(page, 'Retained operational run');
+      await retained.scrollIntoViewIfNeeded();
+      await retained[gesture]();
+      const option = monitor.getByRole('option', {
+        name: new RegExp(runId.slice(0, 8), 'u'),
+      });
+      await expect(option).toBeInViewport();
+      const [attachment] = await Promise.all([
+        waitForAttachment(page, runId),
+        option[gesture](),
+      ]);
+      expect(attachment.ok()).toBe(true);
+      expect(
+        parseOperation(await attachment.json(), runId, null).operation,
+      ).toBe(defaultOperation);
+      await expect(retained).toHaveJSProperty('value', runId);
+      await expect(monitor.getByText(runId, { exact: true })).toBeVisible();
+      await expect(monitor).toContainText('Terminal snapshot · Completed');
+    });
+  });
+}
 
 test('explains actual Gaussian Blur output resource refusals in Benchmark and Manual', async ({
   page,
