@@ -11,7 +11,7 @@ import grpc
 from google.protobuf.struct_pb2 import Struct
 from typing_extensions import override
 
-from tachyron.processing import DatasetManifest, TransformConfig
+from tachyron.processing import DatasetManifest, ManifestEntry, TransformConfig
 from tachyron.processing.processor import output_filename
 from tachyron.remote import wire
 from tachyron.remote.coordinator import Batch, Claim, Session
@@ -48,6 +48,17 @@ def _validate_retained_task(task: Task) -> None:
         raise IntegrityError("Invalid terminal candidate reference")
 
 
+def verify_terminal_blob(
+    volume: Volume, ordinal: int, task: Task, entry: ManifestEntry
+) -> None:
+    """Verify the immutable result reference and its published alias."""
+    _validate_retained_task(task)
+    if task.state == "succeeded":
+        name = _candidate_name(ordinal, task)
+        volume.verify(volume.candidates / name, task.size, task.digest)
+        volume.verify_result(entry, task.size, task.digest)
+
+
 class DurableBatch(Batch):
     """Dispatch one sealed workload. Cassandra is the task ownership authority."""
 
@@ -59,9 +70,13 @@ class DurableBatch(Batch):
         manifest: DatasetManifest | None,
         config: TransformConfig | None,
         workers: Mapping[str, str],
+        *,
+        output_budget: int | None = None,
     ) -> None:
         retained, transform, seal = volume.seal(batch, manifest, config)
         self._initialize(retained, transform, volume.inputs, volume.candidates, workers)
+        if output_budget is not None:
+            self.limit = min(self.limit, output_budget)
         self.ledger = ledger
         self.volume = volume
         self.batch = batch
@@ -94,6 +109,20 @@ class DurableBatch(Batch):
 
     def _record(self, ordinal: int, task: Task) -> None:
         self.results[self.entries[ordinal].relative_path] = (task.state, task.worker)
+
+    def confirmed_outcome(self, ordinal: int) -> Task | None:
+        """Verify a terminal row and its published bytes before external acknowledgement."""
+        with self.lock:
+            self._check_ownership()
+            task = self.ledger.read_task(self.batch, ordinal)
+            if task != self.tasks[ordinal]:
+                raise wire.IndeterminateError(
+                    "Task revision changed during acknowledgement"
+                )
+            if task.state in ("queued", "active"):
+                return None
+            verify_terminal_blob(self.volume, ordinal, task, self.entries[ordinal])
+            return task
 
     def _recover(self) -> None:
         # Called only with exclusive ownership of the original volume and a

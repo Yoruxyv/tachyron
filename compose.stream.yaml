@@ -1,0 +1,184 @@
+name: tachyron-stream
+
+x-cassandra: &cassandra
+  profiles: [stream]
+  platform: linux/amd64
+  image: cassandra@sha256:2f273c245a9252da83fae68a926036c4ed7988c69a847c7b6e73e8f802eada31
+  command:
+    - bash
+    - -ec
+    - |
+      sed -i -e 's/^commitlog_sync: periodic/commitlog_sync: batch/' -e '/^commitlog_sync_period:/d' /etc/cassandra/cassandra.yaml
+      grep -qx 'commitlog_sync: batch' /etc/cassandra/cassandra.yaml
+      exec docker-entrypoint.sh cassandra -f
+  environment:
+    MAX_HEAP_SIZE: 512M
+    HEAP_NEWSIZE: 128M
+    CASSANDRA_CLUSTER_NAME: Tachyron-Stream
+    CASSANDRA_DC: datacenter1
+    CASSANDRA_RACK: rack1
+    CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+    CASSANDRA_NUM_TOKENS: 16
+    CASSANDRA_SEEDS: db1
+  mem_limit: 1750m
+  cpus: 1.5
+  networks: [storage]
+  healthcheck:
+    test: ['CMD-SHELL', 'nodetool statusbinary | grep -qx running']
+    start_period: 90s
+    interval: 15s
+    timeout: 10s
+    retries: 15
+
+x-stream: &stream
+  profiles: [stream]
+  platform: linux/amd64
+  build:
+    context: apps/server
+    dockerfile: Dockerfile.distributed
+    target: stream
+  mem_limit: 512m
+  cpus: 1
+  init: true
+
+x-worker: &worker
+  profiles: [stream]
+  platform: linux/amd64
+  build:
+    context: apps/server
+    dockerfile: Dockerfile.distributed
+    target: worker
+  depends_on:
+    consumer:
+      condition: service_started
+  networks: [workers]
+  tmpfs:
+    - /scratch:uid=10001,gid=10001,mode=0700,size=256m
+  mem_limit: 512m
+  cpus: 1
+  init: true
+  restart: unless-stopped
+
+services:
+  db1:
+    <<: *cassandra
+    volumes: [db1:/var/lib/cassandra]
+  db2:
+    <<: *cassandra
+    depends_on:
+      db1:
+        condition: service_healthy
+    volumes: [db2:/var/lib/cassandra]
+  db3:
+    <<: *cassandra
+    depends_on:
+      db2:
+        condition: service_healthy
+    volumes: [db3:/var/lib/cassandra]
+  broker:
+    profiles: [stream]
+    platform: linux/amd64
+    image: nats@sha256:4063edae0717ba5f7501bfde75f97fd9b57f5b93597b92c70b6a6fbbf6a74e06
+    command: ['-c', '/etc/nats/stream.conf']
+    networks: [ingress]
+    volumes:
+      - ./nats.stream.conf:/etc/nats/stream.conf:ro
+      - ${TACHYRON_STREAM_AUTH:?Set the NATS authorization config path}:/etc/nats/authorization.conf:ro
+      - jetstream:/data
+    mem_limit: 192m
+    cpus: 0.75
+    healthcheck:
+      test: ['CMD-SHELL', 'nc -z 127.0.0.1 4222']
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  stream-init:
+    <<: *stream
+    depends_on:
+      broker:
+        condition: service_healthy
+    command:
+      ['--user=operator', '--password-file=/run/operator-password', 'init']
+    volumes:
+      - ${TACHYRON_STREAM_OPERATOR_PASSWORD:?Set the NATS operator password file}:/run/operator-password:ro
+    networks: [ingress]
+  consumer:
+    <<: *stream
+    depends_on:
+      stream-init:
+        condition: service_completed_successfully
+      db3:
+        condition: service_healthy
+    command:
+      - --user=consumer
+      - --password-file=/run/consumer-password
+      - consume
+      - --listen=0.0.0.0:5443
+      - --cassandra=db1
+      - --cassandra=db2
+      - --cassandra=db3
+      - --state=/state
+      - --allow=/tls/allow.json
+      - --ca=/tls/ca.pem
+      - --cert=/tls/cert.pem
+      - --key=/tls/key.pem
+    networks: [storage, ingress, workers]
+    volumes:
+      - state:/state
+      - ${TACHYRON_STREAM_TLS:?Set the per-service TLS parent directory}/coordinator:/tls:ro
+      - ${TACHYRON_STREAM_CONSUMER_PASSWORD:?Set the NATS consumer password file}:/run/consumer-password:ro
+    restart: on-failure
+  producer:
+    <<: *stream
+    profiles: [stream-tools]
+    networks: [ingress]
+    volumes:
+      - ${TACHYRON_STREAM_PRODUCER:?Set producer private mount parent}:/producer:ro
+      - outbox:/state
+  operator:
+    <<: *stream
+    profiles: [stream-tools]
+    networks: [storage, ingress]
+    volumes:
+      - state:/state
+      - ${TACHYRON_STREAM_OPERATOR_PASSWORD:?Set the NATS operator password file}:/run/operator-password:ro
+  worker1:
+    <<: *worker
+    command:
+      - stream-worker
+      - --target=consumer:5443
+      - --id=worker1
+      - --scratch=/scratch
+      - --ca=/tls/ca.pem
+      - --cert=/tls/cert.pem
+      - --key=/tls/key.pem
+    volumes:
+      - ${TACHYRON_STREAM_TLS:?Set the per-service TLS parent directory}/worker1:/tls:ro
+  worker2:
+    <<: *worker
+    command:
+      - stream-worker
+      - --target=consumer:5443
+      - --id=worker2
+      - --scratch=/scratch
+      - --ca=/tls/ca.pem
+      - --cert=/tls/cert.pem
+      - --key=/tls/key.pem
+    volumes:
+      - ${TACHYRON_STREAM_TLS:?Set the per-service TLS parent directory}/worker2:/tls:ro
+
+networks:
+  storage:
+    internal: true
+  ingress:
+    internal: true
+  workers:
+    internal: true
+
+volumes:
+  db1:
+  db2:
+  db3:
+  jetstream:
+  state:
+  outbox:

@@ -30,8 +30,10 @@ tachyron-execute = "tachyron.execution.cli:main"
 api = ["fastapi>=0.115,<1", "pydantic>=2.10,<3", "uvicorn>=0.34,<1", "python-multipart==0.0.32"]
 remote = ["grpcio==1.86.0", "protobuf==7.35.1"]
 distributed = ["tachyron[remote]", "cassandra-driver==3.30.1"]
+stream = ["tachyron[distributed]", "nats-py==2.16.0"]
 dev = [
     "tachyron[api,remote]",
+    "nats-py==2.16.0",
     "cryptography>=46,<50",
     "pyright>=1.1.400,<2",
     "pytest>=8,<10",

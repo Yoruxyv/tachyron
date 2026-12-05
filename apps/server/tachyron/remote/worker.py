@@ -135,6 +135,22 @@ class Worker:
             )
             self._work(session, work, stop)
 
+    def run_continuous(self, stop: Event) -> None:
+        """Re-register between independent durable stream event listeners."""
+        while not stop.is_set():
+            try:
+                self.run(stop)
+            except wire.IndeterminateError:
+                # Each connection is bounded by the ordinary batch retry policy.
+                pass
+            except grpc.RpcError as error:
+                if not (
+                    error.code() == grpc.StatusCode.PERMISSION_DENIED
+                    and error.details() == "Unknown worker session"
+                ):
+                    raise
+            stop.wait(0.25)
+
     def _watch(
         self, session: str, work: Work, stop: Event, halt: Event, closed: Event
     ) -> None:

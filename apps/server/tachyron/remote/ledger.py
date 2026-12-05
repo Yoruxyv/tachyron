@@ -289,6 +289,21 @@ class Ledger:
             encoded,
         )
 
+    def read_task(self, batch: str, ordinal: int) -> Task:
+        """Resolve the exact logical task at serial consistency."""
+        rows = self._read(
+            "SELECT payload FROM tachyron_batch.task_v1 "
+            "WHERE batch_id = %s AND shard = %s AND ordinal = %s",
+            batch,
+            ordinal % _SHARDS,
+            ordinal,
+        )
+        if not rows:
+            raise IndeterminateError(
+                "Previously admitted task is missing from the ledger"
+            )
+        return Task(**json.loads(rows[0].payload))
+
 
 @contextmanager
 def connect(hosts: Sequence[str]) -> Generator[Ledger]:

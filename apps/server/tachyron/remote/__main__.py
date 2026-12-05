@@ -68,11 +68,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     worker.add_argument("--target", required=True)
     worker.add_argument("--id", required=True)
-    for mode in (coordinator, durable, worker):
+    stream_worker = modes.add_parser(
+        "stream-worker", help="Reconnect across stream events"
+    )
+    stream_worker.add_argument("--target", required=True)
+    stream_worker.add_argument("--id", required=True)
+    for mode in (coordinator, durable, worker, stream_worker):
         mode.add_argument("--ca", type=Path, required=True)
         mode.add_argument("--cert", type=Path, required=True)
         mode.add_argument("--key", type=Path, required=True)
-    for mode in (coordinator, worker):
+    for mode in (coordinator, worker, stream_worker):
         mode.add_argument(
             "--scratch",
             type=Path,
@@ -128,13 +133,17 @@ def _coordinate(
 
 def _dispatch(args: argparse.Namespace, stop: Event) -> int:
     ca, cert, key = args.ca.read_bytes(), args.cert.read_bytes(), args.key.read_bytes()
-    if args.mode == "worker":
+    if args.mode in ("worker", "stream-worker"):
         credentials = grpc.ssl_channel_credentials(ca, key, cert)
         with TemporaryDirectory(dir=args.scratch, prefix="tachyron-remote-") as scratch:
             with grpc.secure_channel(
                 args.target, credentials, options=wire.OPTIONS
             ) as channel:
-                Worker(channel, args.id, Path(scratch)).run(stop)
+                worker = Worker(channel, args.id, Path(scratch))
+                if args.mode == "stream-worker":
+                    worker.run_continuous(stop)
+                else:
+                    worker.run(stop)
             return 0 if not stop.is_set() else 1
     if not 1 <= args.timeout <= 3600:
         raise ValueError("Batch timeout must be 1-3600 seconds")

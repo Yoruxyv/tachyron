@@ -1,0 +1,340 @@
+# Copyright (c) 2026 Hans Valerie
+"""Consume bounded deliveries using the existing durable batch execution contract."""
+
+import asyncio
+import json
+import sys
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Event as StopEvent
+
+import grpc
+from nats.aio.msg import Msg
+from nats.errors import Error as NATSError
+from nats.errors import TimeoutError as NATSTimeout
+from nats.js import JetStreamContext
+from nats.js.errors import NotFoundError
+
+from tachyron.processing import DatasetManifest, ManifestEntry, TransformConfig
+from tachyron.processing.dataset import dataset_root, manifest_digest
+from tachyron.processing.models import DEFAULT_LIMITS
+from tachyron.remote import wire
+from tachyron.remote.coordinator import listener
+from tachyron.remote.durable import DurableBatch, verify_terminal_blob
+from tachyron.remote.ledger import Ledger, Task
+from tachyron.remote.storage import BatchConflictError, durable_write, own_volume
+from tachyron.remote.stream.broker import ALERT_STREAM, check_profile
+from tachyron.remote.stream.events import CONSUMER, MAX_MESSAGE, STREAM, Event
+
+MAX_EVENTS = 256
+OUTPUT_BUDGET = 1024 * 1024
+CHECKPOINT_LIMIT = 64
+_CONFIG = TransformConfig()
+_SOURCE = "source"
+
+
+class DeferredDeliveryError(RuntimeError):
+    """Processing left the accepted delivery outstanding."""
+
+
+@dataclass(frozen=True, slots=True)
+class Workers:
+    """Retain the existing batch mTLS boundary for the active event."""
+
+    address: str
+    credentials: grpc.ServerCredentials
+    pins: Mapping[str, str]
+    timeout: int = 330
+
+
+@dataclass(frozen=True, slots=True)
+class StreamState:
+    """One privately locked coordinator namespace with bounded local storage."""
+
+    sources: Path
+    events: Path
+
+    @classmethod
+    def open(cls, root: Path) -> "StreamState":
+        """Verify coordinator-owned locations once under the root ownership lock."""
+        sources, events = root / "source", root / "events"
+        for path in (sources, events):
+            path.mkdir(mode=0o700, exist_ok=True)
+            dataset_root(path)
+        return cls(sources, events)
+
+    def manifest(self, event: Event, *, stage: bool) -> DatasetManifest:
+        """Use a fixed owned staging filename, never a caller-supplied path."""
+        if stage:
+            durable_write(self.sources / _SOURCE, event.image)
+        entries = (ManifestEntry(_SOURCE, len(event.image), event.digest),)
+        return DatasetManifest(
+            self.sources, entries, manifest_digest(entries), DEFAULT_LIMITS
+        )
+
+    def admit(self, event: Event) -> Path:
+        """Apply a distinct-event cap without deleting accepted work or result bytes."""
+        path = self.events / event.key
+        if not path.exists():
+            if sum(1 for _ in self.events.iterdir()) >= MAX_EVENTS:
+                raise DeferredDeliveryError("Coordinator event storage is full")
+            path.mkdir(mode=0o700)
+        return path
+
+
+def _wait_for_result(batch: DurableBatch, workers: Workers, stop: StopEvent) -> None:
+    if batch.done():
+        return
+    deadline = time.monotonic() + workers.timeout
+    with listener(batch, workers.address, workers.credentials):
+        while not batch.done():
+            if stop.wait(0.1) or time.monotonic() >= deadline:
+                raise DeferredDeliveryError("Worker processing did not complete")
+
+
+def _process(
+    event: Event, state: StreamState, ledger: Ledger, workers: Workers, stop: StopEvent
+) -> Task:
+    if stop.is_set():
+        raise DeferredDeliveryError("Consumer stopped before admission")
+    path = state.admit(event)
+    manifest = state.manifest(event, stage=True)
+    with own_volume(path) as volume:
+        batch = DurableBatch(
+            ledger,
+            volume,
+            event.key,
+            manifest,
+            _CONFIG,
+            workers.pins,
+            output_budget=OUTPUT_BUDGET,
+        )
+        _wait_for_result(batch, workers, stop)
+        task = batch.confirmed_outcome(0)
+        if task is None:
+            raise wire.IndeterminateError("Terminal Cassandra outcome is unconfirmed")
+        return task
+
+
+async def _settle_delivery(
+    msg: Msg,
+    event: Event,
+    state: StreamState,
+    ledger: Ledger,
+    workers: Workers,
+    stop: StopEvent,
+) -> Task:
+    processing = asyncio.create_task(
+        asyncio.to_thread(_process, event, state, ledger, workers, stop)
+    )
+    try:
+        while not processing.done():
+            await asyncio.wait({processing}, timeout=2)
+            if not processing.done():
+                await msg.in_progress()
+        return await processing
+    except BaseException:
+        # Loss of the broker connection must not leave a background owner using a closed ledger.
+        if not processing.done():
+            stop.set()
+            await asyncio.gather(processing, return_exceptions=True)
+        else:
+            processing.exception()
+        raise
+
+
+async def _delivery(
+    msg: Msg,
+    state: StreamState,
+    ledger: Ledger,
+    workers: Workers,
+    stop: StopEvent,
+) -> dict[str, object]:
+    sequence = msg.metadata.sequence.stream
+    try:
+        event = Event.decode(msg.subject, msg.data)
+    except (TypeError, ValueError):
+        await msg.nak(delay=2)
+        return {"sequence": sequence, "status": "invalid_event_retained"}
+    emit({"sequence": sequence, "event": event.key, "status": "delivered"})
+    try:
+        task = await _settle_delivery(msg, event, state, ledger, workers, stop)
+    except BatchConflictError:
+        await msg.nak(delay=2)
+        return {
+            "sequence": sequence,
+            "event": event.key,
+            "status": "identity_conflict_retained",
+        }
+    except DeferredDeliveryError:
+        await msg.nak(delay=2)
+        return {
+            "sequence": sequence,
+            "event": event.key,
+            "status": "unresolved_retained",
+        }
+    try:
+        await msg.ack_sync(timeout=2)
+    except NATSError:
+        emit({"sequence": sequence, "event": event.key, "status": "ack_indeterminate"})
+        raise
+    return {
+        "sequence": sequence,
+        "event": event.key,
+        "status": "acknowledged",
+        "outcome": task.state,
+        "attempt": task.attempt,
+        "digest": task.digest,
+    }
+
+
+async def consume(
+    js: JetStreamContext,
+    state: StreamState,
+    ledger: Ledger,
+    workers: Workers,
+    stop: StopEvent,
+) -> None:
+    """Process sequential deliveries and surface uncertain broker acknowledgements."""
+    await check_profile(js)
+    subscription = await js.pull_subscribe_bind(
+        consumer=CONSUMER,
+        stream=STREAM,
+        pending_msgs_limit=2,
+        pending_bytes_limit=2 * MAX_MESSAGE,
+    )
+    while not stop.is_set():
+        try:
+            (msg,) = await subscription.fetch(1, timeout=1)
+        except NATSTimeout:
+            continue
+        outcome = await _delivery(msg, state, ledger, workers, stop)
+        emit(outcome)
+
+
+def emit(row: Mapping[str, object]) -> None:
+    """Write one CLI receipt without payload, credentials, or filesystem paths."""
+    sys.stdout.write(json.dumps(dict(row), sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def _existing_outcome(event: Event, state: StreamState, ledger: Ledger) -> Task | None:
+    path = state.events / event.key
+    if not path.is_dir():
+        return None
+    with own_volume(path) as volume:
+        if not volume.admitted:
+            return None
+        manifest = state.manifest(event, stage=False)
+        retained, _, seal = volume.seal(event.key, manifest, _CONFIG)
+        ledger.admit(event.key, seal, resume=True)
+        task = ledger.read_task(event.key, 0)
+        if task.state in ("queued", "active"):
+            return None
+        verify_terminal_blob(volume, 0, task, retained.entries[0])
+        return task
+
+
+async def _retained_event(js: JetStreamContext, sequence: int) -> Event | None:
+    try:
+        message = await js.get_msg(STREAM, seq=sequence)
+    except NotFoundError:
+        return None
+    if message.seq != sequence or message.data is None or message.subject is None:
+        raise wire.IndeterminateError("Broker replay returned an unexpected record")
+    return Event.decode(message.subject, message.data)
+
+
+async def reconcile(
+    js: JetStreamContext,
+    state: StreamState,
+    ledger: Ledger,
+    start: int,
+    through: int,
+    *,
+    prune: bool,
+) -> None:
+    """Inspect a bounded checkpoint or delete only proven, acknowledged terminal records."""
+    if not 1 <= start <= through or through - start >= CHECKPOINT_LIMIT:
+        raise ValueError("Specify a checkpoint range of at most 64 positive sequences")
+    _, consumer = await check_profile(js)
+    if prune and (
+        consumer.ack_floor is None or through > consumer.ack_floor.stream_seq
+    ):
+        raise ValueError("Pruning requires a range at or below the durable ACK floor")
+    for sequence in range(start, through + 1):
+        await _reconcile_sequence(js, state, ledger, sequence, prune=prune)
+
+
+async def _reconcile_sequence(
+    js: JetStreamContext,
+    state: StreamState,
+    ledger: Ledger,
+    sequence: int,
+    *,
+    prune: bool,
+) -> None:
+    try:
+        event = await _retained_event(js, sequence)
+    except (TypeError, ValueError):
+        emit({"sequence": sequence, "status": "invalid_event_retained"})
+        return
+    if event is None:
+        emit({"sequence": sequence, "status": "not_retained"})
+        return
+    try:
+        task = _existing_outcome(event, state, ledger)
+    except BatchConflictError:
+        emit(
+            {
+                "sequence": sequence,
+                "event": event.key,
+                "status": "identity_conflict_retained",
+            }
+        )
+        return
+    if task is None:
+        emit(
+            {"sequence": sequence, "event": event.key, "status": "unresolved_retained"}
+        )
+    elif prune:
+        if not await js.delete_msg(STREAM, sequence):
+            raise wire.IndeterminateError("Broker did not confirm record deletion")
+        emit(
+            {
+                "sequence": sequence,
+                "event": event.key,
+                "status": "pruned",
+                "outcome": task.state,
+            }
+        )
+    else:
+        emit(
+            {
+                "sequence": sequence,
+                "event": event.key,
+                "status": "terminal",
+                "outcome": task.state,
+            }
+        )
+
+
+async def status(js: JetStreamContext) -> None:
+    """Report retained ingress, pending deliveries and retained max-delivery advisories."""
+    stream, consumer = await check_profile(js)
+    alerts = await js.stream_info(ALERT_STREAM)
+    emit(
+        {
+            "status": "broker",
+            "retained": stream.state.messages,
+            "retained_bytes": stream.state.bytes,
+            "ack_floor": consumer.ack_floor.stream_seq if consumer.ack_floor else 0,
+            "pending": consumer.num_pending,
+            "ack_pending": consumer.num_ack_pending,
+            "exhausted_advisories": alerts.state.messages,
+            "oldest_advisory": alerts.state.first_seq,
+            "latest_advisory": alerts.state.last_seq,
+        }
+    )

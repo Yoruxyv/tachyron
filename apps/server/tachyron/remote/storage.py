@@ -48,6 +48,10 @@ class IntegrityError(ValueError):
     """A committed or sealed blob cannot be read with its expected identity."""
 
 
+class BatchConflictError(ValueError):
+    """A proposed workload differs from the durable workload for this identity."""
+
+
 def _sync_directory(directory: Path) -> None:
     descriptor = os.open(directory, os.O_RDONLY)
     try:
@@ -56,7 +60,7 @@ def _sync_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
-def _write(path: Path, data: bytes) -> None:
+def durable_write(path: Path, data: bytes) -> None:
     """Install an atomic, synced file using a bounded per-name temporary path."""
     temporary = path.with_name(f".{path.name}.tmp")
     try:
@@ -71,8 +75,8 @@ def _write(path: Path, data: bytes) -> None:
 
 
 @contextmanager
-def own_volume(path: Path) -> Generator[Volume]:
-    """Hold ownership until all listener threads and the ledger client stop."""
+def own_directory(path: Path) -> Generator[Path]:
+    """Hold the private directory's Linux ownership lock for the operation."""
     fcntl = cast("_Flock", import_module("fcntl"))
     root = dataset_root(path)
     with (root / ".owner").open("a+b") as lock:
@@ -80,6 +84,13 @@ def own_volume(path: Path) -> Generator[Volume]:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise ValueError("Durable batch volume is already owned") from error
+        yield root
+
+
+@contextmanager
+def own_volume(path: Path) -> Generator[Volume]:
+    """Hold ownership until all listener threads and the ledger client stop."""
+    with own_directory(path) as root:
         yield Volume(root)
 
 
@@ -110,7 +121,7 @@ class Volume:
 
     def mark_admitted(self) -> None:
         """Record the boundary after which missing metadata is an integrity error."""
-        _write(self.root / "admitted", b"1\n")
+        durable_write(self.root / "admitted", b"1\n")
 
     @property
     def cancelled(self) -> bool:
@@ -119,7 +130,7 @@ class Volume:
 
     def mark_cancelled(self) -> None:
         """Durably fence dispatch before updating any individual task."""
-        _write(self.root / "cancelled", b"1\n")
+        durable_write(self.root / "cancelled", b"1\n")
 
     def seal(
         self,
@@ -138,7 +149,7 @@ class Volume:
             raise ValueError("Durable batch seal has incompatible identity or runtime")
         saved = TransformConfig(**cast("_Dimensions", data["config"]))
         if config is not None and config != saved:
-            raise ValueError("Transform differs from durable batch seal")
+            raise BatchConflictError("Transform differs from durable batch seal")
         entries = tuple(
             ManifestEntry(**item) for item in cast("list[_Entry]", data["entries"])
         )
@@ -149,7 +160,7 @@ class Volume:
         )
         validate_manifest(retained)
         if manifest is not None and manifest.sha256 != retained.sha256:
-            raise ValueError("Input dataset differs from durable batch seal")
+            raise BatchConflictError("Input dataset differs from durable batch seal")
         for digest, size in {(item.sha256, item.size_bytes) for item in entries}:
             self.verify(self.inputs / digest, size, digest)
         return retained, saved, sha256(raw).hexdigest()
@@ -165,7 +176,7 @@ class Volume:
             if manifest is None or config is None or self.admitted or self.cancelled:
                 raise ValueError("A new durable batch requires an input dataset")
             raw = self._stage_inputs(batch, manifest, config)
-            _write(path, raw)
+            durable_write(path, raw)
             return raw
         raw = read_input(self.root, path.name, DEFAULT_LIMITS)
         if len(raw) > _SEAL_BYTES:
@@ -206,7 +217,7 @@ class Volume:
                 or sha256(data).hexdigest() != entry.sha256
             ):
                 raise ValueError("Dataset changed during durable input staging")
-            _write(blob, data)
+            durable_write(blob, data)
         return raw
 
     @staticmethod

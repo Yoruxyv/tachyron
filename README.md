@@ -132,6 +132,8 @@ resource limits, and troubleshooting.
 
 The optional [durable distributed batch guide](docs/distributed-batch.md)
 covers Cassandra task storage and authenticated grayscale workers.
+The optional [continuous stream guide](docs/distributed-stream.md) covers
+JetStream ingress, replay, and retention for those workers.
 
 ### Contribute
 
