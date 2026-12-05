@@ -95,6 +95,39 @@ def test_first_explicit_capacity_refusal_is_rejection() -> None:
     assert send.await_count == 1
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux outbox directory fsync")
+def test_cached_and_replayed_receipts_do_not_count_as_new_ingress(
+    tmp_path: Path,
+) -> None:
+    data = event()
+    send = AsyncMock(
+        side_effect=[PubAck(stream=STREAM, seq=1), PubAck(stream=STREAM, seq=2)]
+    )
+    broker = cast("JetStreamContext", SimpleNamespace(publish=send))
+    first: list[str] = []
+    assert (
+        asyncio.run(
+            publish(broker, tmp_path, data, replay=False, on_accept=first.append)
+        ).sequence
+        == 1
+    )
+    assert first == [data.key]
+    restarted: list[str] = []
+    assert (
+        asyncio.run(
+            publish(broker, tmp_path, data, replay=False, on_accept=restarted.append)
+        ).sequence
+        == 1
+    )
+    assert (
+        asyncio.run(
+            publish(broker, tmp_path, data, replay=True, on_accept=restarted.append)
+        ).sequence
+        == 2
+    )
+    assert restarted == []
+
+
 @pytest.mark.parametrize("fresh_offer_fits", [True, False])
 def test_duplicate_puback_requires_fresh_acceptance(fresh_offer_fits: bool) -> None:
     data = event()

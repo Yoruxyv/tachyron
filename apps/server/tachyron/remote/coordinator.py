@@ -29,8 +29,26 @@ from tachyron.processing.dataset import read_input
 from tachyron.processing.processor import output_filename
 from tachyron.remote import wire
 from tachyron.remote.output import validate_output
+from tachyron.remote.worker_metrics import RPC_FIELDS
 
 _FAILURES = frozenset(("image_failed", "worker_failed", "resource_limit", "cancelled"))
+_VITAL_FIELDS = (
+    "rss_bytes",
+    "cpu_core_milli_percent",
+    "interval_us",
+    "execution_samples",
+    "rpc_samples",
+    "rpc_elapsed_us",
+    "transfer_bytes",
+    "transfer_elapsed_us",
+    "download_bytes",
+    "download_elapsed_us",
+    "upload_bytes",
+    "upload_elapsed_us",
+    "cpu_limit_milli_cores",
+    "memory_limit_bytes",
+    *RPC_FIELDS,
+)
 
 
 @dataclass(slots=True)
@@ -56,6 +74,20 @@ class Session:
     token: str
     requests: dict[str, Claim] = field(default_factory=dict[str, Claim])
     claim: Claim | None = None
+    last_contact: float = field(default_factory=time.monotonic)
+    last_heartbeat: float | None = None
+    metrics: dict[str, int] = field(default_factory=dict[str, int])
+
+    def observe(self, request: Struct) -> None:
+        """Record optional bounded measurements from this authenticated session."""
+        self.last_contact = time.monotonic()
+        values = {
+            name: wire.number(request, name, 0, 2**53 - 1)
+            for name in _VITAL_FIELDS
+            if name in request.fields
+        }
+        if values:
+            self.metrics = values
 
 
 def _abort(context: grpc.ServicerContext, error: wire.RejectedError) -> Never:
@@ -238,6 +270,7 @@ class Batch:
             self._expire()
             current = self.sessions.get(worker)
             if current and current.incarnation == incarnation:
+                current.observe(request)
                 return wire.record(session=current.token, version=wire.VERSION)
             if current and current.claim and current.claim.state == "active":
                 raise wire.RejectedError(
@@ -245,6 +278,7 @@ class Batch:
                     "Worker already owns an active claim",
                 )
             session = Session(incarnation, uuid.uuid4().hex)
+            session.observe(request)
             self.sessions[worker] = session
             return wire.record(session=session.token, version=wire.VERSION)
 
@@ -265,6 +299,7 @@ class Batch:
         request_id = wire.uuid_field(request, "request")
         with self.lock:
             session = self._session(worker, token)
+            session.observe(request)
             self._expire()
             previous = session.requests.get(request_id)
             if previous is not None:
@@ -291,9 +326,11 @@ class Batch:
         key = wire.uuid_field(request, "claim")
         wire.number(request, "available", 0, 0)
         with self.lock:
-            self._session(worker, token)
+            session = self._session(worker, token)
             self._expire()
             claim = self._claim(worker, token, key)
+            session.observe(request)
+            session.last_heartbeat = session.last_contact
             if claim.state == "active":
                 self._renew(claim)
             return wire.record(state=claim.state)

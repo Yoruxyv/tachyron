@@ -23,6 +23,7 @@ from tachyron.processing import DatasetManifest, ManifestEntry, TransformConfig
 from tachyron.processing.dataset import manifest_digest
 from tachyron.processing.models import DEFAULT_LIMITS, ImageOutcome
 from tachyron.remote import wire
+from tachyron.remote.worker_metrics import RpcMethod, WorkerMetrics
 from tachyron.workers import WorkerExecutionError
 from tachyron.workers.operational import run_accounted
 
@@ -39,17 +40,33 @@ class Work:
     config: TransformConfig
 
 
-def _retry(call: Callable[[], _Result], cancelled: Callable[[], bool]) -> _Result:
+def _retry(
+    call: Callable[[], _Result],
+    cancelled: Callable[[], bool],
+    metrics: WorkerMetrics | None = None,
+    method: RpcMethod | None = None,
+) -> _Result:
     last_error: grpc.RpcError | None = None
     for attempt in range(3):
         if cancelled():
             raise wire.IndeterminateError("Worker stopped before result confirmation")
+        started = time.monotonic_ns() if metrics is not None else 0
+        succeeded = False
         try:
-            return call()
+            result = call()
+            succeeded = True
+            return result
         except grpc.RpcError as error:
             if error.code() not in wire.RETRYABLE:
                 raise
             last_error = error
+        finally:
+            if metrics is not None and method is not None:
+                metrics.rpc(
+                    method,
+                    succeeded=succeeded,
+                    elapsed_us=(time.monotonic_ns() - started) // 1000,
+                )
         if attempt < 2:
             time.sleep(0.15 * (2**attempt))
     raise wire.IndeterminateError(
@@ -90,31 +107,44 @@ class Worker:
             )
         )
         self.identity, self.scratch = identity, scratch
+        self.metrics: WorkerMetrics | None = None
+
+    def _vitals(self) -> dict[str, int]:
+        return {} if self.metrics is None else self.metrics.fields()
 
     def run(self, stop: Event) -> None:
         """Pull and process work until the test batch settles or the worker stops."""
+        if os.environ.get("TACHYRON_DISTRIBUTED_TELEMETRY") == "1":
+            self.metrics = WorkerMetrics()
         registration = wire.record(
             worker=self.identity,
             incarnation=uuid.uuid4().hex,
             version=wire.VERSION,
             runtime=wire.runtime(),
             capacity=1,
+            **self._vitals(),
         )
         reply = _retry(
             lambda: self.register(
                 registration, timeout=wire.CONTROL_TIMEOUT, wait_for_ready=True
             ),
             stop.is_set,
+            self.metrics,
+            "register",
         )
         wire.number(reply, "version", wire.VERSION, wire.VERSION)
         session = wire.uuid_field(reply, "session")
         while not stop.is_set():
-            request = wire.record(session=session, request=uuid.uuid4().hex)
+            request = wire.record(
+                session=session, request=uuid.uuid4().hex, **self._vitals()
+            )
             offer = _retry(
                 lambda request=request: self.pull(
                     request, timeout=wire.CONTROL_TIMEOUT
                 ),
                 stop.is_set,
+                self.metrics,
+                "pull",
             )
             state = wire.text(offer, "state")
             if state == "done":
@@ -154,15 +184,21 @@ class Worker:
     def _watch(
         self, session: str, work: Work, stop: Event, halt: Event, closed: Event
     ) -> None:
-        request = wire.record(session=session, claim=work.token, available=0)
         while not closed.wait(wire.HEARTBEAT_SECONDS):
             if stop.is_set():
                 halt.set()
                 return
             try:
+                request = wire.record(
+                    session=session, claim=work.token, available=0, **self._vitals()
+                )
                 reply = _retry(
-                    lambda: self.heartbeat(request, timeout=wire.CONTROL_TIMEOUT),
+                    lambda request=request: self.heartbeat(
+                        request, timeout=wire.CONTROL_TIMEOUT
+                    ),
                     closed.is_set,
+                    self.metrics,
+                    "heartbeat",
                 )
                 state = wire.text(reply, "state")
             except (grpc.RpcError, wire.IndeterminateError, wire.RejectedError):
@@ -220,7 +256,10 @@ class Worker:
         if not cancelled():
             request = wire.record(session=session, claim=work.token, code=code)
             _retry(
-                lambda: self.fail(request, timeout=wire.CONTROL_TIMEOUT), stop.is_set
+                lambda: self.fail(request, timeout=wire.CONTROL_TIMEOUT),
+                stop.is_set,
+                self.metrics,
+                "fail",
             )
 
     def _process(
@@ -234,9 +273,14 @@ class Worker:
 
         def fetch() -> None:
             stream = self.download(request, timeout=wire.TRANSFER_TIMEOUT)
+            frames = (
+                self.metrics.frames(iter(stream), "download")
+                if self.metrics is not None
+                else iter(stream)
+            )
             try:
                 with wire.stage(
-                    iter(stream),
+                    frames,
                     inputs,
                     work.size,
                     work.digest,
@@ -253,6 +297,8 @@ class Worker:
             inputs, (entry,), manifest_digest((entry,)), DEFAULT_LIMITS
         )
         results: list[ImageOutcome] = []
+        if self.metrics is not None:
+            self.metrics.count("execution_samples")
         result = run_accounted(
             manifest,
             output,
@@ -281,11 +327,17 @@ class Worker:
 
         def submit() -> Struct:
             frames = wire.chunks(path, lambda: not cancelled())
+            measured = (
+                self.metrics.frames(frames, "upload")
+                if self.metrics is not None
+                else frames
+            )
             try:
                 return self.upload(
-                    frames, timeout=wire.TRANSFER_TIMEOUT, metadata=metadata
+                    measured, timeout=wire.TRANSFER_TIMEOUT, metadata=metadata
                 )
             finally:
+                measured.close()
                 frames.close()
 
         reply = _retry(submit, cancelled)

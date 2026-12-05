@@ -291,6 +291,15 @@ class Ledger:
 
     def read_task(self, batch: str, ordinal: int) -> Task:
         """Resolve the exact logical task at serial consistency."""
+        task = self.find_task(batch, ordinal)
+        if task is None:
+            raise IndeterminateError(
+                "Previously admitted task is missing from the ledger"
+            )
+        return task
+
+    def find_task(self, batch: str, ordinal: int) -> Task | None:
+        """Distinguish authoritative absence from an unavailable serial read."""
         rows = self._read(
             "SELECT payload FROM tachyron_batch.task_v1 "
             "WHERE batch_id = %s AND shard = %s AND ordinal = %s",
@@ -298,11 +307,7 @@ class Ledger:
             ordinal % _SHARDS,
             ordinal,
         )
-        if not rows:
-            raise IndeterminateError(
-                "Previously admitted task is missing from the ledger"
-            )
-        return Task(**json.loads(rows[0].payload))
+        return Task(**json.loads(rows[0].payload)) if rows else None
 
 
 @contextmanager

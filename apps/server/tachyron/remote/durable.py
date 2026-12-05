@@ -2,7 +2,7 @@
 """Bounded, same-volume recovery and durable scheduling for authenticated workers."""
 
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -72,6 +72,7 @@ class DurableBatch(Batch):
         workers: Mapping[str, str],
         *,
         output_budget: int | None = None,
+        on_transition: Callable[[str, str, int, Task, Task], None] | None = None,
     ) -> None:
         retained, transform, seal = volume.seal(batch, manifest, config)
         self._initialize(retained, transform, volume.inputs, volume.candidates, workers)
@@ -82,6 +83,7 @@ class DurableBatch(Batch):
         self.batch = batch
         self.boot = uuid4().hex
         self.halted = False
+        self.on_transition = on_transition
         self.entries = retained.entries
         self.ordinals = {entry.relative_path: i for i, entry in enumerate(self.entries)}
         self.deadlines: dict[str, float] = {}
@@ -105,6 +107,8 @@ class DurableBatch(Batch):
             self.halted = True
             raise
         self.tasks[ordinal] = after
+        if self.on_transition is not None:
+            self.on_transition(self.batch, self.boot, ordinal, before, after)
         return after
 
     def _record(self, ordinal: int, task: Task) -> None:

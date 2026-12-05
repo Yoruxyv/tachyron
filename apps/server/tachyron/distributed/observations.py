@@ -1,0 +1,496 @@
+# Copyright (c) 2026 Hans Valerie
+"""Bounded observations of the coordinator-owned ledger and worker sessions."""
+
+from collections import Counter, deque
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from threading import RLock
+from time import monotonic, time
+from typing import Literal
+from uuid import uuid4
+
+from tachyron.distributed.latency import Interval, distributions
+from tachyron.processing.dataset import read_input
+from tachyron.processing.models import DEFAULT_LIMITS
+from tachyron.processing.processor import output_filename
+from tachyron.remote.durable import DurableBatch
+from tachyron.remote.ledger import Task
+from tachyron.remote.storage import IntegrityError
+
+WINDOW = 60
+STALE_SECONDS = 12
+Mode = Literal["batch", "stream"]
+RunState = Literal[
+    "idle",
+    "starting",
+    "running",
+    "stopping",
+    "stopped",
+    "completed",
+    "indeterminate",
+    "unavailable",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """One immutable committed result reference with no public filesystem path."""
+
+    path: Path
+    size: int
+    digest: str
+
+    def read(self) -> bytes:
+        """Read exactly the expected bytes or fail closed."""
+        data = read_input(self.path.parent, self.path.name, DEFAULT_LIMITS)
+        if len(data) != self.size or sha256(data).hexdigest() != self.digest:
+            raise IntegrityError("Distributed result integrity failed")
+        return data
+
+
+@dataclass(frozen=True, slots=True)
+class TaskObservation:
+    """One observed ledger row, stripped of credentials and fencing tokens."""
+
+    workload: str
+    ordinal: int
+    revision: int
+    attempt: int
+    state: str
+    worker: str
+    digest: str | None
+    size_bytes: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerObservation:
+    """Authenticated worker activity observed by the coordinator."""
+
+    identity: str
+    incarnation: str | None
+    capacity: int | None
+    last_contact_age_seconds: float | None
+    busy: bool | None
+    status: str
+    rss_bytes: int | None
+    cpu_core_percent: float | None
+    interval_seconds: float | None
+    execution_samples: int | None
+    rpc_samples: int | None
+    rpc_elapsed_seconds: float | None
+    transfer_bytes: int | None
+    transfer_elapsed_seconds: float | None
+    last_heartbeat_age_seconds: float | None = None
+    measurements: dict[str, int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Sample:
+    """One raw counter sample within a single observer clock scope."""
+
+    elapsed_seconds: float
+    observed_at_unix_seconds: float
+    committed_successes: int | None
+    observed_terminal: int | None
+    broker_deliveries_observed: int
+    repeated_deliveries_observed: int
+    confirmed_logical_ingress_observed: int
+    broker_pending: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Transition:
+    """Raw coordinator-clock evidence of an applied ledger transition."""
+
+    workload: str
+    boot: str
+    ordinal: int
+    elapsed_seconds: float
+    observed_at_unix_seconds: float
+    before_state: str
+    after_state: str
+    previous_owner_boot: str
+    attempt: int
+    revision: int
+    worker: str
+
+
+@dataclass(frozen=True, slots=True)
+class Release:
+    """Dispatch release after durable admission on a specific coordinator boot."""
+
+    workload: str
+    boot: str
+    elapsed_seconds: float
+
+
+class Observations:
+    """Keep bounded per-run rows and samples without changing ledger ownership."""
+
+    def __init__(self, mode: Mode, workers: tuple[str, ...]) -> None:
+        self.mode = mode
+        self.enrolled = workers
+        self.state: RunState = "idle"
+        self.lock = RLock()
+        self.boot = uuid4().hex
+        self.started = monotonic()
+        self.sampled: float | None = None
+        self.read_unconfirmed = False
+        self.rows: dict[tuple[str, int], TaskObservation] = {}
+        self.results: dict[tuple[str, int], Result] = {}
+        self.workers: tuple[WorkerObservation, ...] = ()
+        self.samples: deque[Sample] = deque(maxlen=WINDOW)
+        self.transitions: deque[Transition] = deque(maxlen=256)
+        self.releases: deque[Release] = deque(maxlen=256)
+        self.worker_samples: deque[tuple[float, tuple[WorkerObservation, ...]]] = deque(
+            maxlen=WINDOW
+        )
+        self.offers: set[str] = set()
+        self.seen: set[str] = set()
+        self.deliveries = 0
+        self.replays = 0
+        self.broker: dict[str, int | None] | None = None
+        self.broker_at: float | None = None
+        self.backlog_audit: dict[str, object] | None = None
+        self.intervals: deque[Interval] = deque(maxlen=256)
+        self.offer_starts: dict[str, float] = {}
+        self.terminal_at: dict[str, float] = {}
+        self.paired: set[str] = set()
+        self.batch_requested: float | None = None
+
+    def observe(self, batch: DurableBatch) -> None:
+        """Copy confirmed task revisions and enrolled session observations."""
+        with batch.lock:
+            rows = [
+                TaskObservation(
+                    batch.batch,
+                    ordinal,
+                    task.revision,
+                    task.attempt,
+                    task.state,
+                    task.worker,
+                    task.digest or None,
+                    task.size if task.digest else None,
+                )
+                for ordinal, task in batch.tasks.items()
+            ]
+            files = {
+                (row.workload, row.ordinal): Result(
+                    batch.volume.results
+                    / output_filename(batch.entries[row.ordinal].relative_path),
+                    row.size_bytes,
+                    row.digest,
+                )
+                for row in rows
+                if row.state == "succeeded"
+                and row.digest is not None
+                and row.size_bytes is not None
+            }
+            workers = tuple(self._worker(identity, batch) for identity in self.enrolled)
+        with self.lock:
+            self.rows.update({(row.workload, row.ordinal): row for row in rows})
+            self.results.update(files)
+            self.workers = workers
+            self.sampled = monotonic()
+            self.read_unconfirmed = False
+            self._sample()
+
+    def unconfirmed_read(self) -> None:
+        """Surface a failed probe without interrupting unrelated task ownership."""
+        with self.lock:
+            self.read_unconfirmed = True
+            self._sample()
+
+    def release(self, batch: DurableBatch) -> None:
+        """Record when an admitted workload first becomes eligible for dispatch."""
+        with self.lock:
+            self.releases.append(
+                Release(batch.batch, batch.boot, monotonic() - self.started)
+            )
+
+    def transition(
+        self, workload: str, boot: str, ordinal: int, before: Task, after: Task
+    ) -> None:
+        """Record task state and worker replacement without exposing fences."""
+        with self.lock:
+            self.transitions.append(
+                Transition(
+                    workload,
+                    boot,
+                    ordinal,
+                    monotonic() - self.started,
+                    time(),
+                    before.state,
+                    after.state,
+                    before.boot,
+                    after.attempt,
+                    after.revision,
+                    after.worker,
+                )
+            )
+
+    def record_offer(
+        self, key: str, started: float, status: str, *, first: bool
+    ) -> None:
+        """Record the API handler interval and pair first acceptance with completion."""
+        with self.lock:
+            end = monotonic() - self.started if status == "accepted" else None
+            if first or status != "accepted":
+                self.intervals.append(
+                    Interval(
+                        "api_offer_to_puback",
+                        self.boot,
+                        started,
+                        end,
+                        None if end is not None else status,
+                    )
+                )
+            if first and len(self.offer_starts) < 128:
+                self.offer_starts[key] = started
+                self._pair(key)
+
+    def confirmed_terminal(self, key: str) -> None:
+        """Pair only an observed terminal outcome within this observer lifetime."""
+        with self.lock:
+            if len(self.terminal_at) < 256:
+                self.terminal_at.setdefault(key, monotonic() - self.started)
+                self._pair(key)
+
+    def _pair(self, key: str) -> None:
+        begin, end = self.offer_starts.get(key), self.terminal_at.get(key)
+        if begin is not None and end is not None and key not in self.paired:
+            self.intervals.append(
+                Interval(
+                    "api_offer_to_confirmed_terminal",
+                    self.boot,
+                    begin,
+                    end if end >= begin else None,
+                    None if end >= begin else "terminal_predates_offer",
+                )
+            )
+            self.paired.add(key)
+
+    def batch_finished(self, *, verified: bool) -> None:
+        """Close a batch start interval on the same API process clock."""
+        with self.lock:
+            if self.batch_requested is None:
+                return
+            self.intervals.append(
+                Interval(
+                    "api_batch_start_to_finished",
+                    self.boot,
+                    self.batch_requested,
+                    monotonic() - self.started if verified else None,
+                    None if verified else "incomplete_or_unconfirmed",
+                )
+            )
+            self.batch_requested = None
+
+    def _latency_rows(self) -> list[Interval]:
+        rows = list(self.intervals)
+        release = {
+            (row.workload, row.boot): row.elapsed_seconds for row in self.releases
+        }
+        ready: dict[tuple[str, str, int], float] = {}
+        for row in self.transitions:
+            key = (row.workload, row.boot, row.ordinal)
+            if row.after_state == "queued":
+                ready[key] = row.elapsed_seconds
+            if row.before_state == "queued" and row.after_state == "active":
+                kind = (
+                    "release_to_first_claim"
+                    if row.attempt == 1
+                    else "retry_ready_to_claim"
+                )
+                begin = release.get(key[:2]) if row.attempt == 1 else ready.get(key)
+                rows.append(
+                    Interval(
+                        kind,
+                        self.boot,
+                        begin,
+                        row.elapsed_seconds,
+                        None if begin is not None else "boundary_not_observed",
+                    )
+                )
+        for key, started in self.offer_starts.items():
+            if key not in self.paired:
+                rows.append(
+                    Interval(
+                        "api_offer_to_confirmed_terminal",
+                        self.boot,
+                        started,
+                        None,
+                        "terminal_not_observed",
+                    )
+                )
+        return rows
+
+    @staticmethod
+    def _worker(identity: str, batch: DurableBatch) -> WorkerObservation:
+        session = batch.sessions.get(identity)
+        if session is None:
+            return WorkerObservation(
+                identity,
+                None,
+                None,
+                None,
+                None,
+                "unavailable",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+        now = monotonic()
+        age = now - session.last_contact
+        metrics = session.metrics
+        return WorkerObservation(
+            identity,
+            session.incarnation,
+            1,
+            age,
+            session.claim is not None and session.claim.state == "active",
+            "stale" if age >= STALE_SECONDS else "observed",
+            metrics.get("rss_bytes"),
+            metrics.get("cpu_core_milli_percent", 0) / 1000
+            if "cpu_core_milli_percent" in metrics
+            else None,
+            metrics.get("interval_us", 0) / 1e6 if "interval_us" in metrics else None,
+            metrics.get("execution_samples"),
+            metrics.get("rpc_samples"),
+            metrics.get("rpc_elapsed_us", 0) / 1e6
+            if "rpc_elapsed_us" in metrics
+            else None,
+            metrics.get("transfer_bytes"),
+            metrics.get("transfer_elapsed_us", 0) / 1e6
+            if "transfer_elapsed_us" in metrics
+            else None,
+            None if session.last_heartbeat is None else now - session.last_heartbeat,
+            metrics or None,
+        )
+
+    def delivery(self, key: str) -> None:
+        """Count actual decoded live deliveries independently of ledger outcomes."""
+        with self.lock:
+            self.deliveries += 1
+            self.replays += int(key in self.seen)
+            if len(self.seen) < 256:
+                self.seen.add(key)
+            self._sample()
+
+    def ingress(self, key: str) -> None:
+        """Record a distinct confirmed offer through this API process."""
+        with self.lock:
+            if len(self.offers) < 128:
+                self.offers.add(key)
+            self._sample()
+
+    def broker_sample(self, values: dict[str, int | None] | None) -> None:
+        """Publish a bounded broker observation from the consumer connection."""
+        with self.lock:
+            self.broker = values
+            self.broker_at = monotonic()
+            self._sample()
+
+    def _sample(self) -> None:
+        at = monotonic() - self.started
+        if self.samples and at - self.samples[-1].elapsed_seconds < 1:
+            return
+        self.worker_samples.append((at, self.workers))
+        states = Counter(row.state for row in self.rows.values())
+        fresh = (
+            self.sampled is not None
+            and monotonic() - self.sampled < STALE_SECONDS
+            and not self.read_unconfirmed
+            and self.state not in ("starting", "unavailable", "indeterminate")
+        )
+        self.samples.append(
+            Sample(
+                at,
+                time(),
+                states["succeeded"] if fresh else None,
+                sum(states.values()) - states["queued"] - states["active"]
+                if fresh
+                else None,
+                self.deliveries,
+                self.replays,
+                len(self.offers),
+                None if self.broker is None else self.broker["pending"],
+            )
+        )
+
+    def result(self, workload: str, ordinal: int) -> Result | None:
+        """Resolve a captured immutable reference by stable logical identity."""
+        with self.lock:
+            return self.results.get((workload, ordinal))
+
+    def summary(self, *, evidence: bool = False) -> dict[str, object]:
+        """Copy the latest rows, coverage, and a bounded independently usable window."""
+        with self.lock:
+            now = monotonic()
+            age = None if self.sampled is None else now - self.sampled
+            freshness = "unavailable"
+            if self.state == "indeterminate" or self.read_unconfirmed:
+                freshness = "indeterminate"
+            elif age is not None:
+                freshness = (
+                    "stale"
+                    if age >= STALE_SECONDS or self.state == "unavailable"
+                    else "observed"
+                )
+            broker_fresh = (
+                self.broker_at is not None and now - self.broker_at < STALE_SECONDS
+            )
+            counts = Counter(row.state for row in self.rows.values())
+            intervals = self._latency_rows()
+            snapshot: dict[str, object] = {
+                "version": 1,
+                "mode": self.mode,
+                "state": self.state,
+                "clock_scope": self.boot,
+                "ledger_status": freshness,
+                "ledger_coverage": "partial"
+                if self.mode == "stream"
+                else "bounded_roster",
+                "ledger_age_seconds": age,
+                "observed_at_unix_seconds": time(),
+                "states": dict(counts) if self.rows else None,
+                "attempts": sum(row.attempt for row in self.rows.values())
+                if self.rows
+                else None,
+                "retries": sum(max(0, row.attempt - 1) for row in self.rows.values())
+                if self.rows
+                else None,
+                "enrolled": self.enrolled,
+                "workers": self.workers,
+                "broker_status": "observed"
+                if self.broker is not None and broker_fresh
+                else "stale"
+                if self.broker is not None
+                else "unavailable",
+                "broker": self.broker,
+                "logical_backlog": None
+                if self.backlog_audit is None
+                else {
+                    key: value
+                    for key, value in self.backlog_audit.items()
+                    if key not in ("records", "variant_counts")
+                },
+                "samples": list(self.samples),
+                "latencies": distributions(intervals, self.boot),
+                "rows": list(self.rows.values())
+                if evidence
+                else list(self.rows.values())[-32:],
+            }
+            if evidence:
+                snapshot["transitions"] = list(self.transitions)
+                snapshot["releases"] = list(self.releases)
+                snapshot["worker_samples"] = list(self.worker_samples)
+                snapshot["latency_intervals"] = intervals
+                snapshot["logical_backlog"] = self.backlog_audit
+            return snapshot

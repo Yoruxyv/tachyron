@@ -13,6 +13,8 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from tachyron._owned_thread import owned_thread
+from tachyron.distributed.routes import load_preview
+from tachyron.distributed.routes import router as distributed_router
 from tachyron.imports.models import DatasetImportError
 from tachyron.imports.routes import router as import_router
 from tachyron.jobs.coordinator import AdmissionError, Coordinator
@@ -129,7 +131,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """
 
     @asynccontextmanager
-    async def lifespan(_application: FastAPI) -> AsyncGenerator[dict[str, Coordinator]]:
+    async def lifespan(_application: FastAPI) -> AsyncGenerator[dict[str, object]]:
         """Own coordinator startup and cleanup for a single API lifespan.
 
         Startup finishes before serving. Cleanup retains the coordinator through
@@ -141,25 +143,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         Yields:
             Application state containing the started coordinator.
         """
-        manager = Coordinator(
+        configuration = (
             settings if settings is not None else Settings.from_environment()
         )
+        manager = Coordinator(configuration)
         # Startup discovery finishes before serving; no cancellable partial owner.
         manager.start()
         cancellation = None
+        preview = None
         try:
-            yield {"coordinator": manager}
+            if configuration.distributed_config is not None:
+                preview = load_preview(configuration.distributed_config)
+            yield {"coordinator": manager, "distributed": preview}
         except asyncio.CancelledError as interrupted:
             cancellation = interrupted
             raise
         finally:
-            await owned_thread(manager.close, cancellation=cancellation)
+            try:
+                if preview is not None:
+                    await owned_thread(preview.close, cancellation=cancellation)
+            finally:
+                await owned_thread(manager.close, cancellation=cancellation)
 
     application = FastAPI(title="Tachyron", version="0.1.0", lifespan=lifespan)
     application.add_api_route("/health", health, methods=["GET"])
     application.include_router(router)
     application.include_router(import_router)
     application.include_router(operational_router)
+    application.include_router(distributed_router)
     application.add_middleware(LocalRequests)
     application.add_exception_handler(DatasetImportError, import_error)
     application.add_exception_handler(AdmissionError, admission_error)

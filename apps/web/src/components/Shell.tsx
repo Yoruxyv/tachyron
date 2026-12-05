@@ -88,6 +88,8 @@ export default function Shell({
     return () => window.removeEventListener('keydown', shortcut);
   }, [navigate, expanded, view]);
   const meta = views.find((item) => item.id === view);
+  const showActions =
+    view !== 'api' && view !== 'experiments' && view !== 'distributed';
   return (
     <div className="app-shell">
       <a
@@ -178,7 +180,7 @@ export default function Shell({
                 : meta?.subtitle}
             </p>
           </div>
-          {view !== 'api' && view !== 'experiments' && (
+          {showActions && (
             <div className="header-actions">
               {view !== 'history' && (
                 <>

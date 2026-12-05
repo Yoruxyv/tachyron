@@ -41,6 +41,11 @@ frontend. The app assumes a trusted local operator. [API request boundary](api.m
 
 ## Run a workload
 
+The optional **Distributed** workspace uses a separately configured local
+operator API for durable grayscale batches and continuous streams. Its worker
+and delivery observations have distinct sources from saved benchmarks.
+[Distributed setup and measurement contract](distributed-observability.md)
+
 1. Open **Experiments**. Choose a registered dataset or select **Import folder**.
    The import review lists selected paths and allows explicit exclusions of valid
    files. Remove unsupported entries from the folder before starting an upload.

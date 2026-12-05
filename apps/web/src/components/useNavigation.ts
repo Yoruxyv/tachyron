@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { isBenchmarkId } from '@/api/decode';
 
 /** Workspace destinations addressable through the URL fragment. */
-export type View = 'overview' | 'experiments' | 'compare' | 'history' | 'api';
+export type View =
+  'overview' | 'experiments' | 'compare' | 'history' | 'api' | 'distributed';
 export const views: {
   id: View;
   title: string;
@@ -39,6 +40,13 @@ export const views: {
     title: 'API Diagnostics',
     subtitle: 'Connection diagnostics for your local benchmark server',
     label: 'API Diagnostics',
+  },
+  {
+    id: 'distributed',
+    title: 'Distributed workspace',
+    subtitle:
+      'Monitor authenticated workers, batch outcomes and stream delivery',
+    label: 'Distributed',
   },
 ];
 

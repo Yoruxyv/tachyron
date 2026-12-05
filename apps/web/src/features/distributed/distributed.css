@@ -1,0 +1,62 @@
+.distributed-panel {
+  padding: var(--space-5, 1.25rem);
+}
+
+.distributed-panel > :first-child {
+  margin-top: 0;
+}
+
+.distributed-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: end;
+  margin-block: 0.75rem;
+}
+
+.distributed-controls label,
+.distributed-table small {
+  display: block;
+}
+
+.distributed-controls input,
+.distributed-controls select {
+  display: block;
+  margin-top: 0.25rem;
+  max-width: 100%;
+}
+
+.distributed-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.distributed-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.distributed-table th,
+.distributed-table td {
+  padding: 0.55rem;
+  overflow-wrap: anywhere;
+}
+
+.distributed-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+}
+
+.distributed-stats dd {
+  margin: 0.25rem 0;
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.distributed-chart {
+  height: 15rem;
+  min-width: 0;
+}

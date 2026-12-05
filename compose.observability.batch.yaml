@@ -1,0 +1,89 @@
+services:
+  db1:
+    volumes:
+      - ./scripts/sample-container-cgroup.sh:/run/tachyron-resource.sh:ro
+      - observe-db1:/run/tachyron-resource
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          (sh /run/tachyron-resource.sh /run/tachyron-resource || echo 'resource observation unavailable');
+          nodetool statusbinary | grep -qx running
+  db2:
+    volumes:
+      - ./scripts/sample-container-cgroup.sh:/run/tachyron-resource.sh:ro
+      - observe-db2:/run/tachyron-resource
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          (sh /run/tachyron-resource.sh /run/tachyron-resource || echo 'resource observation unavailable');
+          nodetool statusbinary | grep -qx running
+  db3:
+    volumes:
+      - ./scripts/sample-container-cgroup.sh:/run/tachyron-resource.sh:ro
+      - observe-db3:/run/tachyron-resource
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          (sh /run/tachyron-resource.sh /run/tachyron-resource || echo 'resource observation unavailable');
+          nodetool statusbinary | grep -qx running
+  coordinator:
+    build:
+      target: observability
+    command: !override []
+    stop_grace_period: 2m
+    environment:
+      TACHYRON_DISTRIBUTED_CONFIG: /run/distributed.json
+      TACHYRON_DATA_DIR: /dashboard/results
+      TACHYRON_DATASET_DIR: /dashboard/datasets
+    networks:
+      storage:
+      workers:
+      dashboard-api:
+        aliases: [backend]
+    volumes:
+      - ${TACHYRON_OBSERVABILITY_TOKEN:?Set the distributed operator token file}:/run/operator-token:ro
+      - observe-db1:/run/tachyron-nodes/db1:ro
+      - observe-db2:/run/tachyron-nodes/db2:ro
+      - observe-db3:/run/tachyron-nodes/db3:ro
+      - ${TACHYRON_OBSERVABILITY_CONFIG:?Set the batch observer config}:/run/distributed.json:ro
+      - dashboard-data:/dashboard
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"
+  worker1:
+    environment:
+      TACHYRON_DISTRIBUTED_TELEMETRY: '1'
+    restart: on-failure
+  worker2:
+    environment:
+      TACHYRON_DISTRIBUTED_TELEMETRY: '1'
+    restart: on-failure
+  dashboard:
+    profiles: [distributed]
+    build: ./apps/web
+    depends_on:
+      coordinator:
+        condition: service_healthy
+    networks: [dashboard-api, default]
+    ports: ['127.0.0.1:8000:8080']
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+
+networks:
+  dashboard-api:
+    internal: true
+
+volumes:
+  dashboard-data:
+  observe-db1:
+  observe-db2:
+  observe-db3:

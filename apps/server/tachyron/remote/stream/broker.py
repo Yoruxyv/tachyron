@@ -2,6 +2,7 @@
 """Bounded JetStream profile and producer acceptance reconciliation."""
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Protocol, TypedDict, cast
@@ -226,7 +227,12 @@ async def _submit(js: JetStreamContext, event: Event, uncertain: bool) -> Receip
 
 
 async def publish(
-    js: JetStreamContext, root: Path, event: Event, *, replay: bool
+    js: JetStreamContext,
+    root: Path,
+    event: Event,
+    *,
+    replay: bool,
+    on_accept: Callable[[str], None] | None = None,
 ) -> Receipt:
     """Persist attempt intent and preserve uncertainty until a valid PubAck arrives."""
     path = root / f"{event.key}.receipt"
@@ -243,4 +249,6 @@ async def publish(
     result = await _submit(js, event, unknown)
     if not preserve or result.status == "accepted":
         durable_write(path, json.dumps(asdict(result)).encode())
+    if result.status == "accepted" and not preserve and on_accept is not None:
+        on_accept(event.key)
     return result

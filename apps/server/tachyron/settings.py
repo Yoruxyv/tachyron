@@ -28,6 +28,7 @@ class Settings:
         "http://127.0.0.1:4174",
         "http://127.0.0.1:4173",
     )
+    distributed_config: Path | None = None
 
     def __post_init__(self) -> None:
         """Validate the dataset allowlist and bounded waiting queue before startup.
@@ -64,10 +65,12 @@ class Settings:
             if not isinstance(name, str) or not isinstance(path, str):
                 raise TypeError("Dataset identifiers and roots must be strings")
             datasets[name] = Path(path)
+        distributed = os.environ.get("TACHYRON_DISTRIBUTED_CONFIG")
         return cls(
             datasets,
             Path(os.environ.get("TACHYRON_DATA_DIR", "results/api")),
             dataset_dir=Path(
                 os.environ.get("TACHYRON_DATASET_DIR", "datasets/imported")
             ),
+            distributed_config=Path(distributed) if distributed else None,
         )

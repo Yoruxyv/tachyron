@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 
 import Shell from '@/components/Shell';
 import BenchmarkNotices from '@/app/BenchmarkNotices';
@@ -10,6 +10,10 @@ import DatasetImport from '@/features/datasets/components/DatasetImport';
 import DatasetFolderPicker from '@/features/datasets/components/DatasetFolderPicker';
 import QuickStart from '@/features/quick-start/QuickStart';
 import { useQuickStart } from '@/features/quick-start/useQuickStart';
+
+const DistributedWorkspace = lazy(
+  () => import('@/features/distributed/DistributedWorkspace'),
+);
 
 /** Keep guidance specific to benchmarks and offer a return action on long views. */
 function WorkspaceFooter({
@@ -88,67 +92,73 @@ export default function App() {
       workspaceStatus={<WorkspaceStatus health={health} />}
       openQuickStart={tour.replay}
     >
-      <div className="stack">
-        <ApiNotifications
-          health={health}
-          catalog={catalog}
-          history={history}
-          execution={execution}
-          importFeedback={importer.feedback}
-          importDialogOpen={importer.open}
-        />
-        <BenchmarkNotices
-          catalog={catalog}
-          execution={execution}
-          active={active}
-          view={view}
-          jobVerified={jobVerified}
-        />
-        <BenchmarkWorkspace
-          importing={importer.busy}
-          importAction={
-            <DatasetFolderPicker
-              disabled={configurationLocked}
-              choose={importer.choose}
-            />
-          }
-          view={view}
-          tourView={tourView}
-          workerResults={workerResults}
-          comparisonId={comparisonId}
-          navigate={navigate}
-          datasets={catalog.datasets}
-          datasetError={catalog.error}
-          retryDatasets={catalog.reload}
-          execution={execution}
-          active={active}
-          history={history}
-          selected={selected}
-          select={selectWorker}
-          datasetId={datasetId}
-          selectDataset={selectDataset}
-          health={health}
-          jobVerified={jobVerified}
-        />
-        {importer.open && (
-          <DatasetImport
-            importer={importer}
-            disabled={configurationLocked && !importer.busy}
+      {(tourView ?? view) === 'distributed' ? (
+        <Suspense fallback={<output>Loading distributed workspace…</output>}>
+          <DistributedWorkspace />
+        </Suspense>
+      ) : (
+        <div className="stack">
+          <ApiNotifications
+            health={health}
+            catalog={catalog}
+            history={history}
+            execution={execution}
+            importFeedback={importer.feedback}
+            importDialogOpen={importer.open}
           />
-        )}
-        {importer.busy && !importer.open && (
-          <output>
-            Dataset import active.{' '}
-            <button type="button" onClick={importer.show}>
-              Review import
-            </button>
-          </output>
-        )}
-        <WorkspaceFooter
-          showMethodology={(tourView ?? view) !== 'api'}
-          backToTop={backToTop}
-        />
-      </div>
+          <BenchmarkNotices
+            catalog={catalog}
+            execution={execution}
+            active={active}
+            view={view}
+            jobVerified={jobVerified}
+          />
+          <BenchmarkWorkspace
+            importing={importer.busy}
+            importAction={
+              <DatasetFolderPicker
+                disabled={configurationLocked}
+                choose={importer.choose}
+              />
+            }
+            view={view}
+            tourView={tourView}
+            workerResults={workerResults}
+            comparisonId={comparisonId}
+            navigate={navigate}
+            datasets={catalog.datasets}
+            datasetError={catalog.error}
+            retryDatasets={catalog.reload}
+            execution={execution}
+            active={active}
+            history={history}
+            selected={selected}
+            select={selectWorker}
+            datasetId={datasetId}
+            selectDataset={selectDataset}
+            health={health}
+            jobVerified={jobVerified}
+          />
+          {importer.open && (
+            <DatasetImport
+              importer={importer}
+              disabled={configurationLocked && !importer.busy}
+            />
+          )}
+          {importer.busy && !importer.open && (
+            <output>
+              Dataset import active.{' '}
+              <button type="button" onClick={importer.show}>
+                Review import
+              </button>
+            </output>
+          )}
+          <WorkspaceFooter
+            showMethodology={(tourView ?? view) !== 'api'}
+            backToTop={backToTop}
+          />
+        </div>
+      )}
       {tour.index !== null && <QuickStart tour={tour} />}
     </Shell>
   );

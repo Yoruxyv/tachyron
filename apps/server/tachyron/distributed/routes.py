@@ -1,0 +1,190 @@
+# Copyright (c) 2026 Hans Valerie
+"""Local versioned HTTP boundary for the opt-in distributed preview."""
+
+from importlib import import_module
+from pathlib import Path
+from time import monotonic
+from typing import TYPE_CHECKING, Protocol, cast
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, Response
+from pydantic import ValidationError
+
+from tachyron.distributed.contracts import PublishRequest
+from tachyron.distributed.resources import node_resources
+from tachyron.processing import ProcessingError
+
+if TYPE_CHECKING:
+    from tachyron.distributed.runtime import Preview
+
+router = APIRouter(prefix="/api/distributed/v1")
+_HEADERS = {"Cache-Control": "no-store"}
+_STALE_SECONDS = 12
+
+
+class _PreviewType(Protocol):
+    def from_file(self, path: Path) -> "Preview": ...
+
+
+def load_preview(path: Path) -> "Preview":
+    """Load the optional Linux dependencies only when explicitly configured."""
+    runtime = import_module("tachyron.distributed.runtime")
+    return cast("_PreviewType", runtime.Preview).from_file(path)
+
+
+def _preview(request: Request) -> "Preview":
+    preview = cast("Preview | None", getattr(request.state, "distributed", None))
+    if preview is None:
+        raise HTTPException(404, "distributed_disabled")
+    supplied = request.headers.getlist("authorization")
+    if len(supplied) != 1 or not preview.authorized(supplied[0]):
+        raise HTTPException(
+            401,
+            "distributed_operator_required",
+            headers={**_HEADERS, "WWW-Authenticate": "Bearer"},
+        )
+    return preview
+
+
+def _node_resources(preview: "Preview") -> list[dict[str, object]]:
+    config = preview.config
+    nodes = tuple(config.cassandra)
+    return node_resources((*nodes, "broker") if config.broker is not None else nodes)
+
+
+@router.get("/summary")
+def summary(request: Request) -> JSONResponse:
+    """Report versioned capabilities and observations without blocking on dependencies."""
+    preview = _preview(request)
+    config = preview.config
+    snapshot = preview.obs.summary()
+    snapshot.update(
+        {
+            "batch_id": None if config.batch_id is None else config.batch_id.hex,
+            "storage_nodes_configured": len(config.cassandra),
+            "stream_inputs": []
+            if config.broker is None
+            else sorted(config.broker.inputs),
+            "prometheus": config.prometheus,
+            "node_resources": _node_resources(preview),
+        }
+    )
+    return JSONResponse(jsonable_encoder(snapshot), headers=_HEADERS)
+
+
+@router.get("/evidence")
+def evidence(request: Request) -> JSONResponse:
+    """Export the raw bounded observation window independently of the UI."""
+    preview = _preview(request)
+    snapshot = preview.obs.summary(evidence=True)
+    snapshot["node_resources"] = _node_resources(preview)
+    data = jsonable_encoder(snapshot)
+    return JSONResponse(
+        data,
+        headers={
+            **_HEADERS,
+            "Content-Disposition": 'attachment; filename="tachyron-distributed-v1.json"',
+        },
+    )
+
+
+@router.post("/start")
+def start(request: Request) -> JSONResponse:
+    """Accept a start request for the sole configured deployment slot."""
+    if not _preview(request).start():
+        raise HTTPException(409, "distributed_workload_busy")
+    return JSONResponse({"status": "starting"}, 202, headers=_HEADERS)
+
+
+@router.post("/stop")
+def stop(request: Request) -> JSONResponse:
+    """Request owner-mediated batch cancellation or stream pause."""
+    if not _preview(request).stop_work():
+        raise HTTPException(409, "distributed_workload_inactive")
+    return JSONResponse({"status": "stopping"}, 202, headers=_HEADERS)
+
+
+@router.post("/backlog-audit")
+def backlog_audit(request: Request) -> JSONResponse:
+    """Start a bounded read-only reconciliation over the full retained stream."""
+    if not _preview(request).start_audit():
+        raise HTTPException(409, "distributed_consumer_must_be_stopped")
+    return JSONResponse({"status": "auditing"}, 202, headers=_HEADERS)
+
+
+@router.post("/publish")
+async def publish(request: Request) -> JSONResponse:
+    """Accept bounded, validated publishing metadata using operator-owned inputs."""
+    preview = _preview(request)
+
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 2048:
+            raise HTTPException(413, "distributed_request_too_large")
+        raw.extend(chunk)
+    try:
+        offer = PublishRequest.model_validate_json(raw)
+        receipt = await preview.offer(offer)
+    except BlockingIOError as error:
+        raise HTTPException(429, "distributed_producer_busy") from error
+    except (ValidationError, ValueError, ProcessingError) as error:
+        raise HTTPException(422, "invalid_distributed_offer") from error
+    status = 202 if receipt["status"] == "accepted" else 503
+    return JSONResponse(receipt, status, headers=_HEADERS)
+
+
+@router.get("/results/{workload}/{ordinal}")
+def result(request: Request, workload: UUID, ordinal: int) -> Response:
+    """Serve a digest-verified result identified by its logical task."""
+    ref = _preview(request).obs.result(workload.hex, ordinal)
+    if ref is None:
+        raise HTTPException(404, "distributed_result_not_observed")
+    try:
+        data = ref.read()
+    except (ValueError, OSError, ProcessingError) as error:
+        raise HTTPException(503, "distributed_result_integrity_unavailable") from error
+    return Response(
+        data,
+        media_type="image/png",
+        headers={**_HEADERS, "ETag": f'"sha256-{ref.digest}"'},
+    )
+
+
+@router.get("/metrics")
+def metrics(request: Request) -> Response:
+    """Expose bounded gauges without dynamic labels."""
+    preview = _preview(request)
+    if not preview.config.prometheus:
+        raise HTTPException(404, "distributed_metrics_disabled")
+    with preview.obs.lock:
+        rows = tuple(preview.obs.rows.values())
+        broker = preview.obs.broker
+        observed = preview.obs.sampled is not None
+        fresh = (
+            preview.obs.broker_at is not None
+            and monotonic() - preview.obs.broker_at < _STALE_SECONDS
+        )
+    lines: list[str] = []
+    if observed:
+        lines.extend(
+            [
+                "# TYPE tachyron_distributed_observed_tasks gauge",
+                f"tachyron_distributed_observed_tasks {len(rows)}",
+                "# TYPE tachyron_distributed_observed_successes gauge",
+                f"tachyron_distributed_observed_successes {sum(row.state == 'succeeded' for row in rows)}",
+            ]
+        )
+    if fresh and broker is not None and broker.get("pending") is not None:
+        lines.extend(
+            [
+                "# TYPE tachyron_distributed_broker_pending gauge",
+                f"tachyron_distributed_broker_pending {broker['pending']}",
+            ]
+        )
+    return Response(
+        "\n".join(lines) + "\n",
+        media_type="text/plain; version=0.0.4",
+        headers=_HEADERS,
+    )

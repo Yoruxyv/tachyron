@@ -58,6 +58,7 @@ class LocalRequests:
             request.method in {"POST", "PUT", "PATCH", "DELETE"}
             or scope["path"] == "/api/operations"
             or scope["path"].startswith("/api/operations/")
+            or scope["path"].startswith("/api/distributed/")
         ):
             origin = request.headers.get("origin")
             if (

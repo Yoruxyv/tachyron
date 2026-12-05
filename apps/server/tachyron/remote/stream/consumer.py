@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event as StopEvent
+from typing import TYPE_CHECKING
 
 import grpc
 from nats.aio.msg import Msg
@@ -27,6 +28,9 @@ from tachyron.remote.ledger import Ledger, Task
 from tachyron.remote.storage import BatchConflictError, durable_write, own_volume
 from tachyron.remote.stream.broker import ALERT_STREAM, check_profile
 from tachyron.remote.stream.events import CONSUMER, MAX_MESSAGE, STREAM, Event
+
+if TYPE_CHECKING:
+    from tachyron.distributed.observations import Observations
 
 MAX_EVENTS = 256
 OUTPUT_BUDGET = 1024 * 1024
@@ -84,18 +88,34 @@ class StreamState:
         return path
 
 
-def _wait_for_result(batch: DurableBatch, workers: Workers, stop: StopEvent) -> None:
+def _wait_for_result(
+    batch: DurableBatch,
+    workers: Workers,
+    stop: StopEvent,
+    observer: "Observations | None",
+) -> None:
     if batch.done():
         return
     deadline = time.monotonic() + workers.timeout
+    sample_at = 0.0
+    if observer is not None:
+        observer.release(batch)
     with listener(batch, workers.address, workers.credentials):
         while not batch.done():
             if stop.wait(0.1) or time.monotonic() >= deadline:
                 raise DeferredDeliveryError("Worker processing did not complete")
+            if observer is not None and time.monotonic() >= sample_at:
+                observer.observe(batch)
+                sample_at = time.monotonic() + 1
 
 
 def _process(
-    event: Event, state: StreamState, ledger: Ledger, workers: Workers, stop: StopEvent
+    event: Event,
+    state: StreamState,
+    ledger: Ledger,
+    workers: Workers,
+    stop: StopEvent,
+    observer: "Observations | None",
 ) -> Task:
     if stop.is_set():
         raise DeferredDeliveryError("Consumer stopped before admission")
@@ -110,11 +130,15 @@ def _process(
             _CONFIG,
             workers.pins,
             output_budget=OUTPUT_BUDGET,
+            on_transition=observer.transition if observer is not None else None,
         )
-        _wait_for_result(batch, workers, stop)
+        _wait_for_result(batch, workers, stop, observer)
         task = batch.confirmed_outcome(0)
         if task is None:
             raise wire.IndeterminateError("Terminal Cassandra outcome is unconfirmed")
+        if observer is not None:
+            observer.observe(batch)
+            observer.confirmed_terminal(event.key)
         return task
 
 
@@ -125,9 +149,10 @@ async def _settle_delivery(
     ledger: Ledger,
     workers: Workers,
     stop: StopEvent,
+    observer: "Observations | None" = None,
 ) -> Task:
     processing = asyncio.create_task(
-        asyncio.to_thread(_process, event, state, ledger, workers, stop)
+        asyncio.to_thread(_process, event, state, ledger, workers, stop, observer)
     )
     try:
         while not processing.done():
@@ -151,6 +176,7 @@ async def _delivery(
     ledger: Ledger,
     workers: Workers,
     stop: StopEvent,
+    observer: "Observations | None" = None,
 ) -> dict[str, object]:
     sequence = msg.metadata.sequence.stream
     try:
@@ -159,8 +185,12 @@ async def _delivery(
         await msg.nak(delay=2)
         return {"sequence": sequence, "status": "invalid_event_retained"}
     emit({"sequence": sequence, "event": event.key, "status": "delivered"})
+    if observer is not None:
+        observer.delivery(event.key)
     try:
-        task = await _settle_delivery(msg, event, state, ledger, workers, stop)
+        task = await _settle_delivery(
+            msg, event, state, ledger, workers, stop, observer
+        )
     except BatchConflictError:
         await msg.nak(delay=2)
         return {
@@ -196,6 +226,7 @@ async def consume(
     ledger: Ledger,
     workers: Workers,
     stop: StopEvent,
+    observer: "Observations | None" = None,
 ) -> None:
     """Process sequential deliveries and surface uncertain broker acknowledgements."""
     await check_profile(js)
@@ -210,7 +241,7 @@ async def consume(
             (msg,) = await subscription.fetch(1, timeout=1)
         except NATSTimeout:
             continue
-        outcome = await _delivery(msg, state, ledger, workers, stop)
+        outcome = await _delivery(msg, state, ledger, workers, stop, observer)
         emit(outcome)
 
 
