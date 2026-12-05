@@ -233,11 +233,15 @@ test('runs all four Manual operations, then reattaches and exports the actual ad
   );
   await monitor.getByRole('button', { name: 'Detach' }).click();
   await monitor.getByRole('button', { name: 'Browse retained runs' }).click();
-  await selectOption(
-    page,
-    'Retained operational run',
-    new RegExp(runId.slice(0, 8), 'u'),
-  );
+  const retained = selectControl(page, 'Retained operational run');
+  await retained.scrollIntoViewIfNeeded();
+  // The menu closes on page scroll, including Playwright's automatic scroll
+  // during a click. Exercise the mobile keyboard path after positioning it.
+  await retained.press('Home');
+  await expect(
+    monitor.getByRole('option', { name: new RegExp(runId.slice(0, 8), 'u') }),
+  ).toHaveAttribute('data-highlighted', 'true');
+  await retained.press('Enter');
   await expect(monitor).toContainText(
     operationLabels['resize-edge-detection-v1'],
   );
