@@ -63,6 +63,16 @@ describe('matched performance evidence', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Load performance evidence' }),
     );
+    expect(
+      await screen.findByText(
+        'Comparable received-output durations are unavailable.',
+      ),
+    ).toBeVisible();
+    await userEvent.click(
+      await screen.findByText(
+        'Measured timings, participation and paired comparisons',
+      ),
+    );
     const table = await screen.findByRole('table', {
       name: 'Small matched performance',
     });

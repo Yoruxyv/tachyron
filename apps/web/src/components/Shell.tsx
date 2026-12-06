@@ -10,6 +10,7 @@ import type { Dataset } from '@/api/contracts';
 import DatasetSelect from '@/features/datasets/components/DatasetSelect';
 
 import Icon from './Icon';
+import { diagnosticViews, type DiagnosticView } from './distributedNavigation';
 import { views, type View } from './useNavigation';
 import WorkspaceNavigation from './WorkspaceNavigation';
 
@@ -17,6 +18,7 @@ import WorkspaceNavigation from './WorkspaceNavigation';
 interface Props {
   readonly view: View;
   readonly workerResults?: boolean;
+  readonly diagnostic?: DiagnosticView | null;
   readonly routeView: View;
   readonly navigate: (view: View) => void;
   readonly active: boolean;
@@ -32,6 +34,7 @@ interface Props {
 export default function Shell({
   view,
   workerResults = false,
+  diagnostic,
   routeView,
   navigate,
   active,
@@ -45,7 +48,10 @@ export default function Shell({
 }: Props) {
   const pane = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
-  const screen = workerResults ? 'worker-results' : routeView;
+  let screen: string = routeView;
+  if (workerResults) screen = 'worker-results';
+  if (diagnostic && routeView === 'distributed')
+    screen = `cluster/${diagnostic}`;
   const previous = useRef(screen);
   const positions = useRef(new Map<typeof screen, number>());
   const heading = useRef<HTMLHeadingElement>(null);
@@ -98,6 +104,10 @@ export default function Shell({
     return () => window.removeEventListener('keydown', shortcut);
   }, [searchHistory]);
   const meta = views.find((item) => item.id === view);
+  const diagnosticTitle =
+    view === 'distributed' && diagnostic && diagnostic !== 'overview'
+      ? diagnosticViews[diagnostic]
+      : null;
   const showActions =
     view !== 'api' && view !== 'experiments' && view !== 'distributed';
   return (
@@ -155,7 +165,9 @@ export default function Shell({
         >
           <div className="header-title">
             <h1 ref={heading} id="workspace-heading" tabIndex={-1}>
-              {workerResults ? 'All worker results' : meta?.title}
+              {workerResults
+                ? 'All worker results'
+                : (diagnosticTitle ?? meta?.title)}
             </h1>
             <p>
               {workerResults

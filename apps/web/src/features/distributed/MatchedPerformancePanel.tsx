@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { getMatchedPerformance } from '@/api/distributed';
 import type { MatchedPerformance } from '@/api/matchedPerformance';
+import { EvidenceTable } from './EvidenceTable';
 
 type Dataset = MatchedPerformance['datasets'][number];
 type Mode = Dataset['modes'][number];
@@ -91,49 +92,55 @@ function DatasetComparison({ dataset }: { readonly dataset: Dataset }) {
         {dataset.items} images · {dataset.bytes.toLocaleString()} compressed
         input bytes
       </p>
-      <div className="distributed-table">
-        <table aria-label={`${dataset.name} matched performance`}>
-          <thead>
-            <tr>
-              <th>Mode and timing boundary</th>
-              <th>Slots / observed workers</th>
-              <th>Measured / censored</th>
-              <th>Mean / median / sample SD (ms)</th>
-              <th>Images/s</th>
-              <th>vs sequential</th>
-              <th>vs same-slot local pool</th>
-            </tr>
-          </thead>
-          <tbody>
-            {dataset.modes.map((row) => (
-              <tr key={row.name}>
-                <th scope="row">
-                  {names[row.name]}
-                  <small>{boundaries[row.boundary]}</small>
-                </th>
-                <td>
-                  {row.slots} / {row.participants.join('–') || 'Unavailable'}
-                  <small>{row.participantSamples} observed trials</small>
-                </td>
-                <td>
-                  {row.samples} / {row.censored}
-                  <small>
-                    {row.warmup ? 'Warm-up verified' : 'Warm-up unavailable'}
-                  </small>
-                </td>
-                <td>
-                  {[row.mean, row.median, row.sd]
-                    .map((value) => format(value))
-                    .join(' / ')}
-                </td>
-                <td>{format(row.rate)}</td>
-                <td>{paired(row.sequential)}</td>
-                <td>{paired(row.equalSlots)}</td>
+      <DurationBars dataset={dataset} />
+      <details>
+        <summary>
+          Measured timings, participation and paired comparisons
+        </summary>
+        <EvidenceTable label={`${dataset.name} measurement details`}>
+          <table aria-label={`${dataset.name} matched performance`}>
+            <thead>
+              <tr>
+                <th>Mode and timing boundary</th>
+                <th>Slots / observed workers</th>
+                <th>Measured / censored</th>
+                <th>Mean / median / sample SD (ms)</th>
+                <th>Images/s</th>
+                <th>vs sequential</th>
+                <th>vs same-slot local pool</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {dataset.modes.map((row) => (
+                <tr key={row.name}>
+                  <th scope="row">
+                    {names[row.name]}
+                    <small>{boundaries[row.boundary]}</small>
+                  </th>
+                  <td>
+                    {row.slots} / {row.participants.join('–') || 'Unavailable'}
+                    <small>{row.participantSamples} observed trials</small>
+                  </td>
+                  <td>
+                    {row.samples} / {row.censored}
+                    <small>
+                      {row.warmup ? 'Warm-up verified' : 'Warm-up unavailable'}
+                    </small>
+                  </td>
+                  <td>
+                    {[row.mean, row.median, row.sd]
+                      .map((value) => format(value))
+                      .join(' / ')}
+                  </td>
+                  <td>{format(row.rate)}</td>
+                  <td>{paired(row.sequential)}</td>
+                  <td>{paired(row.equalSlots)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </EvidenceTable>
+      </details>
       <TimingDetails dataset={dataset} />
       <details className="distributed-evidence-id">
         <summary>Input and decoded output digests</summary>
@@ -145,6 +152,44 @@ function DatasetComparison({ dataset }: { readonly dataset: Dataset }) {
         </p>
       </details>
     </section>
+  );
+}
+
+function DurationBars({ dataset }: { readonly dataset: Dataset }) {
+  const envelope = dataset.modes.filter(
+    (row) => row.boundary === 'received_outputs',
+  );
+  if (!envelope.length)
+    return <p>Comparable received-output durations are unavailable.</p>;
+  const max = Math.max(1, ...envelope.map(({ median }) => median ?? 0));
+  return (
+    <figure className="diagnostic-figure">
+      <figcaption>Median time from request to all result bytes</figcaption>
+      <ul className="diagnostic-bars">
+        {envelope.map((row) => (
+          <li key={row.name}>
+            <span>
+              <strong>{names[row.name]}</strong>
+              <small>
+                {row.samples} measured · {row.censored} censored
+              </small>
+            </span>
+            <span className="diagnostic-bar-track" aria-hidden="true">
+              {row.median !== null && (
+                <span style={{ inlineSize: (100 * row.median) / max + '%' }} />
+              )}
+            </span>
+            <span>
+              {row.median === null ? 'Unavailable' : `${format(row.median)} ms`}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p>
+        Shorter durations use shorter bars. Other timing boundaries are
+        available in the detailed measurements.
+      </p>
+    </figure>
   );
 }
 
@@ -198,9 +243,12 @@ export function MatchedPerformancePanel({
           <p>
             {study.host} · {study.conditions}
           </p>
-          <p className="distributed-evidence-id">
-            {study.pipeline} · <code>{study.revision}</code>
-          </p>
+          <details className="distributed-evidence-id">
+            <summary>Historical study identity</summary>
+            <p>
+              {study.pipeline} · <code>{study.revision}</code>
+            </p>
+          </details>
           {study.coldStorageReady !== null && (
             <p>
               Separate storage startup through readiness ·{' '}

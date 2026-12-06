@@ -69,8 +69,225 @@
   display: none;
 }
 
+.distributed-workspace {
+  --diagnostic-line: var(--shell-divider);
+  --diagnostic-accent: #9bbbf4;
+  --diagnostic-surface: var(--shell-surface);
+  min-width: 0;
+}
+
+.diagnostic-navigation {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  border-bottom: 1px solid var(--diagnostic-line);
+  background: var(--shell-header);
+}
+
+.diagnostic-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.65rem;
+}
+
+.diagnostic-links a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 0.65rem;
+  border-bottom: 2px solid transparent;
+}
+
+.diagnostic-links a[aria-current='page'] {
+  border-color: var(--diagnostic-accent);
+  color: #eef3ff;
+}
+
+.diagnostic-picker {
+  display: none;
+}
+
+.diagnostic-scope {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.5rem 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--diagnostic-line);
+  background: var(--diagnostic-surface);
+  border-radius: var(--shell-radius);
+}
+
+.diagnostic-scope details {
+  grid-column: 1 / -1;
+}
+.diagnostic-scope strong,
+.diagnostic-figure strong {
+  color: #f0f2f5;
+}
+.diagnostic-context {
+  font-size: 0.88rem;
+}
+
+.workload-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 25%);
+  gap: 1rem 1.5rem;
+}
+
+.workload-overview dl {
+  margin-top: 1rem;
+}
+.workload-overview aside {
+  border-inline-start: 1px solid var(--diagnostic-line);
+  padding-inline-start: 1rem;
+}
+.workload-overview li {
+  margin-block: 0.65rem;
+}
+.workload-overview a,
+.diagnostic-action {
+  color: var(--diagnostic-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.diagnostic-figure {
+  margin-block: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--diagnostic-line);
+  border-radius: var(--shell-radius);
+  background: var(--diagnostic-surface);
+  overflow-wrap: anywhere;
+}
+
+.diagnostic-figure figcaption {
+  font-weight: 650;
+  margin-bottom: 0.35rem;
+}
+.diagnostic-figure small,
+.diagnostic-results small {
+  display: block;
+  color: var(--secondary);
+}
+.diagnostic-figure ul,
+.diagnostic-timeline,
+.diagnostic-results {
+  list-style: none;
+  padding: 0;
+  margin-block: 0.65rem;
+}
+.diagnostic-figure .select {
+  max-width: 22rem;
+  margin-block: 0.65rem;
+}
+
+.diagnostic-replicas,
+.diagnostic-membership li ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.diagnostic-replicas li,
+.diagnostic-membership li li {
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--diagnostic-line);
+  border-radius: 0.35rem;
+}
+
+.diagnostic-replicas [data-replica='true'] {
+  border-color: #6b83aa;
+  background: #1b2a3e;
+}
+
+.diagnostic-bars li,
+.diagnostic-timeline li,
+.diagnostic-results li {
+  display: grid;
+  align-items: center;
+  gap: 0.3rem 1rem;
+  padding-block: 0.55rem;
+  border-bottom: 1px solid var(--diagnostic-line);
+}
+
+.diagnostic-bars li {
+  grid-template-columns: minmax(7rem, 1.4fr) minmax(0, 2fr) minmax(5rem, auto);
+}
+.diagnostic-timeline li {
+  grid-template-columns: 6rem minmax(0, 1fr);
+}
+.diagnostic-results li {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.diagnostic-bar-track {
+  display: block;
+  height: 0.5rem;
+  border-radius: 1rem;
+  background: #2d3442;
+  overflow: hidden;
+}
+
+.diagnostic-bar-track > span {
+  display: block;
+  height: 100%;
+  background: var(--diagnostic-accent);
+}
+
+.distributed-panel details {
+  margin-block: 0.6rem;
+}
+.distributed-panel summary {
+  cursor: pointer;
+  padding-block: 0.35rem;
+  overflow-wrap: anywhere;
+}
+.distributed-panel .distributed-table + *,
+.distributed-panel section + section {
+  margin-top: 0.8rem;
+}
+
+@media (max-width: 900px) {
+  .diagnostic-links {
+    display: none;
+  }
+  .diagnostic-picker {
+    display: block;
+    padding-block: 0.3rem;
+  }
+  .diagnostic-picker .select-trigger {
+    min-height: 44px;
+  }
+}
+
 @media (max-width: 640px) {
   .distributed-topology-scroll {
     display: block;
+  }
+  .diagnostic-scope,
+  .workload-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .diagnostic-scope button {
+    justify-self: start;
+  }
+  .workload-overview aside {
+    padding: 0.75rem 0 0;
+    border-inline-start: 0;
+    border-top: 1px solid var(--diagnostic-line);
+  }
+  .diagnostic-bars li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .diagnostic-bars .diagnostic-bar-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .diagnostic-timeline li {
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+  }
+  .diagnostic-figure {
+    padding-inline: 0.65rem;
   }
 }

@@ -262,6 +262,7 @@ def test_http_checks_identity_integrity_and_local_origin(
         assert summary.status_code == 200
         assert summary.headers["cache-control"] == "no-store"
         assert summary.json()["states"] == {"succeeded": 1}
+        assert summary.json()["deployment_id"] == obs.deployment_id
         assert "matched_performance" not in summary.json()
         performance = client.get(_PREFIX + "/performance", headers=authenticated)
         assert performance.status_code == 200

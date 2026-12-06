@@ -88,7 +88,8 @@ function backToTop() {
  * @returns Navigation and feature state, derived locking, selection, and workspace actions.
  */
 export function useWorkspace() {
-  const { view, workerResults, comparisonId, navigate } = useNavigation();
+  const { view, workerResults, comparisonId, diagnostic, navigate } =
+    useNavigation();
   const catalog = useCatalog();
   const execution = useJob();
   const state = executionState(execution);
@@ -134,6 +135,7 @@ export function useWorkspace() {
     view,
     workerResults,
     comparisonId,
+    diagnostic,
     navigate,
     catalog,
     importer,

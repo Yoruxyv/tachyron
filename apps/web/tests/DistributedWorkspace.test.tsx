@@ -1,4 +1,10 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import DistributedWorkspace from '@/features/distributed/DistributedWorkspace';
@@ -62,18 +68,20 @@ describe('distributed workspace', () => {
       stream_inputs: ['approved'],
     };
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(fixture)));
-    render(<DistributedWorkspace />);
+    const workspace = render(<DistributedWorkspace />);
     expect(
-      await screen.findByRole('heading', { name: 'Topology and progress' }),
+      await screen.findByRole('heading', { name: 'Workload outcomes' }),
     ).toBeVisible();
     const ledger = screen.getByText('Committed successes').parentElement;
-    const broker = screen.getByText('Retained', { exact: true }).parentElement;
-    if (!ledger || !broker) throw new Error('Missing measurement row');
+    if (!ledger) throw new Error('Missing ledger outcome');
     expect(within(ledger).getByText('Unavailable')).toBeVisible();
-    expect(within(broker).getByText('14')).toBeVisible();
     expect(
       screen.queryByRole('button', { name: /Verify and download task/ }),
     ).toBeNull();
+    workspace.rerender(<DistributedWorkspace view="stream" />);
+    const broker = screen.getByText('Retained', { exact: true }).parentElement;
+    if (!broker) throw new Error('Missing transport count');
+    expect(within(broker).getByText('14')).toBeVisible();
   });
 });
 
@@ -87,6 +95,75 @@ const resource = {
   cpu_limit_cores: 1,
   memory_limit_bytes: 128 * 1048576,
 };
+
+it('keeps one authorized session across diagnostics and locks after a deployment replacement', async () => {
+  let deployment = 'a'.repeat(32);
+  const authorization: (string | null)[] = [];
+  const fixture = {
+    version: 1,
+    mode: 'batch',
+    clock_scope: 'current',
+    state: 'running',
+    ledger_status: 'observed',
+    ledger_coverage: 'bounded_roster',
+    ledger_age_seconds: 1,
+    storage_nodes_configured: 3,
+    attempts: 1,
+    retries: 0,
+    states: { active: 1 },
+    enrolled: [],
+    workers: [],
+    rows: [],
+    samples: [],
+    broker_status: 'unavailable',
+    broker: null,
+    stream_inputs: [],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_url: string, init: RequestInit) => {
+      const credential = new Headers(init.headers).get('authorization');
+      authorization.push(credential);
+      return Promise.resolve(
+        credential
+          ? Response.json({ ...fixture, deployment_id: deployment })
+          : new Response(null, { status: 401 }),
+      );
+    }),
+  );
+  const app = render(<DistributedWorkspace />);
+  const input = await screen.findByLabelText('Operator token');
+  const token = 'fixture-token'.repeat(3);
+  fireEvent.change(input, { target: { value: token } });
+  fireEvent.click(screen.getByRole('button', { name: 'Unlock workspace' }));
+  expect(
+    await screen.findByRole('heading', { name: 'Workload outcomes' }),
+  ).toBeVisible();
+  app.rerender(<DistributedWorkspace view="workers" />);
+  expect(screen.getByRole('heading', { name: 'Worker health' })).toBeVisible();
+  app.rerender(<DistributedWorkspace view="stream" />);
+  expect(
+    screen.getByRole('heading', {
+      name: 'Stream is unavailable in the batch profile',
+    }),
+  ).toBeVisible();
+  expect(authorization).toEqual([null, `Bearer ${token}`]);
+  deployment = 'b'.repeat(32);
+  expect(
+    await screen.findByText(
+      'Deployment changed. Unlock the current workspace to continue.',
+      {},
+      { timeout: 5000 },
+    ),
+  ).toBeVisible();
+  expect(authorization).toEqual([
+    null,
+    `Bearer ${token}`,
+    `Bearer ${token}`,
+    null,
+  ]);
+  expect(screen.queryByRole('heading', { name: 'Worker health' })).toBeNull();
+});
 
 function renderTopology(
   status: string,
@@ -142,7 +219,15 @@ function renderTopology(
     },
   };
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(summary)));
-  render(<DistributedWorkspace />);
+  render(<DistributedWorkspace view="infrastructure" />);
+}
+
+async function openContainerEvidence() {
+  fireEvent.click(
+    await screen.findByText(
+      'Configured services, containers and resource limits',
+    ),
+  );
 }
 
 async function resourceRow() {
@@ -158,6 +243,7 @@ describe('distributed topology evidence', () => {
     expect(
       await screen.findByText(/Observed by the operator collector/),
     ).toBeVisible();
+    await openContainerEvidence();
     expect(screen.getByTitle(containerId)).toBeVisible();
     const row = await resourceRow();
     expect(within(row).getByText('23%')).toBeVisible();
@@ -172,6 +258,7 @@ describe('distributed topology evidence', () => {
     'withholds live resource readings for a %s snapshot',
     async (status, label, historical) => {
       renderTopology(status);
+      await openContainerEvidence();
       const section = await screen.findByRole('region', {
         name: 'Configured services and container observations',
       });
@@ -201,6 +288,7 @@ describe('distributed topology evidence', () => {
 
   it('withholds readings from a mismatched lifetime without falling back to raw D5 readings', async () => {
     renderTopology('observed', { reading: 'lifetime mismatch' });
+    await openContainerEvidence();
     expect(await screen.findByTitle(containerId)).toBeVisible();
     const row = within(await resourceRow());
     expect(row.getByText(/lifetime mismatch/)).toBeVisible();

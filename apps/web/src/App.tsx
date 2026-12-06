@@ -17,6 +17,7 @@ export default function App() {
   const {
     view,
     workerResults,
+    diagnostic,
     navigate,
     catalog,
     health,
@@ -34,6 +35,7 @@ export default function App() {
       view={activeView}
       routeView={view}
       workerResults={workerResults && activeView === view}
+      diagnostic={diagnostic}
       navigate={navigate}
       active={confirmedActive}
       datasets={catalog.datasets}
@@ -45,7 +47,7 @@ export default function App() {
     >
       {activeView === 'distributed' ? (
         <Suspense fallback={<output>Loading distributed workspace…</output>}>
-          <DistributedWorkspace />
+          <DistributedWorkspace view={diagnostic ?? 'overview'} />
         </Suspense>
       ) : (
         <StandaloneWorkspace workspace={workspace} tourView={tourView} />

@@ -82,6 +82,7 @@ def summary(request: Request) -> JSONResponse:
     snapshot.update(
         {
             "batch_id": None if config.batch_id is None else config.batch_id.hex,
+            "deployment_id": preview.obs.deployment_id,
             "storage_nodes_configured": len(config.cassandra),
             "stream_inputs": []
             if config.broker is None

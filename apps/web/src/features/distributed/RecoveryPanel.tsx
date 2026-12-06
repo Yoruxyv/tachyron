@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { getRecovery, type DistributedSummary } from '@/api/distributed';
 import type { RecoveryObservation } from '@/api/recovery';
+import { EvidenceTable } from './EvidenceTable';
 
 const reasons: Readonly<Record<string, string>> = {
   claimed: 'Assigned',
@@ -17,19 +18,20 @@ const reasons: Readonly<Record<string, string>> = {
   cancelled: 'Worker reported cancellation',
 };
 
+function transitionLabel(row: RecoveryObservation['transitions'][number]) {
+  if (row.reason === 'claimed' && row.attempt > 1) return 'Reassigned';
+  return reasons[row.reason] ?? 'Confirmed ledger change';
+}
+
 function TransitionRow({
   row,
 }: {
   readonly row: RecoveryObservation['transitions'][number];
 }) {
-  const reason =
-    row.reason === 'claimed' && row.attempt > 1
-      ? 'Reassigned'
-      : (reasons[row.reason] ?? 'Confirmed ledger change');
   return (
     <tr>
       <td>
-        {reason}
+        {transitionLabel(row)}
         <small>
           {row.before} → {row.after}
         </small>
@@ -72,6 +74,7 @@ function Timeline({
   readonly observation: RecoveryObservation;
   readonly selected: string;
 }) {
+  const caption = useId();
   const history = observation.transitions.filter(
     (row) => !selected || row.id === selected,
   );
@@ -84,6 +87,34 @@ function Timeline({
   );
   return (
     <>
+      {transitions.length > 0 && (
+        <figure className="diagnostic-figure" aria-labelledby={caption}>
+          <figcaption id={caption}>
+            Latest confirmed changes in this observer
+          </figcaption>
+          <ol className="diagnostic-timeline">
+            {transitions
+              .slice(0, 8)
+              .reverse()
+              .map((row) => (
+                <li key={`${row.id}/${row.revision}`}>
+                  <span className="mono">{row.seconds.toFixed(2)} s</span>
+                  <div>
+                    <strong>{transitionLabel(row)}</strong>
+                    <small>
+                      Task {row.ordinal} · revision {row.revision} · attempt{' '}
+                      {row.attempt} · {row.before} → {row.after}
+                    </small>
+                  </div>
+                </li>
+              ))}
+          </ol>
+          <p>
+            Times are offsets within the captured coordinator clock. The
+            detailed revisions include acting and previous owner boots.
+          </p>
+        </figure>
+      )}
       {rows.length > 0 && (
         <details>
           <summary>Ledger rows at capture ({rows.length})</summary>
@@ -104,14 +135,12 @@ function Timeline({
         </details>
       )}
       {transitions.length ? (
-        <>
+        <details>
+          <summary>Confirmed revisions and owner identities</summary>
           <p className="distributed-topology-scroll">
             Scroll the table for task and owner identities.
           </p>
-          <section
-            className="distributed-table"
-            aria-label="Confirmed task transitions"
-          >
+          <EvidenceTable label="Confirmed task transitions">
             <table>
               <thead>
                 <tr>
@@ -127,8 +156,8 @@ function Timeline({
                 ))}
               </tbody>
             </table>
-          </section>
-        </>
+          </EvidenceTable>
+        </details>
       ) : (
         <p>No confirmed transitions in this window.</p>
       )}
@@ -238,7 +267,9 @@ export function RecoveryPanel({
   };
   const matches =
     observation?.scope === snapshot.scope &&
-    observation.profile === snapshot.mode;
+    observation.profile === snapshot.mode &&
+    (snapshot.deployment === null ||
+      observation.deployment === snapshot.deployment);
   return (
     <section className="card distributed-panel">
       <h2>Task ownership and recovery</h2>

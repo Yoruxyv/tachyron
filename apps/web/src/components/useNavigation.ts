@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { isBenchmarkId } from '@/api/decode';
 
+import { diagnosticView } from './distributedNavigation';
+
 /** Workspace destinations addressable through the URL fragment. */
 export type View =
   'overview' | 'experiments' | 'compare' | 'history' | 'api' | 'distributed';
@@ -12,7 +14,6 @@ const routeAliases = new Map<string, View>([
   ['local/compare', 'compare'],
   ['support/api', 'api'],
   ['local/history', 'history'],
-  ['cluster/overview', 'distributed'],
 ]);
 export const views: {
   id: View;
@@ -79,9 +80,12 @@ export function comparisonHref(id: string, drilldown = false) {
 export function parseNavigation(hash: string) {
   const [path = '', query] = hash.slice(1).split('?', 2);
   const workerResults = path === 'compare/workers';
+  const diagnostic = diagnosticView(path);
+  const destination = diagnostic ? 'distributed' : undefined;
   const view = workerResults
     ? 'compare'
-    : (routeAliases.get(path) ??
+    : (destination ??
+      routeAliases.get(path) ??
       views.find((entry) => entry.id === path)?.id ??
       'overview');
   const ids = new URLSearchParams(query).getAll('experiment');
@@ -90,7 +94,7 @@ export function parseNavigation(hash: string) {
     view === 'compare' && ids.length === 1 && id && isBenchmarkId(id)
       ? id.toLowerCase()
       : null;
-  return { view, workerResults, comparisonId };
+  return { view, workerResults, comparisonId, diagnostic };
 }
 
 /** Read navigation state from the current browser fragment. */

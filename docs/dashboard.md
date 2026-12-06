@@ -53,6 +53,25 @@ links retain their meaning. Grouped links such as `#local/experiments`,
 `#cluster/overview` and `#support/api` also open their corresponding views.
 The app remembers each screen's scroll position while the dashboard stays open.
 
+The distributed workspace has direct links for [Infrastructure](#distributed-diagnostics), Workers & RPC, Cassandra, Stream, Recovery and Performance. The existing `#distributed` link opens the overview.
+
+### Distributed diagnostics
+
+From the dashboard, open `#cluster/infrastructure`, `#cluster/workers`,
+`#cluster/storage`, `#cluster/stream`, `#cluster/recovery` or
+`#cluster/performance`. Narrow screens use the **Diagnostic view** control.
+The Stream destination is available when the stream profile is enabled.
+The overview contains the scoped workload outcomes, verified downloads and
+evidence export. Diagnostic navigation shares the current operator session.
+
+Use Infrastructure for observed Docker membership, Workers & RPC for
+authenticated sessions and committed task participation, and Cassandra for
+intended replicas and separately labeled historical trials. Stream keeps broker
+delivery and logical processing distinct. Recovery shows recorded offsets within
+one observer clock. Performance compares retained measurements with matching
+timing boundaries and breaks live rate series at unsupported gaps.
+[Distributed evidence contract](distributed-evidence.md)
+
 ## Run a workload
 
 The optional **Distributed** workspace uses a separately configured local

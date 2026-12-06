@@ -124,6 +124,11 @@ describe('stream diagnostics', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Load stream activity' }),
     );
+    fireEvent.click(
+      await screen.findByText(
+        'Stream records, logical IDs and terminal evidence',
+      ),
+    );
     const rows = within(
       await screen.findByRole('region', {
         name: 'Stream activity observations',

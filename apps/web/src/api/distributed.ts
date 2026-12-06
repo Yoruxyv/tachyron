@@ -161,6 +161,8 @@ export function parseDistributed(value: unknown) {
     rows,
     enrolled,
     scope,
+    deployment: nullable(raw.deployment_id ?? null, string),
+    capturedAt: nullable(raw.observed_at_unix_seconds ?? null, scalar),
     state: string(raw.state),
     ledgerStatus: string(raw.ledger_status),
     coverage: string(raw.ledger_coverage),

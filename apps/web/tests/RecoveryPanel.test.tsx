@@ -100,7 +100,13 @@ describe('ownership evidence', () => {
     );
     expect(fetch).not.toHaveBeenCalled();
     load();
-    expect(await screen.findByText('Recovered previous owner')).toBeVisible();
+    const timeline = await screen.findByRole('figure', {
+      name: 'Latest confirmed changes in this observer',
+    });
+    expect(
+      within(timeline).getByText('Recovered previous owner'),
+    ).toBeVisible();
+    screen.getByText('Confirmed revisions and owner identities').click();
     expect(screen.getByText(oldBoot)).toBeVisible();
     expect(screen.getByText(/Ledger at capture: indeterminate/)).toBeVisible();
     expect(screen.getByText(/Outside this view: 5 transitions/)).toBeVisible();
@@ -116,7 +122,12 @@ describe('ownership evidence', () => {
       <RecoveryPanel snapshot={summary()} token="operator" lost={false} />,
     );
     load();
-    expect(await screen.findByText('Recovered previous owner')).toBeVisible();
+    const timeline = await screen.findByRole('figure', {
+      name: 'Latest confirmed changes in this observer',
+    });
+    expect(
+      within(timeline).getByText('Recovered previous owner'),
+    ).toBeVisible();
     rerender(
       <RecoveryPanel
         snapshot={summary('1'.repeat(32))}

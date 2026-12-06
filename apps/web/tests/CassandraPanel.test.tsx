@@ -60,6 +60,9 @@ describe('Cassandra storage diagnostics', () => {
     );
     render(<CassandraPanel diagnostics={diagnostics} lost={false} />);
     expect(screen.getByText('Partial placement coverage')).toBeInTheDocument();
+    screen
+      .getByText('Ring identity, token ownership and placement records')
+      .click();
     expect(
       screen.getByText('1 of 2 selected partitions matched', { exact: false }),
     ).toBeInTheDocument();

@@ -180,6 +180,45 @@ function ActivityTable({ activity }: { readonly activity: StreamDiagnostics }) {
   );
 }
 
+function StreamActivity({
+  activity,
+}: {
+  readonly activity: StreamDiagnostics;
+}) {
+  if (!activity.records.length)
+    return <p>No stream activity captured by this observer.</p>;
+  return (
+    <>
+      <ul
+        className="diagnostic-timeline"
+        aria-label="Latest stream observations"
+      >
+        {activity.records
+          .slice(-6)
+          .reverse()
+          .map((row, index) => (
+            <li key={`${row.seconds}/${index}`}>
+              <span className="mono">{row.seconds.toFixed(2)} s</span>
+              <span>
+                <strong>{statuses[row.status] ?? 'Unknown observation'}</strong>
+                <small>
+                  {row.kind === 'offer' && row.replay
+                    ? 'Replay requested · '
+                    : ''}
+                  Broker record {display(row.sequence)}
+                </small>
+              </span>
+            </li>
+          ))}
+      </ul>
+      <details>
+        <summary>Stream records, logical IDs and terminal evidence</summary>
+        <ActivityTable activity={activity} />
+      </details>
+    </>
+  );
+}
+
 /** Separate cached transport health, paused audit and on-demand activity. */
 export function StreamPanel({
   snapshot,
@@ -233,7 +272,7 @@ export function StreamPanel({
             {new Date(activity.capturedAt * 1000).toLocaleTimeString()} ·{' '}
             {activity.omitted} earlier records outside this view.
           </p>
-          <ActivityTable activity={activity} />
+          <StreamActivity activity={activity} />
         </>
       )}
     </section>

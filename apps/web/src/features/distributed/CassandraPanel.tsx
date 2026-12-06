@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import type { CassandraDiagnostics } from '@/api/cassandraDiagnostics';
+import Select from '@/components/Select';
 
 type Ring = NonNullable<CassandraDiagnostics['capture']>;
 type Experiment = CassandraDiagnostics['history'][number];
@@ -122,6 +124,46 @@ function RingTables({ ring }: { readonly ring: Ring }) {
   );
 }
 
+function PartitionPlacement({ ring }: { readonly ring: Ring }) {
+  const [selected, setSelected] = useState('');
+  const key = (partition: Ring['placements'][number]) =>
+    `${partition.workload}/${partition.shard}`;
+  const partition =
+    ring.placements.find((entry) => key(entry) === selected) ??
+    ring.placements[0];
+  if (!partition)
+    return <p>No verified partition placements in this capture.</p>;
+  return (
+    <figure className="diagnostic-figure">
+      <figcaption>Natural replicas in the captured ring</figcaption>
+      <Select
+        label="Task partition"
+        value={key(partition)}
+        onChange={setSelected}
+        options={ring.placements.map((entry) => ({
+          value: key(entry),
+          label: `${entry.workload.slice(0, 8)} · shard ${entry.shard} · task ${entry.ordinal}`,
+        }))}
+      />
+      <ul className="diagnostic-replicas">
+        {ring.members.map((node) => {
+          const replica = partition.replicas.includes(node.id);
+          return (
+            <li key={node.id} data-replica={replica}>
+              <strong>{node.service}</strong>
+              <small>{replica ? 'Natural replica' : 'Ring member'}</small>
+            </li>
+          );
+        })}
+      </ul>
+      <p>
+        {ring.placements.length} of {ring.requested} requested partitions
+        verified against this ring.
+      </p>
+    </figure>
+  );
+}
+
 function HistoricalTrials({ experiment }: { readonly experiment: Experiment }) {
   return (
     <details>
@@ -199,7 +241,17 @@ export function CassandraPanel({
           ? labels.stale
           : (labels[status] ?? labels.unavailable)}
       </p>
-      {capture && <RingTables ring={capture} />}
+      {capture && (
+        <>
+          <PartitionPlacement key={capture.id} ring={capture} />
+          <details>
+            <summary>
+              Ring identity, token ownership and placement records
+            </summary>
+            <RingTables ring={capture} />
+          </details>
+        </>
+      )}
       <h3>Historical consistency experiments</h3>
       <p>
         Observe progress or refusal for the identified key and operation under
