@@ -92,20 +92,21 @@ def _sole_container(
     return entries[0] if len(entries) == 1 else None
 
 
+def _service_projection(
+    entries: list[dict[str, object]], status: object
+) -> tuple[object, dict[str, object] | None]:
+    if len(entries) > 1:
+        return "conflicting", None
+    if not entries:
+        return "missing" if status == "observed" else "stale", None
+    return status, {key: entries[0].get(key) for key in _CONTAINER_FIELDS}
+
+
 def _check_services(view: Mapping[str, object], capture: Mapping[str, object]) -> None:
     for role, service in _index(view["services"], "role").items():
-        entries = _rows(capture.get(role, []))
-        if len(entries) > 1:
-            expected, container = "conflicting", None
-        elif entries:
-            expected = view["status"]
-            container = {key: entries[0].get(key) for key in _CONTAINER_FIELDS}
-        else:
-            expected = "missing" if view["status"] == "observed" else "stale"
-            container = None
         _check(
             (service["status"], service["container"]),
-            (expected, container),
+            _service_projection(_rows(capture.get(role, [])), view["status"]),
             f"service {role}",
         )
 
