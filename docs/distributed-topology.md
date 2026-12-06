@@ -96,3 +96,6 @@ The digest identifies the exact bytes used by the API. Docker claims still rely
 on the retained operator capture. To establish them independently of that
 capture, retain separate Docker observations. Keep the previous capture as well
 when independently verifying restart or replacement labels.
+
+The same private directory can carry optional [Cassandra ring and exact-key
+placement diagnostics](cassandra-diagnostics.md).

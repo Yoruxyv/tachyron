@@ -21,6 +21,7 @@ import ChartBoundary from '@/components/ChartBoundary';
 import { NodeResources, LatencyTable } from './MeasurementTables';
 import { TopologyPanel } from './TopologyPanel';
 import { RecoveryPanel } from './RecoveryPanel';
+import { CassandraPanel } from './CassandraPanel';
 import { StreamPanel } from './StreamPanel';
 import './distributed.css';
 
@@ -732,6 +733,9 @@ function OperatorWorkspace({
         </dl>
       </section>
       <Infrastructure snapshot={snapshot} lost={lost} />
+      {snapshot.cassandra && (
+        <CassandraPanel diagnostics={snapshot.cassandra} lost={lost} />
+      )}
       <WorkerTable snapshot={snapshot} lost={lost} />
       {snapshot.mode === 'stream' && (
         <StreamPanel snapshot={snapshot} token={token} lost={lost} />

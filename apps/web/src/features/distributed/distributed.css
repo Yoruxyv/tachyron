@@ -31,6 +31,10 @@
   overflow-x: auto;
 }
 
+.distributed-evidence-id {
+  overflow-wrap: anywhere;
+}
+
 .distributed-table table {
   width: 100%;
   border-collapse: collapse;

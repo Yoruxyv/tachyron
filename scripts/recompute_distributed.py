@@ -12,10 +12,12 @@ from typing import NotRequired, TypedDict, cast
 from uuid import UUID
 
 if __package__:
+    from .verify_cassandra_evidence import verify_cassandra
     from .verify_recovery_evidence import verify_recovery
     from .verify_stream_evidence import verify_stream
     from .verify_topology_evidence import verify_topology
 else:
+    from verify_cassandra_evidence import verify_cassandra
     from verify_recovery_evidence import verify_recovery
     from verify_stream_evidence import verify_stream
     from verify_topology_evidence import verify_topology
@@ -521,6 +523,16 @@ def main() -> None:
         type=Path,
         help="compare independent broker, ingress and serial observations",
     )
+    parser.add_argument(
+        "--cassandra-snapshot",
+        type=Path,
+        help="compare the bounded operator Cassandra capture",
+    )
+    parser.add_argument(
+        "--cassandra-history-directory",
+        type=Path,
+        help="check historical artifact digests and exact-key placement",
+    )
     args = parser.parse_args()
     try:
         with args.evidence.open(encoding="utf-8-sig") as evidence:
@@ -533,7 +545,12 @@ def main() -> None:
         topology = verify_topology(raw, args.topology_snapshot)
         recovery = verify_recovery(raw, args.recovery_reference, args.previous_recovery)
         stream = verify_stream(raw, args.stream_reference)
-        if topology is not None or recovery is not None or stream is not None:
+        cassandra = verify_cassandra(
+            raw, args.cassandra_snapshot, args.cassandra_history_directory
+        )
+        if any(
+            section is not None for section in (topology, recovery, stream, cassandra)
+        ):
             result["d5_measurements_verified"] = result.pop("verified")
         if topology is not None:
             result["topology_verification"] = topology
@@ -541,6 +558,8 @@ def main() -> None:
             result["recovery_verification"] = recovery
         if stream is not None:
             result["stream_verification"] = stream
+        if cassandra is not None:
+            result["cassandra_verification"] = cassandra
     except (KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     sys.stdout.write(json.dumps(result, indent=2) + "\n")

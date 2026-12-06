@@ -1,4 +1,5 @@
 import { ApiError } from './benchmarks';
+import { parseCassandraDiagnostics } from './cassandraDiagnostics';
 import { parseRecovery } from './recovery';
 import { parseStreamDiagnostics } from './streamDiagnostics';
 import { parseTopology } from './topology';
@@ -185,6 +186,9 @@ export function parseDistributed(value: unknown) {
     inputs: array(raw.stream_inputs, string),
     nodes: array(raw.node_resources ?? [], node),
     topology: nullable(raw.topology ?? null, (value) => topology(value, scope)),
+    cassandra: nullable(raw.cassandra ?? null, (value) =>
+      parseCassandraDiagnostics(value, scope),
+    ),
     latencies: Object.entries(object(raw.latencies ?? {})).map(
       ([kind, value]) => ({
         kind,

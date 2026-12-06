@@ -12,6 +12,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from tachyron.distributed.cassandra_diagnostics import cassandra_view
 from tachyron.distributed.contracts import PublishRequest
 from tachyron.distributed.resources import node_resources
 from tachyron.distributed.topology import topology_view
@@ -65,6 +66,9 @@ def _add_infrastructure(preview: "Preview", snapshot: dict[str, object]) -> None
             snapshot,
             nodes,
             tuple(preview.config.cassandra),
+        )
+        snapshot["cassandra"] = cassandra_view(
+            preview.topology_project, preview.obs.deployment_id, snapshot
         )
 
 
