@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from tachyron.distributed.contracts import PublishRequest
 from tachyron.distributed.resources import node_resources
+from tachyron.distributed.topology import topology_view
 from tachyron.processing import ProcessingError
 
 if TYPE_CHECKING:
@@ -54,6 +55,19 @@ def _node_resources(preview: "Preview") -> list[dict[str, object]]:
     return node_resources((*nodes, "broker") if config.broker is not None else nodes)
 
 
+def _add_infrastructure(preview: "Preview", snapshot: dict[str, object]) -> None:
+    nodes = _node_resources(preview)
+    snapshot["node_resources"] = nodes
+    if preview.topology_project:
+        snapshot["topology"] = topology_view(
+            preview.topology_project,
+            preview.obs.deployment_id,
+            snapshot,
+            nodes,
+            tuple(preview.config.cassandra),
+        )
+
+
 @router.get("/summary")
 def summary(request: Request) -> JSONResponse:
     """Report versioned capabilities and observations without blocking on dependencies."""
@@ -68,9 +82,9 @@ def summary(request: Request) -> JSONResponse:
             if config.broker is None
             else sorted(config.broker.inputs),
             "prometheus": config.prometheus,
-            "node_resources": _node_resources(preview),
         }
     )
+    _add_infrastructure(preview, snapshot)
     return JSONResponse(jsonable_encoder(snapshot), headers=_HEADERS)
 
 
@@ -79,7 +93,7 @@ def evidence(request: Request) -> JSONResponse:
     """Export the raw bounded observation window independently of the UI."""
     preview = _preview(request)
     snapshot = preview.obs.summary(evidence=True)
-    snapshot["node_resources"] = _node_resources(preview)
+    _add_infrastructure(preview, snapshot)
     data = jsonable_encoder(snapshot)
     return JSONResponse(
         data,

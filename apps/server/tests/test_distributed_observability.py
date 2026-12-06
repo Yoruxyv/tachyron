@@ -167,6 +167,11 @@ def test_node_cpu_rate_refuses_reset_and_reports_full_cgroup_memory(
     current.write_text(f"{key} 101 12000000 12 2000000 10 100 150000 100000")
     (row,) = node_resources(("db1",), root=tmp_path)
     assert row["cpu_core_percent"] is None
+    current.write_text(
+        f"{key} 100 12000000 12 2000000 10 100 150000 100000 abcdef012345"
+    )
+    (row,) = node_resources(("db1",), root=tmp_path)
+    assert row["cpu_core_percent"] is None
 
 
 def test_http_checks_identity_integrity_and_local_origin(
@@ -187,6 +192,7 @@ def test_http_checks_identity_integrity_and_local_origin(
         "Preview",
         SimpleNamespace(
             obs=obs,
+            topology_project=None,
             config=SimpleNamespace(
                 batch_id=UUID(int=1), cassandra=["db1"], broker=None, prometheus=False
             ),

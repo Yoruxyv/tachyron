@@ -21,9 +21,9 @@ The process scope is the D5 observation clock ID, generated once for each API
 preview lifetime. It changes even when Docker restarts the process in the same
 container. For current evidence, match the deployment ID, profile and observer
 scope against an authenticated online response. A saved export is historical.
-Service resource files from D5 have their own measured cgroup lifetime. The current
-API cannot independently confirm that lifetime against Docker, so the new contract
-does not provide current service-lifetime evidence from those files. Privileged
+Service resource files from D5 have their own measured cgroup lifetime. The
+[optional observed topology](distributed-topology.md) binds those readings to an
+operator capture before they appear as current container observations. Privileged
 runtime observation stays on the operator side.
 
 ## Cassandra partition routing

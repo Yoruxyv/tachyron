@@ -1,0 +1,12 @@
+services:
+  consumer:
+    environment:
+      TACHYRON_TOPOLOGY_PROJECT: ${COMPOSE_PROJECT_NAME:?Set the Compose project name}
+    volumes:
+      - ${TACHYRON_TOPOLOGY_DIR:?Set the private topology snapshot directory}:/run/tachyron-topology:ro
+  worker1:
+    environment:
+      TACHYRON_TOPOLOGY_WORKER: '1'
+  worker2:
+    environment:
+      TACHYRON_TOPOLOGY_WORKER: '1'

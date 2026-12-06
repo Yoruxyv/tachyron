@@ -11,9 +11,10 @@ start=$(awk '{sub(/^.*\) /, ""); print $20}' /proc/1/stat)
 uptime=$(awk '{printf "%.0f", $1 * 1000000}' /proc/uptime)
 utc=$(date +%s)
 boot=$(cat /proc/sys/kernel/random/boot_id)
+read -r container < /proc/sys/kernel/hostname
 umask 022
-printf '%s %s %s %s %s %s %s %s %s\n' \
-  "$boot" "$start" "$uptime" "$utc" "$usage" "$memory" "$memory_limit" "$quota" "$period" \
+printf '%s %s %s %s %s %s %s %s %s %s\n' \
+  "$boot" "$start" "$uptime" "$utc" "$usage" "$memory" "$memory_limit" "$quota" "$period" "$container" \
   > "$directory/next"
 if [ -f "$directory/current" ]; then
   cp "$directory/current" "$directory/previous-next"

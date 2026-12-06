@@ -21,13 +21,16 @@ class Cgroup:
     memory_limit_bytes: int | None
     quota_us: int | None
     period_us: int
+    container: str | None = None
 
 
 def _read(path: Path) -> Cgroup | None:
     try:
         with path.open(encoding="ascii") as stream:
-            fields = stream.read(161).split()
-        boot, start, elapsed, utc, cpu, memory, limit, quota, period = fields
+            fields = stream.read(256).split()
+        boot, start, elapsed, utc, cpu, memory, limit, quota, period, *suffix = fields
+        if len(suffix) > 1:
+            return None
         values = tuple(
             int(value) for value in (start, elapsed, utc, cpu, memory, period)
         )
@@ -43,13 +46,18 @@ def _read(path: Path) -> Cgroup | None:
             None if limit == "max" else int(limit),
             None if quota == "max" else int(quota),
             int(period),
+            suffix[0] if suffix else None,
         )
     except (OSError, ValueError):
         return None
 
 
 def _cpu(old: Cgroup | None, new: Cgroup) -> float | None:
-    if old is None or (old.boot, old.start_ticks) != (new.boot, new.start_ticks):
+    if old is None or (old.boot, old.start_ticks, old.container) != (
+        new.boot,
+        new.start_ticks,
+        new.container,
+    ):
         return None
     elapsed = new.uptime_us - old.uptime_us
     used = new.usage_us - old.usage_us

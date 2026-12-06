@@ -60,3 +60,13 @@
   height: 15rem;
   min-width: 0;
 }
+
+.distributed-topology-scroll {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .distributed-topology-scroll {
+    display: block;
+  }
+}

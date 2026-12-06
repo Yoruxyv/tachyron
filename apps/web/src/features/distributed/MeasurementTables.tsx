@@ -15,8 +15,10 @@ const labels: Record<string, string> = {
 /** Render reported container readings with their cgroup scope and freshness. */
 export function NodeResources({
   nodes,
+  lifetimeBound,
 }: {
   readonly nodes: DistributedSummary['nodes'];
+  readonly lifetimeBound: boolean;
 }) {
   if (!nodes.length) return null;
   return (
@@ -25,6 +27,7 @@ export function NodeResources({
       <p>
         Container cgroup readings. CPU is percent of one core. Memory includes
         cache.
+        {!lifetimeBound && ' Current container lifetime is unverified.'}
       </p>
       <section
         className="distributed-table"

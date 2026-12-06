@@ -19,6 +19,7 @@ import {
 } from '@/api/distributed';
 import ChartBoundary from '@/components/ChartBoundary';
 import { NodeResources, LatencyTable } from './MeasurementTables';
+import { TopologyPanel } from './TopologyPanel';
 import './distributed.css';
 
 type Snapshot = DistributedSummary;
@@ -71,7 +72,28 @@ function useCluster(token: string) {
   return { snapshot, lost };
 }
 
-function WorkerTable({ snapshot }: { readonly snapshot: Snapshot }) {
+function contactAge(
+  value: number | null | undefined,
+  sampleAge: number | null,
+) {
+  return value == null || sampleAge === null ? null : value + sampleAge;
+}
+
+function normalizedRate(
+  total: number | null,
+  denominator: number | null,
+  scale: number,
+) {
+  return total === null || !denominator ? null : (total * scale) / denominator;
+}
+
+function WorkerTable({
+  snapshot,
+  lost,
+}: {
+  readonly snapshot: Snapshot;
+  readonly lost: boolean;
+}) {
   return (
     <section className="card distributed-panel">
       <h2>Worker health</h2>
@@ -92,6 +114,7 @@ function WorkerTable({ snapshot }: { readonly snapshot: Snapshot }) {
               <th>RSS</th>
               <th>Limits</th>
               <th>Executions sampled</th>
+              {snapshot.topology && <th>Successful rows shown</th>}
               <th>Mean control RPC</th>
               <th>Image bytes</th>
               <th>Goodput</th>
@@ -102,31 +125,28 @@ function WorkerTable({ snapshot }: { readonly snapshot: Snapshot }) {
               const worker = snapshot.workers.find(
                 (item) => item.identity === id,
               );
+              const contact = contactAge(worker?.age, snapshot.age);
               const visible =
+                !lost &&
+                contact !== null &&
+                contact < 12 &&
                 worker?.status === 'observed' &&
                 snapshot.ledgerStatus === 'observed' &&
                 snapshot.state === 'running';
-              const rpc =
-                visible && worker.rpcs && worker.rpcSeconds !== null
-                  ? (worker.rpcSeconds * 1000) / worker.rpcs
-                  : null;
-              const goodput =
-                visible &&
-                worker.transferSeconds &&
-                worker.transferBytes !== null
-                  ? worker.transferBytes / 1024 / worker.transferSeconds
-                  : null;
+              const rpc = visible
+                ? normalizedRate(worker.rpcSeconds, worker.rpcs, 1000)
+                : null;
+              const goodput = visible
+                ? normalizedRate(
+                    worker.transferBytes,
+                    worker.transferSeconds,
+                    1 / 1024,
+                  )
+                : null;
               let status = unavailable;
               if (visible) status = worker.busy ? 'Busy' : 'Registered';
               else if (worker?.incarnation) status = 'Stale';
-              const contact =
-                worker?.age == null || snapshot.age === null
-                  ? null
-                  : worker.age + snapshot.age;
-              const heartbeat =
-                worker?.heartbeatAge == null || snapshot.age === null
-                  ? null
-                  : worker.heartbeatAge + snapshot.age;
+              const heartbeat = contactAge(worker?.heartbeatAge, snapshot.age);
               return (
                 <tr key={id}>
                   <th scope="row">{id}</th>
@@ -138,7 +158,7 @@ function WorkerTable({ snapshot }: { readonly snapshot: Snapshot }) {
                   </td>
                   <td>{measured(contact, ' s')}</td>
                   <td>{measured(heartbeat, ' s')}</td>
-                  <td>{measured(worker?.capacity)}</td>
+                  <td>{measured(visible ? worker?.capacity : null)}</td>
                   <td>{measured(visible ? worker.cpu : null, '%')}</td>
                   <td>
                     {measured(
@@ -150,19 +170,28 @@ function WorkerTable({ snapshot }: { readonly snapshot: Snapshot }) {
                     <small>
                       CPU{' '}
                       {measured(
-                        metric(worker?.cpuLimit ?? null, 1000),
+                        metric(visible ? worker.cpuLimit : null, 1000),
                         ' cores',
                       )}
                     </small>
                     <small>
                       Memory{' '}
                       {measured(
-                        metric(worker?.memoryLimit ?? null, 1048576),
+                        metric(visible ? worker.memoryLimit : null, 1048576),
                         ' MiB',
                       )}
                     </small>
                   </td>
                   <td>{measured(visible ? worker.executions : null)}</td>
+                  {snapshot.topology && (
+                    <td>
+                      {measured(
+                        snapshot.topology.participation.find(
+                          (item) => item.worker === id,
+                        )?.successes,
+                      )}
+                    </td>
+                  )}
                   <td>{measured(rpc, ' ms')}</td>
                   <td>
                     {measured(visible ? worker.transferBytes : null, ' B')}
@@ -678,8 +707,8 @@ function OperatorWorkspace({
           </div>
         </dl>
       </section>
-      <WorkerTable snapshot={snapshot} />
-      <NodeResources nodes={snapshot.nodes} />
+      <Infrastructure snapshot={snapshot} lost={lost} />
+      <WorkerTable snapshot={snapshot} lost={lost} />
       {snapshot.mode === 'stream' && (
         <section className="card distributed-panel">
           <h2>Stream transport</h2>
@@ -728,6 +757,24 @@ function OperatorWorkspace({
       <LatencyTable latencies={snapshot.latencies} />
       <Results snapshot={snapshot} token={token} />
     </div>
+  );
+}
+
+function Infrastructure({
+  snapshot,
+  lost,
+}: {
+  readonly snapshot: Snapshot;
+  readonly lost: boolean;
+}) {
+  const topology = snapshot.topology;
+  if (!topology)
+    return <NodeResources nodes={snapshot.nodes} lifetimeBound={false} />;
+  return (
+    <>
+      <TopologyPanel topology={topology} lost={lost} />
+      {!lost && <NodeResources nodes={topology.resources} lifetimeBound />}
+    </>
   );
 }
 

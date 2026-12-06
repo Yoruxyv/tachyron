@@ -56,7 +56,7 @@ export function string(value: unknown): string {
  * @param value - Raw value or current selection supplied to this operation.
  * @throws Error if the response contains unsupported or inconsistent evidence.
  */
-function number(value: unknown): number {
+export function number(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
     throw invalid();
   return value;

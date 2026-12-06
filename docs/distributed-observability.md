@@ -119,6 +119,8 @@ docker compose -f compose.stream.yaml -f compose.observability.stream.yaml --pro
 
 The [evidence identity contract](distributed-evidence.md) defines deployment and
 observer scope for `/diagnostics` and the additive `provenance` export field.
+The [observed topology overlay](distributed-topology.md) can bind infrastructure
+and cgroup observations to that scope.
 
 The evidence export retains up to 60 sampled observations and 256 applied
 task transitions. Each transition carries observer elapsed seconds, the

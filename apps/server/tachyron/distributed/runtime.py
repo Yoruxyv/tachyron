@@ -5,6 +5,7 @@ import asyncio
 import platform
 from dataclasses import asdict
 from hashlib import sha256
+from os import getenv
 from pathlib import Path
 from secrets import compare_digest
 from threading import Event, Lock, Thread
@@ -84,6 +85,7 @@ class Preview:
 
     def __init__(self, config: PreviewConfig) -> None:
         self.config = config
+        self.topology_project = getenv("TACHYRON_TOPOLOGY_PROJECT")
         with config.operator_token_file.open("rb") as token_file:
             raw_token = token_file.read(131)
         token = raw_token.rstrip(b"\r\n")

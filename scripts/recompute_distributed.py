@@ -44,6 +44,7 @@ class Gauge(TypedDict):
     start_ticks: int
     usage_us: int
     uptime_us: int
+    container: NotRequired[str | None]
 
 
 class Node(TypedDict):
@@ -170,6 +171,7 @@ def _verify_node(node: Node) -> None:
         raise ValueError("CPU reading is missing its raw samples")
     _equal(current["boot"], previous["boot"])
     _equal(current["start_ticks"], previous["start_ticks"])
+    _equal(current.get("container"), previous.get("container"))
     used = current["usage_us"] - previous["usage_us"]
     elapsed = current["uptime_us"] - previous["uptime_us"]
     if not 0 < elapsed <= 90_000_000 or used < 0:

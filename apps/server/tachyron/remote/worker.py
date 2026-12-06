@@ -8,6 +8,7 @@ import os
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import file_digest
 from pathlib import Path
@@ -112,13 +113,23 @@ class Worker:
     def _vitals(self) -> dict[str, int]:
         return {} if self.metrics is None else self.metrics.fields()
 
+    def _record_registration(self, incarnation: str) -> None:
+        if os.environ.get("TACHYRON_TOPOLOGY_WORKER") != "1":
+            return
+        path = self.scratch.parent / ".topology-worker"
+        temporary = path.with_suffix(".next")
+        with suppress(OSError):
+            temporary.write_text(f"{self.identity} {incarnation}\n", encoding="ascii")
+            temporary.replace(path)
+
     def run(self, stop: Event) -> None:
         """Pull and process work until the test batch settles or the worker stops."""
         if os.environ.get("TACHYRON_DISTRIBUTED_TELEMETRY") == "1":
             self.metrics = WorkerMetrics()
+        incarnation = uuid.uuid4().hex
         registration = wire.record(
             worker=self.identity,
-            incarnation=uuid.uuid4().hex,
+            incarnation=incarnation,
             version=wire.VERSION,
             runtime=wire.runtime(),
             capacity=1,
@@ -134,6 +145,7 @@ class Worker:
         )
         wire.number(reply, "version", wire.VERSION, wire.VERSION)
         session = wire.uuid_field(reply, "session")
+        self._record_registration(incarnation)
         while not stop.is_set():
             request = wire.record(
                 session=session, request=uuid.uuid4().hex, **self._vitals()

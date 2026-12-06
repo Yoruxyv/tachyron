@@ -1,4 +1,5 @@
 import { ApiError } from './benchmarks';
+import { parseTopology } from './topology';
 import {
   array,
   boolean,
@@ -154,6 +155,10 @@ export function parseDistributed(value: unknown) {
     brokerStatus: string(raw.broker_status),
     inputs: array(raw.stream_inputs, string),
     nodes: array(raw.node_resources ?? [], node),
+    topology: nullable(raw.topology ?? null, (value) => ({
+      ...parseTopology(value),
+      resources: array(object(value).resources, node),
+    })),
     latencies: Object.entries(object(raw.latencies ?? {})).map(
       ([kind, value]) => ({
         kind,
