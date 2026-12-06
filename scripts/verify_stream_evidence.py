@@ -221,6 +221,17 @@ def _check_delivery(
     )
 
 
+def _check_terminal_task(row: Mapping[str, object]) -> None:
+    state = row["state"]
+    if state not in _TERMINAL:
+        return
+    check_task_attempt(state, _count(row["attempt"]), _count(row["revision"]))
+    if state == "succeeded":
+        _hex(row["digest"], 64)
+    else:
+        _need(row["digest"] is None, "unsuccessful stream result digest")
+
+
 def _ledger_rows(data: object) -> dict[str, dict[str, object]]:
     ledger: dict[str, dict[str, object]] = {}
     for row in map(_record, _items(data, 256)):
@@ -228,14 +239,7 @@ def _ledger_rows(data: object) -> dict[str, dict[str, object]]:
             continue
         key = _hex(row["workload"], 32)
         _need(key not in ledger, "duplicate stream ledger row")
-        if row["state"] in _TERMINAL:
-            check_task_attempt(
-                row["state"], _count(row["attempt"]), _count(row["revision"])
-            )
-            if row["state"] == "succeeded":
-                _hex(row["digest"], 64)
-            else:
-                _need(row["digest"] is None, "unsuccessful stream result digest")
+        _check_terminal_task(row)
         ledger[key] = row
     return ledger
 
