@@ -60,11 +60,21 @@ class Trial(_Record):
         if self.finished_ns is not None and self.finished_ns <= self.started_ns:
             raise ValueError("Performance timing must advance within the trial")
         if self.roster_ns is not None and (
-            self.finished_ns is None
+            self.mode not in ("distributed1", "distributed2")
+            or self.finished_ns is None
             or self.boundary != "received_outputs"
             or not self.started_ns <= self.roster_ns <= self.finished_ns
         ):
             raise ValueError("Roster timestamp falls outside the timed trial")
+        if self.startup_ns == 0 or self.execution_ns == 0:
+            raise ValueError("A measured phase must have positive duration")
+        end = self.roster_ns if self.roster_ns is not None else self.finished_ns
+        if (
+            end is not None
+            and self.execution_ns is not None
+            and self.execution_ns > end - self.started_ns
+        ):
+            raise ValueError("Execution duration exceeds the enclosing observation")
         if self.participants is not None and self.participants > _CAPACITY[self.mode]:
             raise ValueError("Observed participation exceeds configured capacity")
         return self
@@ -121,7 +131,7 @@ class PerformanceStudy(_Record):
     host: str = Field(min_length=1, max_length=160)
     conditions: str = Field(min_length=1, max_length=450)
     pipeline: Literal["resize-grayscale-v1-256x256-lanczos-png"]
-    cold_storage_ready_ns: _NS | None = None
+    cold_storage_ready_ns: Annotated[int, Field(ge=1, lt=2**53)] | None = None
     datasets: list[DatasetStudy] = Field(min_length=1, max_length=2)
 
 

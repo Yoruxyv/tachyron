@@ -13,11 +13,13 @@ from uuid import UUID
 
 if __package__:
     from .verify_cassandra_evidence import verify_cassandra
+    from .verify_performance_evidence import verify_performance
     from .verify_recovery_evidence import verify_recovery
     from .verify_stream_evidence import verify_stream
     from .verify_topology_evidence import verify_topology
 else:
     from verify_cassandra_evidence import verify_cassandra
+    from verify_performance_evidence import verify_performance
     from verify_recovery_evidence import verify_recovery
     from verify_stream_evidence import verify_stream
     from verify_topology_evidence import verify_topology
@@ -533,6 +535,12 @@ def main() -> None:
         type=Path,
         help="check historical artifact digests and exact-key placement",
     )
+    parser.add_argument(
+        "--performance-artifacts", type=Path, help="check raw matched trial file hashes"
+    )
+    parser.add_argument(
+        "--performance-view", type=Path, help="compare a saved dashboard projection"
+    )
     args = parser.parse_args()
     try:
         with args.evidence.open(encoding="utf-8-sig") as evidence:
@@ -548,8 +556,14 @@ def main() -> None:
         cassandra = verify_cassandra(
             raw, args.cassandra_snapshot, args.cassandra_history_directory
         )
+        performance = verify_performance(
+            cast("dict[str, object]", parsed),
+            args.performance_artifacts,
+            args.performance_view,
+        )
         if any(
-            section is not None for section in (topology, recovery, stream, cassandra)
+            section is not None
+            for section in (topology, recovery, stream, cassandra, performance)
         ):
             result["d5_measurements_verified"] = result.pop("verified")
         if topology is not None:
@@ -560,6 +574,8 @@ def main() -> None:
             result["stream_verification"] = stream
         if cassandra is not None:
             result["cassandra_verification"] = cassandra
+        if performance is not None:
+            result["matched_performance_verification"] = performance
     except (KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     sys.stdout.write(json.dumps(result, indent=2) + "\n")

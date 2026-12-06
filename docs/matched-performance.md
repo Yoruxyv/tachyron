@@ -25,9 +25,12 @@ are marks on the same operator clock for that trial. The optional `roster_ns`
 marks the observation before result downloads. `startup_ns` is separately
 measured time to a ready per-run target. `execution_ns` describes the local
 engine's parent clock or the distributed scheduler's release-to-terminal
-clock. Keep those phases scoped to their mode. `participants` is the count of
-observed workers that performed tasks when coverage supports it. An absent
-measure stays null. Per-node and worker resource readings, RPC, transfer and
+clock. A completed interval must enclose the execution duration. The roster
+mark is scoped to distributed result delivery. `participants` records direct
+sequential execution, distinct spawned worker instances with task-start
+observations, or workers on successful distributed ledger rows, as applicable.
+Configured slots are reported separately. An absent measure stays null.
+Per-node and worker resource readings, RPC, transfer and
 queue observations remain in their separate scoped panels and raw exports.
 
 Allowed primary boundaries are `received_outputs` from a request with ready
@@ -39,6 +42,37 @@ output retrieval path. Preserve process startup even when a warmed service
 starts new workers for each measured trial.
 
 ## Recompute
+
+Run the standard-library verifier from the repository root:
+
+```text
+python -S scripts/recompute_distributed.py export.json
+python -S scripts/recompute_distributed.py export.json --performance-view matched-view.json --performance-artifacts /path/to/operator/evidence
+```
+
+With the export alone, the verifier recomputes the projection from the
+exported trials and reports no external artifact coverage. Supply a saved
+authenticated `/api/distributed/v1/performance` response to compare every
+dashboard value with the recomputation. Legacy exports without a study retain
+their previous verification behavior.
+
+The optional artifact directory uses the D6.1-F archive layout. Each declared
+trial requires a `<lowercase-dataset>-<block>-<mode>-trial.json` file. Its
+SHA-256 and measurement fields must agree with the export. Dataset names for
+this lookup use ASCII letters, digits and hyphens. The old trial format's
+`received_ns` and `ready_ns` clocks refer to the `received_outputs` boundary.
+An explicitly named alternative boundary must match the export. When using
+this option a missing or mismatched primary file fails verification.
+
+Retained `-local.json` or `-export.json` companion files can corroborate
+execution durations and participant counts. Distributed timing requires a
+release and matching terminal revisions from one coordinator boot and
+observer. Startup and roster marks come from the hashed primary files.
+`cold-storage-readiness.json` corroborates the separate storage start if
+supplied. The report counts corroborated claims and identifies missing
+coverage. Version 1 hashes the primary trial files. The companion records,
+clock provenance and declared decoded digests do not replace independent
+fixture and decoded PNG verification.
 
 1. Hash every input and verify every decoded PNG against the independently
    retained expected output. Match the raw trial files to `reference_sha256`.
