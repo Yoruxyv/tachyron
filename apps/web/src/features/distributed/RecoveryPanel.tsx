@@ -28,18 +28,18 @@ function TransitionRow({
       : (reasons[row.reason] ?? 'Confirmed ledger change');
   return (
     <tr>
-      <th scope="row">
-        <code>{row.workload}</code> / {row.ordinal}
-      </th>
-      <td>
-        {row.revision} · attempt {row.attempt}
-      </td>
       <td>
         {reason}
         <small>
           {row.before} → {row.after}
         </small>
       </td>
+      <td>
+        {row.revision} · attempt {row.attempt}
+      </td>
+      <th scope="row">
+        <code>{row.workload}</code> / {row.ordinal}
+      </th>
       <td>
         {row.worker || 'Unassigned'}
         {row.incarnation && (
@@ -104,26 +104,31 @@ function Timeline({
         </details>
       )}
       {transitions.length ? (
-        <section
-          className="distributed-table"
-          aria-label="Confirmed task transitions"
-        >
-          <table>
-            <thead>
-              <tr>
-                <th>Task</th>
-                <th>Revision</th>
-                <th>Transition</th>
-                <th>Owner evidence</th>
-              </tr>
-            </thead>
-            <tbody>
-              {transitions.map((row) => (
-                <TransitionRow key={`${row.id}/${row.revision}`} row={row} />
-              ))}
-            </tbody>
-          </table>
-        </section>
+        <>
+          <p className="distributed-topology-scroll">
+            Scroll the table for task and owner identities.
+          </p>
+          <section
+            className="distributed-table"
+            aria-label="Confirmed task transitions"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Transition</th>
+                  <th>Revision</th>
+                  <th>Task</th>
+                  <th>Owner evidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {transitions.map((row) => (
+                  <TransitionRow key={`${row.id}/${row.revision}`} row={row} />
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </>
       ) : (
         <p>No confirmed transitions in this window.</p>
       )}
