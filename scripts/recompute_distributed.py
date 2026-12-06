@@ -11,13 +11,14 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 from uuid import UUID
 
-_SOURCE_KINDS = {
-    "configuration": "configuration",
-    "ledger": "runtime",
-    "workers": "runtime",
-    "broker": "runtime",
-    "logical_backlog": "historical",
-    "node_resources": "runtime",
+_LEDGER_STALE_SECONDS = 12
+_SOURCE_IDENTITIES = {
+    "configuration": ("configuration", "operator_preview_config"),
+    "ledger": ("runtime", "cassandra_task_ledger"),
+    "workers": ("runtime", "authenticated_worker_sessions"),
+    "broker": ("runtime", "jetstream_consumer_and_stream"),
+    "logical_backlog": ("historical", "paused_backlog_audit"),
+    "node_resources": ("runtime", "container_cgroup_v2"),
 }
 
 
@@ -69,13 +70,34 @@ class Backlog(TypedDict):
     conflicts: NotRequired[int]
     records: NotRequired[dict[str, str]]
     variant_counts: NotRequired[dict[str, int]]
+    observed_at_unix_seconds: NotRequired[float]
+
+
+class Worker(TypedDict):
+    incarnation: str | None
+
+
+class Provenance(TypedDict):
+    deployment_id: str | None
+    profile: str
+    observer_scope: str
+    captured_at_unix_seconds: float
+    sources: dict[str, dict[str, object]]
 
 
 class Evidence(TypedDict):
     version: int
     clock_scope: str
     mode: NotRequired[str]
+    state: NotRequired[str]
     provenance: NotRequired[object]
+    observed_at_unix_seconds: NotRequired[float]
+    ledger_status: NotRequired[str]
+    ledger_age_seconds: NotRequired[float | None]
+    ledger_coverage: NotRequired[str]
+    workers: NotRequired[list[Worker]]
+    broker_status: NotRequired[str]
+    broker: NotRequired[dict[str, int | None] | None]
     rows: list[Task]
     samples: list[Point]
     states: dict[str, int] | None
@@ -204,15 +226,17 @@ def _timestamp(value: object) -> None:
         raise ValueError("Invalid provenance timestamp")
 
 
-def _verify_source(value: object, expected_kind: str | None) -> None:
+def _verify_source(value: object, name: str, *, bound: bool) -> None:
     if not isinstance(value, dict):
         raise TypeError("Invalid evidence source")
     source = cast("dict[str, object]", value)
     kind, status, freshness = (
         source.get(name) for name in ("kind", "status", "freshness")
     )
-    if expected_kind is not None and kind != expected_kind:
-        raise ValueError("Invalid evidence source kind")
+    authority = source.get("authority")
+    identity = _SOURCE_IDENTITIES.get(name)
+    if identity is not None and (kind, authority) != identity:
+        raise ValueError("Invalid evidence source kind or authority")
     if status not in ("available", "unavailable", "indeterminate"):
         raise ValueError("Invalid evidence source status")
     if kind == "runtime":
@@ -221,17 +245,28 @@ def _verify_source(value: object, expected_kind: str | None) -> None:
         allowed = ("not_applicable",)
     else:
         raise ValueError("Invalid evidence source kind")
-    if freshness not in allowed or not isinstance(source.get("authority"), str):
+    if freshness not in allowed or not isinstance(authority, str):
         raise ValueError("Invalid evidence source freshness or authority")
+    if kind == "runtime" and not bound and status != "unavailable":
+        raise ValueError("Runtime evidence requires a deployment identity")
     observed = source["observed_at_unix_seconds"]
     if observed is not None or (kind != "configuration" and status == "available"):
         _timestamp(observed)
-    if status == "available" and not isinstance(source.get("coverage"), str):
-        raise ValueError("Missing observation coverage")
+    if status == "available":
+        if (
+            not isinstance(source.get("coverage"), str)
+            or source.get("reason") is not None
+        ):
+            raise ValueError("Invalid available evidence metadata")
+    elif source.get("coverage") is not None or not isinstance(
+        source.get("reason"), str
+    ):
+        raise ValueError("Invalid unavailable or indeterminate evidence metadata")
+    if observed is not None and (status == "unavailable" or kind == "configuration"):
+        raise ValueError("Unexpected evidence observation timestamp")
 
 
-def provenance_scope(value: object) -> tuple[str | None, str, str]:
-    """Read a saved identity after validating the versioned source envelope."""
+def _read_provenance(value: object) -> Provenance:
     if not isinstance(value, dict):
         raise TypeError("Missing or malformed evidence provenance")
     data = cast("dict[str, object]", value)
@@ -246,33 +281,191 @@ def provenance_scope(value: object) -> tuple[str | None, str, str]:
     if not isinstance(raw_sources, dict):
         raise TypeError("Missing evidence sources")
     sources = cast("dict[str, object]", raw_sources)
-    if not _SOURCE_KINDS.keys() <= sources.keys():
+    if not _SOURCE_IDENTITIES.keys() <= sources.keys():
         raise ValueError("Missing evidence sources")
-    for name, source in sources.items():
-        _verify_source(source, _SOURCE_KINDS.get(name))
     deployment = data["deployment_id"]
+    if deployment is not None:
+        _scope_id(deployment)
+    _scope_id(data.get("observer_scope"))
+    for name, source in sources.items():
+        _verify_source(source, name, bound=deployment is not None)
+    provenance = cast("Provenance", data)
+    _check_source_state(
+        provenance["sources"]["configuration"],
+        "available",
+        "not_applicable",
+        "configured",
+        None,
+    )
+    _check_source_state(
+        provenance["sources"]["node_resources"],
+        "unavailable",
+        "unknown",
+        None,
+        "service_lifetime_unbound",
+    )
+    return provenance
+
+
+def _check_source_state(
+    source: dict[str, object],
+    status: str,
+    freshness: str,
+    coverage: str | None,
+    reason: str | None,
+) -> None:
+    _equal(
+        tuple(
+            source.get(field) for field in ("status", "freshness", "coverage", "reason")
+        ),
+        (status, freshness, coverage, reason),
+    )
+
+
+def _match_runtime(
+    source: dict[str, object],
+    observation_status: str | None,
+    coverage: str,
+    *,
+    observed: bool,
+    bound: bool,
+) -> None:
+    if not bound:
+        _check_source_state(
+            source, "unavailable", "unknown", None, "deployment_identity_unavailable"
+        )
+    elif observation_status == "indeterminate":
+        _check_source_state(
+            source, "indeterminate", "unknown", None, "unconfirmed_read"
+        )
+        _equal(source["observed_at_unix_seconds"] is not None, observed)
+    elif not observed:
+        _check_source_state(
+            source, "unavailable", "unknown", None, "observation_missing"
+        )
+    else:
+        freshness = "stale" if observation_status == "stale" else "fresh"
+        _check_source_state(source, "available", freshness, coverage, None)
+
+
+def _match_audit(source: dict[str, object], backlog: Backlog | None) -> None:
+    audit_status = None if backlog is None else backlog["status"]
+    captured = None if backlog is None else backlog.get("observed_at_unix_seconds")
+    if audit_status in ("verified", "partial"):
+        _timestamp(captured)
+        coverage = "audited_watermark" if audit_status == "verified" else "partial"
+        _check_source_state(source, "available", "not_applicable", coverage, None)
+    elif audit_status == "indeterminate":
+        _check_source_state(
+            source, "indeterminate", "not_applicable", None, "unconfirmed_read"
+        )
+    else:
+        _equal(audit_status in (None, "running"), True)
+        _check_source_state(
+            source, "unavailable", "not_applicable", None, "observation_missing"
+        )
+    if audit_status not in ("verified", "partial"):
+        _equal(captured, None)
+    _equal(source["observed_at_unix_seconds"], captured)
+
+
+def _ledger_observed(evidence: Evidence) -> bool:
+    status = evidence.get("ledger_status")
+    if status not in ("observed", "stale", "indeterminate", "unavailable"):
+        raise ValueError("Invalid D5 ledger status")
+    age = evidence.get("ledger_age_seconds")
+    if age is not None:
+        _timestamp(age)
+    if status == "indeterminate":
+        return age is not None
+    if age is None:
+        _equal(status, "unavailable")
+    else:
+        expected = (
+            "stale"
+            if age >= _LEDGER_STALE_SECONDS or evidence.get("state") == "unavailable"
+            else "observed"
+        )
+        _equal(status, expected)
+    return age is not None
+
+
+def _match_observations(provenance: Provenance, evidence: Evidence) -> None:
+    """Check claims with a corresponding observation in this D5 export."""
+    sources = provenance["sources"]
+    bound = provenance["deployment_id"] is not None
+    _equal(
+        provenance["captured_at_unix_seconds"], evidence.get("observed_at_unix_seconds")
+    )
+    ledger_status = evidence.get("ledger_status")
+    ledger_observed = _ledger_observed(evidence)
+    coverage = "partial" if provenance["profile"] == "stream" else "bounded_roster"
+    _equal(evidence.get("ledger_coverage"), coverage)
+    workers = evidence.get("workers")
+    if not isinstance(workers, list):
+        raise TypeError("Invalid D5 worker observations")
+    workers_observed = any(worker["incarnation"] is not None for worker in workers)
+    _match_runtime(
+        sources["ledger"],
+        ledger_status,
+        coverage,
+        observed=ledger_observed,
+        bound=bound,
+    )
+    _match_runtime(
+        sources["workers"],
+        ledger_status,
+        "bounded_sessions",
+        observed=workers_observed,
+        bound=bound,
+    )
+    if workers_observed:
+        _equal(ledger_observed, True)
+        _equal(
+            sources["workers"]["observed_at_unix_seconds"],
+            sources["ledger"]["observed_at_unix_seconds"],
+        )
+    broker_status = evidence.get("broker_status")
+    _equal(broker_status in ("observed", "stale", "unavailable"), True)
+    broker = evidence.get("broker")
+    if broker is not None and not isinstance(broker, dict):
+        raise TypeError("Invalid D5 broker observation")
+    broker_observed = broker is not None
+    _equal(broker_observed, broker_status != "unavailable")
+    if provenance["profile"] == "batch":
+        _equal((broker_observed, evidence.get("logical_backlog")), (False, None))
+    _match_runtime(
+        sources["broker"],
+        broker_status,
+        "transport_counters",
+        observed=broker_observed,
+        bound=bound,
+    )
+    _match_audit(sources["logical_backlog"], evidence.get("logical_backlog"))
+
+
+def _scope(provenance: Provenance) -> tuple[str | None, str, str]:
     return (
-        None if deployment is None else _scope_id(deployment),
-        profile,
-        _scope_id(data.get("observer_scope")),
+        provenance["deployment_id"],
+        provenance["profile"],
+        provenance["observer_scope"],
     )
 
 
 def _verify_scope(evidence: Evidence, reference: Path | None) -> None:
     if "provenance" not in evidence and reference is None:
         return
-    deployment, profile, observer = provenance_scope(evidence.get("provenance"))
+    provenance = _read_provenance(evidence.get("provenance"))
+    deployment, profile, observer = _scope(provenance)
     _equal((profile, observer), (evidence.get("mode"), evidence["clock_scope"]))
+    _match_observations(provenance, evidence)
     if reference is not None:
         with reference.open("rb") as stream:
             raw = stream.read(262145)
         if len(raw) > 262144:
             raise ValueError("Diagnostics reference exceeds its byte limit")
-        if deployment is None or provenance_scope(json.loads(raw)) != (
-            deployment,
-            profile,
-            observer,
-        ):
+        other = _read_provenance(json.loads(raw))
+        if deployment is None or _scope(other) != _scope(provenance):
             raise ValueError(
                 "Evidence scope does not match the supplied diagnostics reference"
             )

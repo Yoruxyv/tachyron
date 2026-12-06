@@ -100,3 +100,7 @@ optional provenance and recompute the D5 summary from its raw rows. Add
 with a separately acquired diagnostics response. This check establishes identity
 agreement for saved captures, with freshness reported at capture. It does not
 authenticate files on disk or promote saved captures to current observations.
+The verifier checks that source metadata agrees with the deployment binding
+and the corresponding D5 fields, including ledger freshness, worker sample
+presence, broker availability and the historical audit timestamp. This check
+also runs without a diagnostics reference.
