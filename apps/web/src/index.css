@@ -900,14 +900,11 @@ html:has(.quick-start[open]) {
   gap: 17px;
   align-items: stretch;
 }
-.history-card.compact,
-.quick-card.compact {
+.history-card.compact {
   min-height: 315px;
 }
 .quick-card.compact {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  align-self: start;
 }
 .panel-heading > svg {
   color: #a4acb6;
