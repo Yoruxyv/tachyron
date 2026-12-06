@@ -143,27 +143,36 @@ def _scope(
     return deployment, observer
 
 
+def _observe_lifetime(deadline: float, row: dict[str, object]) -> None:
+    container = str(row["container_id"])
+    boot, ticks, hostname = _docker(
+        deadline, "exec", container, "sh", "-c", _LIFETIME
+    ).split()
+    start = int(ticks)
+    if (
+        hostname == container[:12]
+        and re.fullmatch(r"[0-9a-f-]{36}", boot)
+        and start > 0
+    ):
+        row["lifetime"] = {"boot": boot, "start_ticks": start}
+
+
+def _observe_registration(deadline: float, role: str, row: dict[str, object]) -> None:
+    identity, incarnation = _docker(
+        deadline, "exec", str(row["container_id"]), "cat", "/scratch/.topology-worker"
+    ).split()
+    if identity == role and _CLOCK.fullmatch(incarnation):
+        row["worker_incarnation"] = incarnation
+
+
 def _observe_process(deadline: float, role: str, row: dict[str, object]) -> None:
     if row["state"] != "running":
         return
-    container = str(row["container_id"])
     try:
         if role in ("db1", "db2", "db3", "db4", "broker"):
-            boot, ticks, hostname = _docker(
-                deadline, "exec", container, "sh", "-c", _LIFETIME
-            ).split()
-            if (
-                hostname == container[:12]
-                and re.fullmatch(r"[0-9a-f-]{36}", boot)
-                and int(ticks) > 0
-            ):
-                row["lifetime"] = {"boot": boot, "start_ticks": int(ticks)}
+            _observe_lifetime(deadline, row)
         elif role in ("worker1", "worker2"):
-            identity, incarnation = _docker(
-                deadline, "exec", container, "cat", "/scratch/.topology-worker"
-            ).split()
-            if identity == role and _CLOCK.fullmatch(incarnation):
-                row["worker_incarnation"] = incarnation
+            _observe_registration(deadline, role, row)
     except (subprocess.CalledProcessError, ValueError):
         # The scoped Docker inspection is still usable without in-container evidence.
         return

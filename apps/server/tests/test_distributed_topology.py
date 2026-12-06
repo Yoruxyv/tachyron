@@ -8,6 +8,7 @@ from typing import cast
 
 import pytest
 
+from scripts import collect_distributed_topology as collector
 from tachyron.distributed import topology
 from tachyron.distributed.resources import Cgroup
 
@@ -166,3 +167,28 @@ def test_unreadable_collector_is_unavailable(
 
     monkeypatch.setattr(topology, "_read_snapshot", refuse)
     assert _view(tmp_path)["status"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    ("role", "stdout", "expected"),
+    [
+        (
+            "db1",
+            f"{_BOOT}\n12\n{_CONTAINER[:12]}\n",
+            {"lifetime": {"boot": _BOOT, "start_ticks": 12}},
+        ),
+        ("db1", f"{_BOOT}\n12\nwrong-host\n", {}),
+        ("worker1", f"worker1 {_WORKER}\n", {"worker_incarnation": _WORKER}),
+        ("worker1", f"worker2 {_WORKER}\n", {}),
+    ],
+)
+def test_collector_reads_only_evidence_for_its_container_role(
+    monkeypatch: pytest.MonkeyPatch, role: str, stdout: str, expected: dict[str, object]
+) -> None:
+    def docker(_deadline: float, *_args: str) -> str:
+        return stdout
+
+    monkeypatch.setattr(collector, "_docker", docker)
+    container = _container(_CONTAINER)
+    collector._observe_process(0, role, container)
+    assert container == {**_container(_CONTAINER), **expected}
