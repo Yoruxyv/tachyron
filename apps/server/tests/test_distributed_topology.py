@@ -2,6 +2,7 @@
 """Tests for snapshot binding and cross-container sample rejection."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -111,6 +112,9 @@ def test_scope_blocks_current_resource_and_worker_evidence(
     _write(tmp_path, {**_snapshot(), **update})
     view = _view(tmp_path)
     assert view["status"] == expected
+    assert view["evaluated_at"] == pytest.approx(101.0)
+    if expected == "conflicting":
+        assert view["snapshot_sha256"] is None
     assert view["resources"] == [{"node": "db1", "status": "lifetime unavailable"}]
     assert view["participation"] == [
         {"worker": "worker1", "matching_service": "unavailable", "successful_rows": 1}
@@ -125,6 +129,11 @@ def test_container_identity_gates_current_resources_and_worker_link(
     _write(tmp_path, payload)
     view = _view(tmp_path)
     assert view["status"] == "observed"
+    assert view["evaluated_at"] == pytest.approx(101.0)
+    assert (
+        view["snapshot_sha256"]
+        == sha256((tmp_path / "snapshot.json").read_bytes()).hexdigest()
+    )
     assert view["resources"] == [
         {"node": "db1", "status": "observed", "memory_bytes": 2048}
     ]

@@ -210,3 +210,47 @@ def test_consistent_provenance_and_legacy_exports_are_accepted(
         del evidence["provenance"]
     _run(evidence, tmp_path, monkeypatch)
     assert '"verified": true' in capsys.readouterr().out
+
+
+def test_cli_separates_d5_from_uncorroborated_topology(
+    evidence: dict[str, object],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workers = cast("list[dict[str, object]]", evidence["workers"])
+    workers[0]["identity"] = "worker1"
+    evidence["topology"] = {
+        "version": 1,
+        "source": "docker_inspect",
+        "status": "observed",
+        "deployment_id": "b" * 32,
+        "observer_scope": evidence["clock_scope"],
+        "project": "fixture",
+        "captured_at": 99.0,
+        "evaluated_at": 100.0,
+        "services": [
+            {"role": role, "container": None, "status": "missing"}
+            for role in (
+                "worker1",
+                "worker2",
+                "dashboard",
+                "consumer",
+                "broker",
+                "stream-init",
+            )
+        ],
+        "participation": [
+            {
+                "worker": "worker1",
+                "successful_rows": 0,
+                "matching_service": "unavailable",
+            }
+        ],
+        "resources": [],
+    }
+    _run(evidence, tmp_path, monkeypatch)
+    output = capsys.readouterr().out
+    assert '"d5_measurements_verified": true' in output
+    assert '"operator_snapshot": "reference_required"' in output
+    assert '"verified":' not in output

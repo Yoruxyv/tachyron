@@ -11,6 +11,11 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 from uuid import UUID
 
+if __package__:
+    from .verify_topology_evidence import verify_topology
+else:
+    from verify_topology_evidence import verify_topology
+
 _LEDGER_STALE_SECONDS = 12
 _SOURCE_IDENTITIES = {
     "configuration": ("configuration", "operator_preview_config"),
@@ -492,6 +497,11 @@ def main() -> None:
     parser.add_argument(
         "--reference", type=Path, help="compare identity with saved diagnostics"
     )
+    parser.add_argument(
+        "--topology-snapshot",
+        type=Path,
+        help="compare topology with the retained operator snapshot",
+    )
     args = parser.parse_args()
     try:
         with args.evidence.open(encoding="utf-8-sig") as evidence:
@@ -501,6 +511,10 @@ def main() -> None:
         raw = cast("Evidence", parsed)
         _verify_scope(raw, args.reference)
         result = recompute(raw)
+        topology = verify_topology(raw, args.topology_snapshot)
+        if topology is not None:
+            result["d5_measurements_verified"] = result.pop("verified")
+            result["topology_verification"] = topology
     except (KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     sys.stdout.write(json.dumps(result, indent=2) + "\n")

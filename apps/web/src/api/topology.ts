@@ -39,15 +39,18 @@ function container(value: unknown) {
 }
 
 /** Decode the bounded operator observation accompanying a distributed summary. */
-export function parseTopology(value: unknown) {
+export function parseTopology(value: unknown, observer: string) {
   const raw = object(value);
   if (raw.version !== 1) throw invalid();
+  const sameObserver = string(raw.observer_scope) === observer;
+  const snapshotStatus = sameObserver ? status(raw.status) : 'conflicting';
+  const visible = snapshotStatus === 'observed' || snapshotStatus === 'stale';
   const services = array(raw.services, (value) => {
     const service = object(value);
     return {
       role: string(service.role),
-      status: status(service.status),
-      container: nullable(service.container, container),
+      status: visible ? status(service.status) : snapshotStatus,
+      container: visible ? nullable(service.container, container) : null,
     };
   });
   const participation = array(raw.participation, (value) => {
@@ -57,16 +60,16 @@ export function parseTopology(value: unknown) {
       throw invalid();
     return {
       worker: string(worker.worker),
-      match,
+      match: snapshotStatus === 'observed' ? match : 'unavailable',
       successes: integer(worker.successful_rows),
     };
   });
   if (services.length > 16 || participation.length > 8) throw invalid();
   return {
     project: string(raw.project),
-    status: status(raw.status),
-    capturedAt: nullable(raw.captured_at, number),
+    status: snapshotStatus,
+    capturedAt: visible ? nullable(raw.captured_at, number) : null,
     services,
-    participation,
+    participation: sameObserver ? participation : [],
   };
 }

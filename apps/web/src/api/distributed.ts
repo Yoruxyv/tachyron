@@ -89,6 +89,20 @@ function node(value: unknown) {
   };
 }
 
+function topology(value: unknown, observer: string) {
+  const snapshot = parseTopology(value, observer);
+  const resources = array(object(value).resources, (value) => {
+    const raw = object(value);
+    const status =
+      snapshot.status === 'observed' ? raw.status : 'lifetime unavailable';
+    if (status === 'observed') return node(raw);
+    if (status === 'stale')
+      return node({ ...raw, cpu_core_percent: null, memory_bytes: null });
+    return node({ node: raw.node, status });
+  });
+  return { ...snapshot, resources };
+}
+
 function distribution(value: unknown) {
   const raw = object(value);
   return {
@@ -122,6 +136,7 @@ export function parseDistributed(value: unknown) {
   const samples = array(raw.samples, sample);
   const rows = array(raw.rows, row);
   const enrolled = array(raw.enrolled, string);
+  const scope = string(raw.clock_scope);
   if (
     workers.length > 8 ||
     enrolled.length > 8 ||
@@ -135,7 +150,7 @@ export function parseDistributed(value: unknown) {
     samples,
     rows,
     enrolled,
-    scope: string(raw.clock_scope),
+    scope,
     state: string(raw.state),
     ledgerStatus: string(raw.ledger_status),
     coverage: string(raw.ledger_coverage),
@@ -155,10 +170,7 @@ export function parseDistributed(value: unknown) {
     brokerStatus: string(raw.broker_status),
     inputs: array(raw.stream_inputs, string),
     nodes: array(raw.node_resources ?? [], node),
-    topology: nullable(raw.topology ?? null, (value) => ({
-      ...parseTopology(value),
-      resources: array(object(value).resources, node),
-    })),
+    topology: nullable(raw.topology ?? null, (value) => topology(value, scope)),
     latencies: Object.entries(object(raw.latencies ?? {})).map(
       ([kind, value]) => ({
         kind,

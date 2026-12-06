@@ -69,3 +69,30 @@ ledger rows in the same summary. For a storage or broker reading, check the
 captured lifetime against the current raw cgroup record in the D5 export. The
 snapshot is an operator observation over a bounded window. Record a fresh
 capture after an independently performed restart or recreation.
+
+## Recomputing an evidence export
+
+Save the dashboard's distributed evidence export and an exact copy of the
+operator's `snapshot.json` before taking another capture. Keep both in private
+evidence storage. The export records the SHA-256 of the bounded snapshot bytes
+and the wall time at which the API evaluated freshness. If the verifier reports a
+digest mismatch, retrieve the matching capture or collect and export again.
+
+```text
+python scripts/recompute_distributed.py export.json --topology-snapshot snapshot.json
+```
+
+For topology-enabled exports, `d5_measurements_verified` reports the D5
+recomputation. `topology_verification` reports the checks separately. It compares
+scope and successful task counts with the same export and checks freshness at
+evaluation time when recorded. `operator_snapshot: consistent` means the supplied
+capture agrees with the projected service rows, worker session links and resource
+lifetime attribution. Without a matching capture, visible topology shows
+`reference_required`. Unavailable or conflicting data remains `withheld`. Older
+topology exports may lack the evaluation time or digest. Older D6 and D6.1-A
+exports without topology keep their original verification output.
+
+The digest identifies the exact bytes used by the API. Docker claims still rely
+on the retained operator capture. To establish them independently of that
+capture, retain separate Docker observations. Keep the previous capture as well
+when independently verifying restart or replacement labels.

@@ -2,6 +2,7 @@
 """Project operator-captured container observations onto the current preview."""
 
 from collections import Counter
+from hashlib import sha256
 from pathlib import Path
 from time import time
 from typing import TYPE_CHECKING, Annotated, Literal, cast
@@ -75,13 +76,12 @@ class DockerSnapshot(BaseModel):
         return self
 
 
-def _read_snapshot(root: Path) -> DockerSnapshot | None:
+def _read_snapshot(root: Path) -> tuple[DockerSnapshot | None, str | None]:
     try:
-        return DockerSnapshot.model_validate_json(
-            read_input(root, "snapshot.json", _LIMIT)
-        )
+        raw = read_input(root, "snapshot.json", _LIMIT)
     except FileNotFoundError:
-        return None
+        return None, None
+    return DockerSnapshot.model_validate_json(raw), sha256(raw).hexdigest()
 
 
 def _snapshot_status(
@@ -90,6 +90,7 @@ def _snapshot_status(
     profile: str,
     deployment: str | None,
     observer: str,
+    evaluated_at: float,
 ) -> _TopologyStatus:
     if data is None or deployment is None:
         return "unavailable"
@@ -100,7 +101,7 @@ def _snapshot_status(
         observer,
     ):
         return "conflicting"
-    age = time() - data.captured_at
+    age = evaluated_at - data.captured_at
     if age < -2:
         return "conflicting"
     return "observed" if age < _FRESH_SECONDS else "stale"
@@ -197,13 +198,18 @@ def topology_view(
         )
     )
     try:
-        snapshot = _read_snapshot(root)
+        snapshot, digest = _read_snapshot(root)
     except OSError:
-        snapshot, status = None, "unavailable"
+        snapshot, digest, status = None, None, "unavailable"
+        evaluated_at = time()
     except (ProcessingError, ValidationError):
-        snapshot, status = None, "conflicting"
+        snapshot, digest, status = None, None, "conflicting"
+        evaluated_at = time()
     else:
-        status = _snapshot_status(snapshot, project, profile, deployment, observer)
+        evaluated_at = time()
+        status = _snapshot_status(
+            snapshot, project, profile, deployment, observer, evaluated_at
+        )
     visible = snapshot if status in ("observed", "stale") else None
     services = {} if visible is None else visible.services
     workers = cast("tuple[WorkerObservation, ...]", sample["workers"])
@@ -216,7 +222,9 @@ def topology_view(
         "observer_scope": observer,
         "project": project,
         "status": status,
+        "evaluated_at": evaluated_at,
         "captured_at": None if visible is None else visible.captured_at,
+        "snapshot_sha256": None if visible is None else digest,
         "services": [
             {"role": role, **_visible_service(services.get(role, []), status)}
             for role in roles
