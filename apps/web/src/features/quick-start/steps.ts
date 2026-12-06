@@ -77,7 +77,7 @@ export const steps: readonly {
     targets: ['compare', 'compare-empty'],
     title: 'Compare measured results',
     notes: [
-      'Find the lowest measured mean execution time among completed configurations for the same workload. Compare speedup, CPU, and sampled memory before choosing a worker count.',
+      'Check the saved dataset, operation, and recorded host before comparing worker counts. Read mean execution time alongside speedup, CPU, and sampled memory.',
       'Check decoded-output coverage and parity where available. A fast result alone gives no evidence that the outputs agree.',
     ],
   },
@@ -86,7 +86,7 @@ export const steps: readonly {
     targets: ['history'],
     title: 'Find a previous experiment',
     notes: [
-      'Search the current page by dataset name or run ID, or filter by status. Select a run to inspect the saved configuration, metrics, and raw evidence.',
+      'Search the current page by dataset name or run ID, or filter by status. Select a run, then use Compare this run to open its exact comparison. Full run identity and raw evidence remain available in the inspector.',
     ],
   },
   {

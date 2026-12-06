@@ -1,0 +1,120 @@
+.standalone-workspace .standalone-context {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--shell-radius);
+  background: var(--shell-surface);
+}
+
+.standalone-workspace .displayed-comparison {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+}
+
+.standalone-context h2,
+.standalone-workspace .results-toolbar h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.standalone-context p,
+.standalone-workspace .comparison-host {
+  margin: 4px 0 0;
+  color: var(--secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.standalone-context-action,
+.standalone-record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.standalone-workspace .standalone-evidence-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--shell-selection-mark);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.standalone-workspace .standalone-disclosure {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.standalone-workspace .standalone-disclosure > p {
+  margin: 6px 0;
+}
+
+.standalone-workspace .experiment-plan {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--shell-radius);
+  background: var(--shell-surface);
+}
+
+.standalone-workspace .experiment-plan h3 {
+  font-size: 14px;
+}
+
+.standalone-workspace .monitor-heading {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.standalone-workspace .monitor-coverage {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border);
+}
+
+.standalone-workspace .output-verification {
+  border-inline-start: 2px solid var(--shell-selection-mark);
+}
+
+.standalone-workspace .endpoint-diagnostics thead {
+  background: var(--shell-surface);
+}
+
+.standalone-workspace .endpoint-diagnostics td:last-child {
+  overflow-wrap: anywhere;
+}
+
+.standalone-workspace .dataset-import [aria-live='polite'] {
+  padding-block: 8px;
+  border-block: 1px solid var(--border);
+}
+
+.quick-start-card .quick-start-body {
+  line-height: 1.55;
+}
+
+@media (max-width: 540px) {
+  .standalone-workspace .standalone-context {
+    padding: 11px 12px;
+  }
+
+  .standalone-workspace .results-toolbar {
+    row-gap: 10px;
+  }
+
+  .standalone-workspace .standalone-evidence-link {
+    min-height: 44px;
+  }
+
+  .standalone-workspace .endpoint-diagnostics :is(th, td) {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}

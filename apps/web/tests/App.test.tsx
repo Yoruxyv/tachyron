@@ -480,11 +480,20 @@ describe('dashboard behavior', () => {
       name: /Camera sample/,
     });
     expect(within(row).getByText('Camera sample')).toHaveAttribute('title', id);
-    for (const identifier of await screen.findAllByText(id, {
-      selector: 'code',
-    })) {
-      expect(identifier).toBeVisible();
-    }
+    const inspectorId = await within(
+      screen.getByRole('region', { name: 'Selected run' }),
+    ).findByText(id, { selector: 'code' });
+    expect(inspectorId).toBeVisible();
+    const provenance = screen.getByText(
+      'Recorded environment and evidence IDs',
+    );
+    const provenanceId = screen
+      .getAllByText(id, { selector: 'code' })
+      .find((identifier) => identifier.closest('details'));
+    expect(provenanceId).toBeDefined();
+    expect(provenanceId).not.toBeVisible();
+    await user.click(provenance);
+    expect(provenanceId).toBeVisible();
     const search = screen.getByRole('searchbox', { name: 'Search runs' });
     expect(search).toHaveAttribute(
       'placeholder',

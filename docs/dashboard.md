@@ -128,19 +128,24 @@ and delivery observations have distinct sources from saved benchmarks.
 
 ## Read a comparison
 
-**Overview** shows selected measured KPIs and the elapsed-time and CPU charts.
-**Compare** displays six metrics and a table for the configurations measured in
-one saved benchmark.
+**Overview** identifies the saved run behind its KPIs and charts. Use
+**Inspect comparison** to open that exact run.
+**Compare** shows six metric charts followed by the measured table and, when
+available, output verification for one saved benchmark. Choose a different saved
+comparison at any time, including after following a link to a particular run.
+Expand **Recorded environment and evidence IDs** to inspect provenance.
 **History** shows terminal benchmarks, paginated at 20 per page. Search and status
 filters apply to the current page. Search by dataset name or by short or full
 run ID. Saved runs use the registered display name when available, or a label
-derived from the saved identifier. Select a run to see the full identifier. Use the
-raw evidence link for the authoritative run records and provenance.
+derived from the saved identifier. Use **Compare this run** for a shareable
+comparison and expand **Full run identity** for the complete ID. The raw evidence
+link opens the authoritative run record.
 
 **View all worker results** opens a saved comparison at
 `#compare/workers?experiment=<saved-job-id>`. The page shows all configurations
-with measured rounds, one selectable chart, a measured table, and the source
-record. The elapsed-time summary chart pins the measured baseline and the selected
+with measured rounds, one selectable chart, and a measured table. Expand
+**Saved run identity and environment** for the underlying identifiers and host
+details. The elapsed-time summary chart pins the measured baseline and the selected
 count, then fills up to four slots by unrounded elapsed mean. Equal
 means are disclosed. The inspection selector changes the displayed evidence.
 It leaves the execution schedule intact.

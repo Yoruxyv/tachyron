@@ -90,10 +90,10 @@ export default function EndpointDiagnostics({
                 <th scope="row">
                   {endpoint.name} <code>{endpoint.path}</code>
                 </th>
-                <td>{result?.status ?? '—'}</td>
+                <td>{result?.status ?? 'Unavailable'}</td>
                 <td>
                   {result?.headersMs == null
-                    ? '—'
+                    ? 'Unavailable'
                     : `${result.headersMs.toFixed(1)} ms`}
                 </td>
                 <td>

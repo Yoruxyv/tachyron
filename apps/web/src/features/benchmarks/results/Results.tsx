@@ -169,15 +169,20 @@ export default function Results({
         is sampled and may miss short-lived peaks. Spawn startup and teardown
         are included in elapsed time.
       </p>
-      <p className="fine-print">
-        {environment?.cpu_model ?? 'CPU model unavailable'} ·{' '}
-        {environment?.logical_cpus ?? 'Unknown'} logical CPUs ·{' '}
-        {environment?.os_name} · Python {environment?.python_version}
-      </p>
-      <p className="fine-print evidence-identifiers">
-        Dataset ID <code>{detail.job.request.dataset_id}</code> · Context{' '}
-        <code>{detail.result?.context_id}</code>
-      </p>
+      <details className="standalone-disclosure evidence-identifiers">
+        <summary className="disclosure-summary">
+          Recorded environment and evidence IDs
+        </summary>
+        <p className="fine-print">
+          {environment
+            ? `${environment.cpu_model ?? 'CPU model unavailable'} · ${environment.logical_cpus ?? 'Unknown'} logical CPUs · ${environment.os_name} · Python ${environment.python_version}`
+            : 'Recorded environment unavailable'}
+        </p>
+        <p className="fine-print">
+          Dataset ID <code>{detail.job.request.dataset_id}</code> · Context{' '}
+          <code>{detail.result?.context_id}</code>
+        </p>
+      </details>
     </section>
   ) : null;
   return (
@@ -185,16 +190,21 @@ export default function Results({
       {!overview && (
         <div className="results-toolbar">
           <div>
-            <p className="eyebrow">
+            <h2>
               {detail
                 ? `${datasetName ?? datasetLabel(detail.job.request.dataset_id)} · ${detail.job.input_count} images`
                 : 'Measured scaling'}
-            </p>
+            </h2>
             <p className="fine-print">
               {detail
                 ? `${operation} · Accepted ${timestamp(detail.job.created_at)} · ${detail.job.request.width} × ${detail.job.request.height} px`
                 : 'Choose a saved experiment or run your first benchmark.'}
             </p>
+            {environment?.cpu_model && (
+              <p className="comparison-host">
+                Recorded on {environment.cpu_model}
+              </p>
+            )}
           </div>
           <WorkerSelector
             value={selected}
@@ -209,8 +219,6 @@ export default function Results({
           unsuitable for performance comparisons.
         </p>
       )}
-      {!overview && measurementTable}
-      {!overview && detail && <OutputVerification detail={detail} />}
       {valid ? (
         <ChartBoundary>
           <Suspense fallback={<output>Loading charts…</output>}>
@@ -246,6 +254,8 @@ export default function Results({
           ))}
         </div>
       )}
+      {!overview && measurementTable}
+      {!overview && detail && <OutputVerification detail={detail} />}
       {valid && overview && (
         <details className="results-details">
           <summary className="disclosure-summary">

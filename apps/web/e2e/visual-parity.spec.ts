@@ -6,6 +6,10 @@ test('keeps dropdowns compact, anchored, accessible and above cards at every lay
   page,
 }, testInfo) => {
   let populated = false;
+  const secondJob = {
+    ...detail.job,
+    id: '00000000-0000-4000-8000-000000000002',
+  };
   await page.route('**/health', (route) =>
     route.fulfill({ json: { status: 'ok' } }),
   );
@@ -20,10 +24,18 @@ test('keeps dropdowns compact, anchored, accessible and above cards at every lay
     else if (path === '/api/benchmarks')
       await route.fulfill({
         json: populated
-          ? [{ job: detail.job, summaries: detail.result?.summaries }]
+          ? [detail.job, secondJob].map((job) => ({
+              job,
+              summaries: detail.result?.summaries,
+            }))
           : [],
       });
-    else await route.fulfill({ json: detail });
+    else
+      await route.fulfill({
+        json: path.endsWith(secondJob.id)
+          ? { ...detail, job: secondJob }
+          : detail,
+      });
   });
   await page.goto('/#compare');
   const header = page.getByRole('combobox', {
@@ -126,6 +138,26 @@ test('keeps dropdowns compact, anchored, accessible and above cards at every lay
       name: 'Select processing operation',
     }),
   ).toHaveCount(0);
+  await page.goto(`/#compare?experiment=${detail.job.id}`);
+  const rawEvidence = page.getByRole('link', { name: /Open raw API evidence/ });
+  await expect(rawEvidence).toHaveAttribute(
+    'href',
+    `/api/benchmarks/${detail.job.id}`,
+  );
+  await saved.focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(`/#compare?experiment=${secondJob.id}`);
+  await expect(rawEvidence).toHaveAttribute(
+    'href',
+    `/api/benchmarks/${secondJob.id}`,
+  );
+  await page.goBack();
+  await expect(rawEvidence).toHaveAttribute(
+    'href',
+    `/api/benchmarks/${detail.job.id}`,
+  );
   await testInfo.attach('dropdown-layout', {
     body: JSON.stringify(boxes, null, 2),
     contentType: 'application/json',
@@ -188,6 +220,7 @@ test('keeps reference geometry, truthful CPU scaling, shared controls and narrow
     if (!pane) throw new Error('Missing workspace scroll pane');
     return {
       gutter: pane.offsetWidth - pane.clientWidth,
+      context: rect('.standalone-context'),
       kpi: rect('.kpi'),
       chart: rect('.chart-card'),
       history: rect('.history-card'),
@@ -198,16 +231,18 @@ test('keeps reference geometry, truthful CPU scaling, shared controls and narrow
     };
   });
   expect(dimensions.root).toBe('14px');
+  expect(dimensions.context.x).toBe(264);
+  expect(dimensions.context.y).toBe(116);
   expect(dimensions.kpi).toEqual({
     x: 264,
-    y: 116,
+    y: dimensions.context.y + dimensions.context.height + 17,
     width: 274.75 - dimensions.gutter / 4,
     height: 146,
   });
   expect(dimensions.chart.x).toBe(264);
-  expect(dimensions.chart.y).toBe(279);
+  expect(dimensions.chart.y - dimensions.kpi.y).toBe(163);
   expect(dimensions.chart.height).toBeCloseTo(356.25, 0);
-  expect(dimensions.history.y).toBeCloseTo(652.25, 0);
+  expect(dimensions.history.y - dimensions.chart.y).toBeCloseTo(373.25, 0);
   expect(dimensions.quick.height).toBe(dimensions.history.height);
   expect(
     dimensions.quickForm.y -

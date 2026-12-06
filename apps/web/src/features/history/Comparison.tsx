@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react';
 
 import Select from '@/components/Select';
+import { comparisonHref } from '@/components/useNavigation';
 
 import Results from '@/features/benchmarks/results/Results';
 import HistoryInspector from './HistoryInspector';
@@ -14,6 +15,7 @@ interface Props {
   readonly select: (workers: number) => void;
   readonly children: ReactNode;
   readonly historyView?: boolean;
+  readonly pinned?: boolean;
 }
 
 /**
@@ -26,6 +28,7 @@ interface Props {
  * @param props.select - Callback that selects a retained record or configuration for inspection.
  * @param props.children - Content to render inside this view or boundary.
  * @param props.historyView - Whether the active navigation destination is History.
+ * @param props.pinned - Whether the comparison selection is owned by the URL.
  * @returns The rendered view for the current inputs.
  */
 export default function Comparison({
@@ -35,15 +38,22 @@ export default function Comparison({
   select,
   children,
   historyView = false,
+  pinned = false,
 }: Props) {
   const comparisonSelect = useId();
   const datasetName = history.detail
     ? nameDataset(history.detail.job.request.dataset_id)
     : undefined;
+  const saved = history.items.map(({ job }) => job);
+  if (history.detail && !saved.some((job) => job.id === history.detail?.job.id))
+    saved.unshift(history.detail.job);
   return (
     <>
       {!historyView && (
-        <div className="history-toolbar" data-tour-target="compare-empty">
+        <div
+          className="history-toolbar standalone-context"
+          data-tour-target="compare-empty"
+        >
           <div className="form-field">
             <label htmlFor={comparisonSelect}>Saved comparison</label>
             <Select
@@ -51,9 +61,12 @@ export default function Comparison({
               label="Saved comparison"
               value={history.selectedId}
               placeholder="Choose an experiment"
-              disabled={history.items.length === 0}
-              onChange={history.select}
-              options={history.items.map(({ job }) => ({
+              disabled={saved.length === 0}
+              onChange={(id) => {
+                if (pinned) window.location.hash = comparisonHref(id);
+                else history.select(id);
+              }}
+              options={saved.map((job) => ({
                 value: job.id,
                 label:
                   nameDataset(job.request.dataset_id) +

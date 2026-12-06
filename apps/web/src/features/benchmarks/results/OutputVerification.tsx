@@ -32,6 +32,7 @@ export default function OutputVerification({
     .slice(1)
     .reduce((count, record) => count + (record.parity?.verified ?? 0), 0);
   const planned = (job.total_batches - 1) * job.input_count;
+  const comparisonObserved = records.slice(1).some((record) => record.parity);
   const issues = records.reduce(
     (count, record) => count + (record.parity?.issues.length ?? 0),
     0,
@@ -48,8 +49,10 @@ export default function OutputVerification({
         {reference
           ? `${reference.verified} / ${job.input_count} outputs checked`
           : 'unavailable'}
-        . {matched.toLocaleString('en-US')} / {planned.toLocaleString('en-US')}{' '}
-        planned comparisons matched.
+        .{' '}
+        {comparisonObserved
+          ? `${matched.toLocaleString('en-US')} / ${planned.toLocaleString('en-US')} planned comparisons matched.`
+          : 'Comparison coverage unavailable.'}
       </p>
       <p className="fine-print">
         Checks include completed warm-ups and measured batches and run outside

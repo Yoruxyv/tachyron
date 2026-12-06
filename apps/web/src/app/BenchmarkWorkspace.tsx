@@ -13,6 +13,7 @@ import History from '@/features/history/History';
 import JobForm from '@/features/benchmarks/experiments/JobForm';
 import JobProgress from '@/features/benchmarks/experiments/JobProgress';
 import Results, { Kpis } from '@/features/benchmarks/results/Results';
+import ComparisonContext from '@/features/benchmarks/results/ComparisonContext';
 import type { useHistory } from '@/features/history/hooks/useHistory';
 import type { useJob } from '@/features/benchmarks/hooks/useJob';
 import type { useApiHealth } from '@/features/diagnostics/hooks/useApiHealth';
@@ -180,6 +181,12 @@ export default function BenchmarkWorkspace({
     if (destination === 'overview')
       return (
         <>
+          {history.detail && (
+            <ComparisonContext
+              detail={history.detail}
+              datasetName={nameDataset(history.detail.job.request.dataset_id)}
+            />
+          )}
           <Kpis detail={history.detail} selected={selected} />
           <Results
             detail={history.detail}
@@ -268,6 +275,7 @@ export default function BenchmarkWorkspace({
         selected={selected}
         select={select}
         historyView={destination === 'history'}
+        pinned={destination === view && Boolean(comparisonId)}
       >
         {destination === 'history' && records(destination)}
       </Comparison>

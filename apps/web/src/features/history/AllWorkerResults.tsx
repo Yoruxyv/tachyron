@@ -67,44 +67,49 @@ function EvidenceHeader({
         </div>
         <span className="badge">{source}</span>
       </div>
-      <dl className="worker-evidence">
-        <div>
-          <dt>Dataset ID</dt>
-          <dd className="mono">{job.request.dataset_id}</dd>
-        </div>
-        <div>
-          <dt>Saved job</dt>
-          <dd className="mono">{job.id}</dd>
-        </div>
-        {result?.experiment.experiment_id && (
+      <details className="standalone-disclosure evidence-identifiers">
+        <summary className="disclosure-summary">
+          Saved run identity and environment
+        </summary>
+        <dl className="worker-evidence">
           <div>
-            <dt>Experiment</dt>
-            <dd className="mono">{result.experiment.experiment_id}</dd>
+            <dt>Dataset ID</dt>
+            <dd className="mono">{job.request.dataset_id}</dd>
           </div>
-        )}
-        <div>
-          <dt>Outcome</dt>
-          <dd>
-            {job.state} · Accepted {timestamp(job.created_at)}
-          </dd>
-        </div>
-        {environment && (
           <div>
-            <dt>Recorded environment</dt>
+            <dt>Saved job</dt>
+            <dd className="mono">{job.id}</dd>
+          </div>
+          {result?.experiment.experiment_id && (
+            <div>
+              <dt>Experiment</dt>
+              <dd className="mono">{result.experiment.experiment_id}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Outcome</dt>
             <dd>
-              {environment.cpu_model ?? 'CPU model unavailable'} ·{' '}
-              {environment.logical_cpus ?? 'Unknown'} logical CPUs ·{' '}
-              {environment.os_name} · Python {environment.python_version}
+              {job.state} · Accepted {timestamp(job.created_at)}
             </dd>
           </div>
-        )}
-        {result && (
-          <div>
-            <dt>Context</dt>
-            <dd className="mono">{result.context_id}</dd>
-          </div>
-        )}
-      </dl>
+          {environment && (
+            <div>
+              <dt>Recorded environment</dt>
+              <dd>
+                {environment.cpu_model ?? 'CPU model unavailable'} ·{' '}
+                {environment.logical_cpus ?? 'Unknown'} logical CPUs ·{' '}
+                {environment.os_name} · Python {environment.python_version}
+              </dd>
+            </div>
+          )}
+          {result && (
+            <div>
+              <dt>Context</dt>
+              <dd className="mono">{result.context_id}</dd>
+            </div>
+          )}
+        </dl>
+      </details>
       <a
         className="worker-results-link"
         href={`/api/benchmarks/${encodeURIComponent(job.id)}`}
@@ -292,7 +297,6 @@ export default function AllWorkerResults({
             detail={detail}
             datasetName={nameDataset(detail.job.request.dataset_id)}
           />
-          <OutputVerification detail={detail} />
           {detail.job.request.tiny && (
             <p className="notice">
               Quick test. Use these results to check functionality. Timings are
@@ -315,6 +319,7 @@ export default function AllWorkerResults({
           ) : (
             <p className="notice">Saved benchmark evidence is unavailable.</p>
           )}
+          <OutputVerification detail={detail} />
         </>
       )}
     </div>

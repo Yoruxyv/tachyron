@@ -8,6 +8,7 @@ import { workspaceScrollPane } from '@/components/workspaceScroll';
 import DatasetFolderPicker from '@/features/datasets/components/DatasetFolderPicker';
 import DatasetImport from '@/features/datasets/components/DatasetImport';
 import ApiNotifications from '@/features/diagnostics/ApiNotifications';
+import './standalone.css';
 
 /** Keep guidance specific to benchmarks and offer a return action on long views. */
 function WorkspaceFooter({
@@ -74,7 +75,7 @@ export default function StandaloneWorkspace({
   } = workspace;
 
   return (
-    <div className="stack">
+    <div className="stack standalone-workspace">
       <ApiNotifications
         health={health}
         catalog={catalog}

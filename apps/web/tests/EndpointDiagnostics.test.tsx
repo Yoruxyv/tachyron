@@ -34,7 +34,9 @@ it('distinguishes verified liveness, an HTTP rejection, and an endpoint with no 
   expect(registry).toHaveTextContent('Request rejected');
   const snapshots = screen.getByRole('row', { name: /Operational snapshots/ });
   expect(snapshots).toHaveTextContent('No HTTP response');
-  expect(within(snapshots).getAllByRole('cell', { name: '—' })).toHaveLength(2);
+  expect(
+    within(snapshots).getAllByRole('cell', { name: 'Unavailable' }),
+  ).toHaveLength(2);
   expect(screen.queryByText(/Private (error|network)/)).not.toBeInTheDocument();
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
     '/health',

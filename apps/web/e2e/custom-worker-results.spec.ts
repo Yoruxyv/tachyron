@@ -96,6 +96,11 @@ test('runs a custom comparison and opens its saved worker evidence', async ({
   await expect(
     page.getByText('Mean of 1 measured run', { exact: true }),
   ).toBeVisible();
+  const displayed = page.getByRole('region', { name: 'Displayed comparison' });
+  await expect(displayed).toContainText(`${job.input_count} images`);
+  await expect(
+    displayed.getByRole('link', { name: 'Inspect comparison' }),
+  ).toHaveAttribute('href', `#compare?experiment=${id}`);
   if (wide) {
     await expect(
       page.getByText('Showing 4 of 5 measured configurations.'),
@@ -151,6 +156,12 @@ test('runs a custom comparison and opens its saved worker evidence', async ({
   await expect(table.getByRole('rowheader')).toHaveText(
     workerCounts.map((count) => `${count}W`),
   );
+  const identity = page.getByText('Saved run identity and environment', {
+    exact: true,
+  });
+  await expect(page.getByText(id, { exact: true })).toBeHidden();
+  await identity.press('Enter');
+  await expect(page.getByText(id, { exact: true })).toBeVisible();
 
   for (const width of [320, 375, 390, 768, 1280, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -165,6 +176,10 @@ test('runs a custom comparison and opens its saved worker evidence', async ({
     path: testInfo.outputPath('real-all-worker-results-mobile.png'),
     fullPage: true,
   });
+  await page.goto('/#history');
+  await expect(
+    page.getByRole('link', { name: 'Compare this run' }),
+  ).toHaveAttribute('href', `#compare?experiment=${id}`);
 
   await page.goto(
     '/#compare/workers?experiment=00000000-0000-4000-8000-000000000099',

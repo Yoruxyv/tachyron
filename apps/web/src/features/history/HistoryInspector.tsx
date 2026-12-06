@@ -1,4 +1,7 @@
+import { useId } from 'react';
+
 import { operationLabels, type HistoryDetail } from '@/api/contracts';
+import { comparisonHref } from '@/components/useNavigation';
 
 import {
   inspectedCount,
@@ -33,11 +36,12 @@ export default function HistoryInspector({
           (item) => item.workers === selected && item.complete,
         )
       : undefined;
+  const heading = useId();
   return (
-    <section className="card history-inspector">
+    <section className="card history-inspector" aria-labelledby={heading}>
       <div className="panel-heading">
         <div>
-          <h2>Selected run</h2>
+          <h2 id={heading}>Selected run</h2>
           <p>Persisted evidence for one comparison</p>
         </div>
         {detail && (
@@ -90,13 +94,27 @@ export default function HistoryInspector({
               Quick test · timings unsuitable for performance comparisons.
             </p>
           )}
-          <a
-            href={`/api/benchmarks/${encodeURIComponent(detail.job.id)}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open raw API evidence JSON ↗
-          </a>
+          <div className="standalone-record-actions">
+            <a
+              className="standalone-evidence-link"
+              href={comparisonHref(detail.job.id)}
+            >
+              Compare this run
+            </a>
+            <a
+              href={`/api/benchmarks/${encodeURIComponent(detail.job.id)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open raw API evidence JSON ↗
+            </a>
+          </div>
+          <details className="standalone-disclosure evidence-identifiers">
+            <summary className="disclosure-summary">Full run identity</summary>
+            <p>
+              <code>{detail.job.id}</code>
+            </p>
+          </details>
         </>
       ) : (
         <p className="empty">
