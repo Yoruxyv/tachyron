@@ -189,6 +189,8 @@ test('keeps reference geometry, truthful CPU scaling, shared controls and narrow
       chart: rect('.chart-card'),
       history: rect('.history-card'),
       quick: rect('.quick-card'),
+      quickHeading: rect('.quick-card > .panel-heading'),
+      quickForm: rect('.quick-card > form'),
       root: getComputedStyle(document.documentElement).fontSize,
     };
   });
@@ -204,6 +206,11 @@ test('keeps reference geometry, truthful CPU scaling, shared controls and narrow
   expect(dimensions.chart.height).toBeCloseTo(356.25, 0);
   expect(dimensions.history.y).toBeCloseTo(652.25, 0);
   expect(dimensions.quick.height).toBe(dimensions.history.height);
+  expect(
+    dimensions.quickForm.y -
+      dimensions.quickHeading.y -
+      dimensions.quickHeading.height,
+  ).toBeCloseTo(20, 1);
   await expect(page.locator('.recent-table th')).toHaveText([
     'Run',
     'Operation',

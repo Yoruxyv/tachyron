@@ -903,9 +903,6 @@ html:has(.quick-start[open]) {
 .history-card.compact {
   min-height: 315px;
 }
-.quick-card.compact {
-  align-self: start;
-}
 .panel-heading > svg {
   color: #a4acb6;
 }
