@@ -12,6 +12,13 @@
     --border: #30363d;
     --secondary: #a2a7b0;
     --mono: 'IBM Plex Mono', Consolas, monospace;
+    --shell-surface: #101216;
+    --shell-header: #0f1115;
+    --shell-divider: #262b32;
+    --shell-selected: #292d34;
+    --shell-selection-mark: #a7bdf5;
+    --shell-sidebar-width: 238px;
+    --shell-radius: 9px;
     scrollbar-color: #414850 #15181d;
     scrollbar-width: thin;
   }
@@ -127,19 +134,32 @@
   transform: none;
 }
 .app-shell {
-  display: flex;
-  min-height: 100svh;
+  display: grid;
+  grid-template-columns: var(--shell-sidebar-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100dvh;
+  overflow: clip;
+}
+.sidebar,
+.main-wrapper {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
 }
 .sidebar {
-  width: 238px;
-  position: fixed;
-  inset: 0 auto 0 0;
   display: flex;
   flex-direction: column;
   padding: 30px 18px 20px;
-  background: #101216;
-  border-right: 1px solid #262b32;
-  z-index: 10;
+  background: var(--shell-surface);
+  border-right: 1px solid var(--shell-divider);
+}
+.desktop-navigation {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
 }
 .brand-block {
   display: flex;
@@ -179,32 +199,39 @@
 }
 .sidebar-label {
   font-size: 11px;
-  padding: 0 14px 12px;
-  color: #a2a7b0;
+  font-weight: 600;
+  padding: 0 13px 5px;
+  color: var(--secondary);
 }
 .navigation {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 14px;
+}
+.navigation-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .navigation a {
-  padding: 12px 13px;
-  border-radius: 9px;
+  padding: 8px 13px;
+  border-radius: var(--shell-radius);
   display: flex;
   align-items: center;
   gap: 14px;
   font-size: 13px;
   color: #a6adb7;
-  min-height: 45px;
+  min-height: 42px;
 }
 .navigation a:hover {
   background: #1b1f25;
   color: white;
 }
 .navigation a[aria-current='page'] {
-  background: #292d34;
+  background: var(--shell-selected);
   color: #fafafb;
   font-weight: 600;
+  box-shadow: inset 2px 0 var(--shell-selection-mark);
 }
 .activity-dot {
   width: 7px;
@@ -232,6 +259,9 @@
   background: transparent;
   text-align: left;
   color: var(--secondary);
+}
+.desktop-navigation .navigation {
+  margin-bottom: 16px;
 }
 .sidebar-quick-start:hover {
   background: #1b1f25;
@@ -334,14 +364,6 @@ html:has(.quick-start[open]) {
   justify-content: space-between;
   margin-top: 14px;
 }
-@media (max-width: 820px) {
-  .sidebar-quick-start {
-    margin: 8px 0 0;
-    width: fit-content;
-    padding: 5px 7px;
-    gap: 7px;
-  }
-}
 .workspace-troubleshoot {
   min-height: 0;
   padding: 0;
@@ -387,14 +409,12 @@ html:has(.quick-start[open]) {
   display: none;
 }
 .main-wrapper {
-  margin-left: 238px;
-  width: calc(100% - 238px);
-  min-width: 0;
+  outline-offset: -3px;
 }
 .top-header {
   min-height: 89px;
-  border-bottom: 1px solid #252b32;
-  background: #0f1115;
+  border-bottom: 1px solid var(--shell-divider);
+  background: var(--shell-header);
   padding: 0 30px;
   display: flex;
   align-items: center;
@@ -411,7 +431,7 @@ html:has(.quick-start[open]) {
 .top-header h1 {
   font-size: 19px;
   font-weight: 650;
-  letter-spacing: -0.047em;
+  letter-spacing: -0.04em;
   line-height: 1.25;
 }
 .top-header p {
@@ -1867,14 +1887,19 @@ td small {
 }
 @media (max-width: 820px) {
   .app-shell {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .sidebar {
-    position: relative;
-    width: 100%;
-    padding: 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 12px 16px 8px;
+    overflow: visible;
+    scrollbar-gutter: auto;
     border-right: 0;
-    border-bottom: 1px solid #262b32;
+    border-bottom: 1px solid var(--shell-divider);
   }
   .brand-block {
     padding-bottom: 0;
@@ -1885,25 +1910,22 @@ td small {
   }
   .mobile-menu {
     display: block;
-    position: absolute;
-    right: 16px;
-    top: 20px;
+    min-height: 44px;
     font-size: 12px;
   }
-  .navigation {
+  .desktop-navigation {
     display: none;
-    margin-top: 20px;
-  }
-  .navigation.expanded {
-    display: flex;
   }
   .sidebar-footer {
-    margin-top: 12px;
-    padding: 10px 0 0;
+    grid-column: 1 / -1;
+    padding: 5px 0 0;
+  }
+  .workspace-connection,
+  .workspace-troubleshoot {
+    min-height: 24px;
   }
   .main-wrapper {
-    width: 100%;
-    margin-left: 0;
+    scrollbar-gutter: auto;
   }
   .top-header {
     padding: 0 18px;
@@ -1917,6 +1939,39 @@ td small {
   .header-actions .primary {
     padding: 0 10px;
   }
+}
+.navigation-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100%, 22rem);
+  height: 100dvh;
+  max-width: 100%;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 16px;
+  color: inherit;
+  background: var(--shell-surface);
+  border-left: 1px solid var(--shell-divider);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.navigation-drawer::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+.navigation-drawer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.navigation-close,
+.navigation-drawer .navigation a,
+.navigation-drawer .sidebar-quick-start {
+  min-height: 44px;
+}
+.navigation-drawer .sidebar-quick-start {
+  margin: 16px 0 0;
 }
 @media (max-width: 680px) {
   .api-notifications {

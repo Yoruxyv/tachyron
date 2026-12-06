@@ -184,7 +184,10 @@ test('keeps reference geometry, truthful CPU scaling, shared controls and narrow
       const { x, y, width, height } = element.getBoundingClientRect();
       return { x, y, width, height };
     };
+    const pane = document.getElementById('workspace-scroll');
+    if (!pane) throw new Error('Missing workspace scroll pane');
     return {
+      gutter: pane.offsetWidth - pane.clientWidth,
       kpi: rect('.kpi'),
       chart: rect('.chart-card'),
       history: rect('.history-card'),
@@ -198,7 +201,7 @@ test('keeps reference geometry, truthful CPU scaling, shared controls and narrow
   expect(dimensions.kpi).toEqual({
     x: 264,
     y: 116,
-    width: 274.75,
+    width: 274.75 - dimensions.gutter / 4,
     height: 146,
   });
   expect(dimensions.chart.x).toBe(264);
@@ -404,12 +407,14 @@ test('retries slowly and repeatedly without moving, remounting or clearing the d
     name: 'Unable to reach the local API',
   });
   await expect(failure).toBeVisible();
-  await page.evaluate(() => scrollTo(0, 200));
+  await page
+    .locator('#workspace-scroll')
+    .evaluate((pane) => pane.scrollTo(0, 200));
   const canvases = await page.locator('canvas').elementHandles();
   /** Capture the expected dashboard visual state for comparison. */
   const snapshot = () =>
     page.evaluate(() => ({
-      scrollY,
+      scrollY: document.getElementById('workspace-scroll')?.scrollTop,
       cards: [
         ...document.querySelectorAll(
           '.kpi,.chart-card,.history-card,.quick-card',

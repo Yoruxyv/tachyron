@@ -88,7 +88,7 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
   await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.evaluate(async () => {
-    scrollTo(0, 250);
+    document.getElementById('workspace-scroll')?.scrollTo(0, 250);
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
   });
@@ -97,7 +97,7 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
   const snapshot = () =>
     page.evaluate(() => ({
       url: location.href,
-      scrollY,
+      scrollY: document.getElementById('workspace-scroll')?.scrollTop,
       width: document.documentElement.clientWidth,
       selected: document
         .querySelector('.history-inspector a')
@@ -215,7 +215,9 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
     expect(await canvas.evaluate((el) => el.isConnected)).toBe(true);
   for (const width of [375, 320]) {
     await page.setViewportSize({ width, height: 812 });
-    await page.evaluate(() => scrollTo(0, 0));
+    await page
+      .locator('#workspace-scroll')
+      .evaluate((pane) => pane.scrollTo(0, 0));
     online = false;
     await page.getByRole('button', { name: 'Recheck API connection' }).click();
     await trigger.click();
@@ -293,8 +295,9 @@ test('matches the reference logo typography and desktop lockup geometry', async 
     const wordmark = el.querySelector('strong'),
       subtitle = el.querySelector('small'),
       copy = el.querySelector('.brand-copy'),
-      emblem = el.querySelector('.brand-emblem');
-    if (!wordmark || !subtitle || !copy || !emblem)
+      emblem = el.querySelector('.brand-emblem'),
+      sidebar = el.closest<HTMLElement>('.sidebar');
+    if (!wordmark || !subtitle || !copy || !emblem || !sidebar)
       throw new Error('Incomplete logo lockup');
     const word = getComputedStyle(wordmark),
       sub = getComputedStyle(subtitle),
@@ -319,7 +322,7 @@ test('matches the reference logo typography and desktop lockup geometry', async 
       container: {
         x: rect.x,
         y: rect.y,
-        width: rect.width,
+        width: rect.width + sidebar.offsetWidth - sidebar.clientWidth - 1,
         height: rect.height,
       },
       emblem: {

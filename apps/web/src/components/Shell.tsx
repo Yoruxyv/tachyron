@@ -1,15 +1,23 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from 'react';
 
 import type { Dataset } from '@/api/contracts';
 import DatasetSelect from '@/features/datasets/components/DatasetSelect';
 
 import Icon from './Icon';
 import { views, type View } from './useNavigation';
+import WorkspaceNavigation from './WorkspaceNavigation';
 
 /** Navigation, workspace content, and availability passed to the dashboard shell. */
 interface Props {
   readonly view: View;
   readonly workerResults?: boolean;
+  readonly routeView: View;
   readonly navigate: (view: View) => void;
   readonly active: boolean;
   readonly children: ReactNode;
@@ -20,26 +28,11 @@ interface Props {
   readonly workspaceStatus: ReactNode;
   readonly openQuickStart: () => void;
 }
-/**
- * Render the shared dashboard frame and accessible navigation controls.
- *
- * @param props - Inputs for this view or operation.
- * @param props.view - Current workspace destination selected by routing.
- * @param props.workerResults - Whether the route opens the full worker result view.
- * @param props.navigate - Callback that changes the current workspace route.
- * @param props.active - Whether a benchmark still owns the workspace configuration.
- * @param props.children - Content to render inside this view or boundary.
- * @param props.datasets - Currently available registered datasets.
- * @param props.datasetId - Identifier of the registered dataset.
- * @param props.selectDataset - Callback that changes the selected registered dataset.
- * @param props.configurationLocked - Whether outstanding work prevents editing workload configuration.
- * @param props.workspaceStatus - Current workspace notifications or resource availability.
- * @param props.openQuickStart - Reopens the guided dashboard walkthrough.
- * @returns The rendered view for the current inputs.
- */
+/** Render the shared dashboard frame and keep feature owners outside navigation. */
 export default function Shell({
   view,
   workerResults = false,
+  routeView,
   navigate,
   active,
   children,
@@ -50,43 +43,60 @@ export default function Shell({
   workspaceStatus,
   openQuickStart,
 }: Props) {
+  const pane = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
-  const screen = workerResults ? 'worker-results' : view;
-  const previous = useRef<View | 'worker-results'>(view);
+  const screen = workerResults ? 'worker-results' : routeView;
+  const previous = useRef(screen);
+  const positions = useRef(new Map<typeof screen, number>());
   const heading = useRef<HTMLHeadingElement>(null);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    if (previous.current !== screen) {
-      const target = workerResults ? heading.current : main.current;
+  const search = useRef(false);
+
+  useLayoutEffect(() => {
+    const workspace = pane.current;
+    if (!workspace) return;
+    if (
+      previous.current !== screen &&
+      !document.querySelector('dialog[open]')
+    ) {
+      const top = search.current ? 0 : (positions.current.get(screen) ?? 0);
+      let target: HTMLElement | null = top > 0 ? workspace : heading.current;
+      if (search.current)
+        target = document.getElementById('history-search') ?? target;
       target?.focus({ preventScroll: true });
-      window.scrollTo(0, 0);
-      previous.current = screen;
+      workspace.scrollTop = top;
     }
-    setExpanded(false);
-  }, [screen, workerResults]);
+    previous.current = screen;
+    search.current = false;
+    const remember = () => {
+      // Quick Start temporarily displays other views inside this route.
+      if (!document.querySelector('.quick-start[open]')) {
+        positions.current.set(screen, workspace.scrollTop);
+      }
+    };
+    workspace.addEventListener('scroll', remember, { passive: true });
+    return () => workspace.removeEventListener('scroll', remember);
+  }, [screen]);
+
+  const searchHistory = useCallback(() => {
+    if (routeView === 'history') {
+      document.getElementById('history-search')?.focus();
+    } else {
+      search.current = true;
+      navigate('history');
+    }
+  }, [navigate, routeView]);
+
   useEffect(() => {
-    /**
-     * Handle the shell's keyboard navigation shortcut.
-     *
-     * @param event - Lifecycle observation or browser event being handled.
-     */
     const shortcut = (event: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        if (view === 'history')
-          document.getElementById('history-search')?.focus();
-        else navigate('history');
-      }
-      if (event.key === 'Escape' && expanded) {
-        setExpanded(false);
-        menuButton.current?.focus();
+        searchHistory();
       }
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [navigate, expanded, view]);
+  }, [searchHistory]);
   const meta = views.find((item) => item.id === view);
   const showActions =
     view !== 'api' && view !== 'experiments' && view !== 'distributed';
@@ -122,47 +132,20 @@ export default function Shell({
             <small>PERFORMANCE LAB</small>
           </span>
         </a>
-        <button
-          ref={menuButton}
-          className="mobile-menu"
-          type="button"
-          aria-controls="dashboard-nav"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          Navigation {expanded ? '−' : '+'}
-        </button>
-        <nav
-          id="dashboard-nav"
-          aria-label="Dashboard sections"
-          className={expanded ? 'navigation expanded' : 'navigation'}
-        >
-          <p className="sidebar-label">Navigation</p>
-          {views.map((item) => (
-            <a
-              key={item.id}
-              href={`#${item.id}`}
-              aria-current={view === item.id ? 'page' : undefined}
-            >
-              <Icon name={item.id} />
-              <span>{item.label}</span>
-              {item.id === 'experiments' && active && (
-                <span className="activity-dot" aria-label="Active experiment" />
-              )}
-            </a>
-          ))}
-        </nav>
-        <button
-          type="button"
-          className="sidebar-quick-start"
-          onClick={openQuickStart}
-        >
-          <Icon name="quickStart" />
-          Quick Start
-        </button>
+        <WorkspaceNavigation
+          view={view}
+          active={active}
+          openQuickStart={openQuickStart}
+        />
         {workspaceStatus}
       </aside>
-      <div className="main-wrapper">
+      <section
+        className="main-wrapper"
+        id="workspace-scroll"
+        ref={pane}
+        tabIndex={-1}
+        aria-labelledby="workspace-heading"
+      >
         <header
           className={
             view === 'api' || view === 'history' || view === 'experiments'
@@ -171,7 +154,7 @@ export default function Shell({
           }
         >
           <div className="header-title">
-            <h1 ref={heading} tabIndex={workerResults ? -1 : undefined}>
+            <h1 ref={heading} id="workspace-heading" tabIndex={-1}>
               {workerResults ? 'All worker results' : meta?.title}
             </h1>
             <p>
@@ -188,6 +171,17 @@ export default function Shell({
                     className="history-search-link"
                     href="#history"
                     aria-keyshortcuts="Control+K Meta+K"
+                    onClick={(event) => {
+                      if (
+                        event.altKey ||
+                        event.ctrlKey ||
+                        event.metaKey ||
+                        event.shiftKey
+                      )
+                        return;
+                      event.preventDefault();
+                      searchHistory();
+                    }}
                   >
                     <Icon name="history" />
                     <span>Search History</span>
@@ -230,7 +224,7 @@ export default function Shell({
         <main id="main-content" ref={main} tabIndex={-1}>
           {children}
         </main>
-      </div>
+      </section>
     </div>
   );
 }

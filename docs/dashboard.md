@@ -39,6 +39,20 @@ to the API. Set `TACHYRON_API_URL` in the Vite process only when using another
 local API target. Serve those routes on the same origin when serving the built
 frontend. The app assumes a trusted local operator. [API request boundary](api.md#local-request-boundary)
 
+## Navigate the workspace
+
+**Local lab** contains Overview, Experiments, Compare and History. Use
+**Distributed** for cluster workloads and **Support** for API Diagnostics.
+On desktop the sidebar and workspace scroll independently. On a narrow
+screen, open **Navigation** to choose a section or replay **Quick Start**.
+Escape or **Close** returns focus to the menu button. Use **Skip to
+content** to bypass navigation and Ctrl+K or Cmd+K to search History.
+
+Existing links such as `#experiments`, `#distributed` and saved comparison
+links retain their meaning. Grouped links such as `#local/experiments`,
+`#cluster/overview` and `#support/api` also open their corresponding views.
+The app remembers each screen's scroll position while the dashboard stays open.
+
 ## Run a workload
 
 The optional **Distributed** workspace uses a separately configured local

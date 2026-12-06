@@ -4,6 +4,7 @@ import BenchmarkNotices from '@/app/BenchmarkNotices';
 import BenchmarkWorkspace from '@/app/BenchmarkWorkspace';
 import type { useWorkspace } from '@/app/useWorkspace';
 import type { View } from '@/components/useNavigation';
+import { workspaceScrollPane } from '@/components/workspaceScroll';
 import DatasetFolderPicker from '@/features/datasets/components/DatasetFolderPicker';
 import DatasetImport from '@/features/datasets/components/DatasetImport';
 import ApiNotifications from '@/features/diagnostics/ApiNotifications';
@@ -18,10 +19,11 @@ function WorkspaceFooter({
 }) {
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
-    const update = () => setScrolled(window.scrollY >= 360);
-    window.addEventListener('scroll', update, { passive: true });
+    const pane = workspaceScrollPane();
+    const update = () => setScrolled((pane?.scrollTop ?? 0) >= 360);
+    pane?.addEventListener('scroll', update, { passive: true });
     update();
-    return () => window.removeEventListener('scroll', update);
+    return () => pane?.removeEventListener('scroll', update);
   }, []);
 
   if (!showMethodology && !scrolled) return null;

@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 
+import { workspaceScrollPane } from '@/components/workspaceScroll';
+
 import { steps } from './steps';
 import type { useQuickStart } from './useQuickStart';
 
@@ -87,7 +89,8 @@ export default function QuickStart({
     const modal = dialog.current;
     if (!modal) return;
     const previous = document.activeElement;
-    const scroll = window.scrollY;
+    const pane = workspaceScrollPane();
+    const scroll = pane?.scrollTop ?? 0;
     modal.showModal();
     return () => {
       modal.close();
@@ -98,11 +101,11 @@ export default function QuickStart({
         const restore =
           previous instanceof HTMLElement &&
           previous !== document.body &&
-          previous.isConnected
+          previous.getClientRects().length > 0
             ? previous
             : fallback;
         restore?.focus({ preventScroll: true });
-        window.scrollTo({ top: scroll, behavior: 'instant' });
+        pane?.scrollTo({ top: scroll, behavior: 'instant' });
       });
     };
   }, []);
@@ -119,11 +122,15 @@ export default function QuickStart({
       )
       .find((element) => Boolean(element?.getClientRects().length));
     const update = () => position(panel, highlight, target ?? undefined);
+    const pane = workspaceScrollPane();
     update();
     function reveal() {
       if (target) {
         const bounds = target.getBoundingClientRect();
-        if (bounds.top < inset || bounds.bottom > window.innerHeight - inset) {
+        if (
+          bounds.top < (pane?.getBoundingClientRect().top ?? 0) + inset ||
+          bounds.bottom > window.innerHeight - inset
+        ) {
           target.scrollIntoView({ block: 'start', behavior: 'instant' });
         }
       }
@@ -136,12 +143,12 @@ export default function QuickStart({
     const workspace = document.getElementById('main-content');
     if (workspace) observer.observe(workspace);
     window.addEventListener('resize', reveal);
-    window.addEventListener('scroll', update, { passive: true });
+    pane?.addEventListener('scroll', update, { passive: true });
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener('resize', reveal);
-      window.removeEventListener('scroll', update);
+      pane?.removeEventListener('scroll', update);
     };
   }, [step]);
 

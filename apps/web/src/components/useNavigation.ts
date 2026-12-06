@@ -1,10 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { isBenchmarkId } from '@/api/decode';
 
 /** Workspace destinations addressable through the URL fragment. */
 export type View =
   'overview' | 'experiments' | 'compare' | 'history' | 'api' | 'distributed';
+
+const routeAliases = new Map<string, View>([
+  ['local/overview', 'overview'],
+  ['local/experiments', 'experiments'],
+  ['local/compare', 'compare'],
+  ['support/api', 'api'],
+  ['local/history', 'history'],
+  ['cluster/overview', 'distributed'],
+]);
 export const views: {
   id: View;
   title: string;
@@ -68,11 +77,13 @@ export function comparisonHref(id: string, drilldown = false) {
  * @returns Validated navigation evidence.
  */
 export function parseNavigation(hash: string) {
-  const [path, query] = hash.slice(1).split('?', 2);
+  const [path = '', query] = hash.slice(1).split('?', 2);
   const workerResults = path === 'compare/workers';
   const view = workerResults
     ? 'compare'
-    : (views.find((entry) => entry.id === path)?.id ?? 'overview');
+    : (routeAliases.get(path) ??
+      views.find((entry) => entry.id === path)?.id ??
+      'overview');
   const ids = new URLSearchParams(query).getAll('experiment');
   const id = ids[0];
   const comparisonId =
@@ -101,9 +112,9 @@ export function useNavigation() {
    *
    * @param next - Destination the caller wants to make active.
    */
-  function navigate(next: View) {
+  const navigate = useCallback((next: View) => {
     window.location.hash = next;
     setRoute(currentRoute());
-  }
+  }, []);
   return { ...route, navigate };
 }

@@ -155,13 +155,18 @@ describe('dashboard behavior', () => {
       );
       const user = userEvent.setup();
       render(<App />);
+      const pane = screen.getByRole('region', {
+        name: 'Overview',
+      });
+      const scrollTo = vi.fn();
+      Object.defineProperty(pane, 'scrollTo', { value: scrollTo });
       expect(
         screen.queryByRole('button', { name: 'Back to top ↑' }),
       ).not.toBeInTheDocument();
-      vi.stubGlobal('scrollY', 400);
-      fireEvent.scroll(window);
+      pane.scrollTop = 400;
+      fireEvent.scroll(pane);
       await user.click(screen.getByRole('button', { name: 'Back to top ↑' }));
-      expect(window.scrollTo).toHaveBeenLastCalledWith({
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
         top: 0,
         behavior: reduced ? 'auto' : 'smooth',
       });
@@ -713,10 +718,16 @@ describe('dashboard behavior', () => {
     render(<App />);
     await user.tab();
     expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveFocus();
+    const pane = screen.getByRole('region', { name: 'Overview' });
+    pane.scrollTop = 120;
+    fireEvent.scroll(pane);
     await user.click(screen.getByRole('link', { name: 'Experiments' }));
-    await screen.findByRole('heading', { level: 1, name: 'Experiments' });
-    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
-    expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: 'Experiments',
+    });
+    expect(heading).toHaveFocus();
+    expect(pane.scrollTop).toBe(0);
     await user.click(screen.getByRole('link', { name: 'Skip to content' }));
     expect(
       screen.getByRole('heading', { level: 1, name: 'Experiments' }),

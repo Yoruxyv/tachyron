@@ -32,6 +32,7 @@ export default function App() {
   return (
     <Shell
       view={activeView}
+      routeView={view}
       workerResults={workerResults && activeView === view}
       navigate={navigate}
       active={confirmedActive}

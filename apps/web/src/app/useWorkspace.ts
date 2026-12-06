@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDatasetImport } from '@/features/datasets/hooks/useDatasetImport';
 import { isTerminal, type Dataset } from '@/api/contracts';
 import { useNavigation } from '@/components/useNavigation';
+import { workspaceScrollPane } from '@/components/workspaceScroll';
 import { useCatalog } from '@/features/datasets/hooks/useCatalog';
 import { useHistory } from '@/features/history/hooks/useHistory';
 import { useJob } from '@/features/benchmarks/hooks/useJob';
@@ -73,7 +74,7 @@ function selectedDatasetId(
 /** Move focus to the landmark and scroll using the current motion preference. */
 function backToTop() {
   document.getElementById('main-content')?.focus({ preventScroll: true });
-  window.scrollTo({
+  workspaceScrollPane()?.scrollTo({
     top: 0,
     behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
       ? 'auto'
@@ -126,10 +127,6 @@ export function useWorkspace() {
     datasetId,
     execution.pending,
   );
-
-  useEffect(() => {
-    if (view === 'history') document.getElementById('history-search')?.focus();
-  }, [view]);
 
   const jobVerified = isJobVerified(execution, health);
 
