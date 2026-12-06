@@ -7,6 +7,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
+if __package__:
+    from .verify_recovery_evidence import check_task_attempt
+else:
+    from verify_recovery_evidence import check_task_attempt
+
 _LIMITS = {
     "limit_records": 256,
     "limit_bytes": 16 * 1024 * 1024,
@@ -185,7 +190,7 @@ def _check_offer(row: Mapping[str, object]) -> None:
 
 
 def _check_delivery(
-    row: Mapping[str, object], ledger: Mapping[object, dict[str, object]]
+    row: Mapping[str, object], ledger: Mapping[str, dict[str, object]]
 ) -> None:
     status = row["status"]
     _need(
@@ -203,24 +208,40 @@ def _check_delivery(
             "unverified delivery outcome",
         )
         return
-    _need(
-        row["terminal"] in _TERMINAL and _count(row["attempt"]) <= 3,
-        "verified terminal boundary",
-    )
-    if row["terminal"] == "succeeded":
-        _need(_count(row["attempt"]) > 0, "successful stream attempt")
-        _hex(row["result_digest"], 64)
-    matching = ledger.get(row["event"])
-    if matching is not None:
-        _need(
-            (row["terminal"], row["attempt"], row["result_digest"])
-            == (matching["state"], matching["attempt"], matching["digest"]),
-            "verified terminal and ledger row",
+    matching = ledger.get(_hex(row["event"], 32))
+    if matching is None:
+        raise ValueError(
+            "Stream evidence mismatch: terminal observation missing ledger row"
         )
+    _need(
+        row["terminal"] in _TERMINAL
+        and (row["terminal"], _count(row["attempt"]), row["result_digest"])
+        == (matching["state"], matching["attempt"], matching["digest"]),
+        "verified terminal and ledger row",
+    )
+
+
+def _ledger_rows(data: object) -> dict[str, dict[str, object]]:
+    ledger: dict[str, dict[str, object]] = {}
+    for row in map(_record, _items(data, 256)):
+        if _count(row["ordinal"]) != 0:
+            continue
+        key = _hex(row["workload"], 32)
+        _need(key not in ledger, "duplicate stream ledger row")
+        if row["state"] in _TERMINAL:
+            check_task_attempt(
+                row["state"], _count(row["attempt"]), _count(row["revision"])
+            )
+            if row["state"] == "succeeded":
+                _hex(row["digest"], 64)
+            else:
+                _need(row["digest"] is None, "unsuccessful stream result digest")
+        ledger[key] = row
+    return ledger
 
 
 def _activity(
-    window: Mapping[str, object], ledger: Mapping[object, dict[str, object]]
+    window: Mapping[str, object], ledger: Mapping[str, dict[str, object]]
 ) -> list[dict[str, object]]:
     previous = 0.0
     rows: list[dict[str, object]] = []
@@ -296,7 +317,7 @@ def _corroborate(
     source: Mapping[str, object],
     data: Mapping[str, object],
     activity: list[dict[str, object]],
-    ledger: Mapping[object, dict[str, object]],
+    ledger: Mapping[str, dict[str, object]],
 ) -> dict[str, object]:
     broker_checked = "broker" in source
     if broker_checked:
@@ -334,7 +355,7 @@ def _corroborate(
 
 
 def _corroborate_terminal(
-    ledger: Mapping[object, dict[str, object]], references: list[object]
+    ledger: Mapping[str, dict[str, object]], references: list[object]
 ) -> int:
     matches: set[str] = set()
     for value in references:
@@ -343,10 +364,20 @@ def _corroborate_terminal(
         exported = ledger.get(key)
         if exported is None:
             continue
-        fields = ("state", "revision", "attempt", "digest")
         _need(
             row["state"] in _TERMINAL
-            and all(row[field] == exported[field] for field in fields),
+            and (
+                row["state"],
+                _count(row["revision"]),
+                _count(row["attempt"]),
+                row["digest"],
+            )
+            == (
+                exported["state"],
+                exported["revision"],
+                exported["attempt"],
+                exported["digest"],
+            ),
             "independent terminal row",
         )
         matches.add(key)
@@ -385,7 +416,7 @@ def verify_stream(
     )
     _check_broker(data["broker"])
     _check_audit(data["logical_backlog"])
-    ledger = {row["workload"]: row for row in map(_record, _items(data["rows"], 256))}
+    ledger = _ledger_rows(data["rows"])
     activity = _activity(view, ledger)
     _check_activity_counts(data.get("stream_counts"), activity)
     return {

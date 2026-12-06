@@ -58,10 +58,12 @@ separately and can remain retained even when the logical backlog is zero.
 
 The raw export includes each scanned sequence with its logical key and input
 digest. Undecodable records carry null key and digest. The verifier checks the
-declared horizon and inventory, checks receipt and delivery semantics, and
-compares available verified terminal observations with task rows. Its stream
-section labels exported observations as historical. Missing corroboration is
-represented explicitly.
+declared horizon and inventory and checks receipt and delivery semantics. The
+consumer records the confirmed Cassandra task before attempting a broker ACK.
+Every acknowledged or ACK-indeterminate delivery in a full export must match
+its ordinal-zero task row, even when older activity records have been dropped.
+The stream section labels exported observations as historical and reports
+independent corroboration separately.
 
 ```text
 python scripts/recompute_distributed.py export.json --stream-reference independent.json

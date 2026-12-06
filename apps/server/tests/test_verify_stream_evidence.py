@@ -3,6 +3,7 @@
 
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -167,3 +168,150 @@ def test_repeated_logical_ids_cannot_exceed_observed_deliveries() -> None:
     }
     with pytest.raises(ValueError, match="repeated delivery count"):
         verify_stream(evidence, None)
+
+
+def _task(state: str, attempt: int, digest: str | None) -> dict[str, object]:
+    return {
+        "workload": _ID,
+        "ordinal": 0,
+        "state": state,
+        "revision": attempt + 1,
+        "attempt": attempt,
+        "digest": digest,
+    }
+
+
+def _delivery_evidence(
+    status: str, task: dict[str, object] | None
+) -> dict[str, object]:
+    evidence = _data(_broker(), _audit())
+    view = cast("dict[str, object]", evidence["stream_diagnostics"])
+    view["omitted"] = 1
+    view["records"] = [
+        [
+            1,
+            {
+                "kind": "delivery",
+                "status": status,
+                "sequence": 10,
+                "delivery_count": 2,
+                "event": _ID,
+                "generation": 0,
+                "terminal": None if task is None else task["state"],
+                "attempt": None if task is None else task["attempt"],
+                "result_digest": None if task is None else task["digest"],
+            },
+        ]
+    ]
+    return evidence
+
+
+@pytest.mark.parametrize("status", ["acknowledged", "ack_indeterminate"])
+@pytest.mark.parametrize("wrong_ordinal", [False, True])
+def test_ack_outcome_requires_exported_task(status: str, wrong_ordinal: bool) -> None:
+    task = _task("succeeded", 1, _DIGEST)
+    evidence = _delivery_evidence(status, task)
+    if wrong_ordinal:
+        evidence["rows"] = [{**task, "ordinal": 1}]
+    with pytest.raises(ValueError, match="terminal observation missing ledger row"):
+        verify_stream(evidence, None)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"state": "image_failed", "digest": None}, {"attempt": 2}, {"digest": "e" * 64}],
+)
+def test_ack_outcome_must_match_exported_task(change: dict[str, object]) -> None:
+    task = _task("succeeded", 1, _DIGEST)
+    evidence = _delivery_evidence("ack_indeterminate", task)
+    evidence["rows"] = [{**task, **change, "revision": 3}]
+    with pytest.raises(ValueError, match="verified terminal and ledger row"):
+        verify_stream(evidence, None)
+
+
+@pytest.mark.parametrize(
+    ("state", "attempt", "digest", "match"),
+    [
+        ("succeeded", 0, _DIGEST, "state, attempt, and revision"),
+        ("exhausted", 2, None, "state, attempt, and revision"),
+        ("succeeded", 1, "g" * 64, "Invalid stream evidence identity"),
+        ("image_failed", 0, _DIGEST, "unsuccessful stream result digest"),
+    ],
+)
+def test_matching_ack_cannot_validate_an_impossible_task(
+    state: str, attempt: int, digest: str | None, match: str
+) -> None:
+    task = _task(state, attempt, digest)
+    evidence = _delivery_evidence("acknowledged", task)
+    evidence["rows"] = [task]
+    with pytest.raises(ValueError, match=match):
+        verify_stream(evidence, None)
+
+
+@pytest.mark.parametrize(
+    ("status", "state", "attempt", "digest"),
+    [
+        ("acknowledged", "succeeded", 1, _DIGEST),
+        ("ack_indeterminate", "succeeded", 2, _DIGEST),
+        ("acknowledged", "exhausted", 3, None),
+        ("acknowledged", "image_failed", 0, None),
+        ("acknowledged", "cancelled", 0, None),
+    ],
+)
+def test_matching_ack_outcome_in_partial_activity_window(
+    status: str, state: str, attempt: int, digest: str | None
+) -> None:
+    task = _task(state, attempt, digest)
+    evidence = _delivery_evidence(status, task)
+    evidence["rows"] = [task]
+    result = verify_stream(evidence, None)
+    assert result is not None
+    assert result["activity_records"] == 1
+    assert result["activity_omitted"] == 1
+    assert result["independent"] is None
+
+
+@pytest.mark.parametrize(
+    "status", ["delivered", "identity_conflict_retained", "processing_indeterminate"]
+)
+def test_unsettled_delivery_does_not_require_exported_task(status: str) -> None:
+    result = verify_stream(_delivery_evidence(status, None), None)
+    assert result is not None
+    assert result["activity_records"] == 1
+
+
+def test_ambiguous_exported_task_identity_is_rejected() -> None:
+    task = _task("succeeded", 1, _DIGEST)
+    evidence = _delivery_evidence("acknowledged", task)
+    evidence["rows"] = [_task("cancelled", 0, None), task]
+    with pytest.raises(ValueError, match="duplicate stream ledger row"):
+        verify_stream(evidence, None)
+
+
+def test_independent_terminal_match_without_activity(tmp_path: Path) -> None:
+    task = _task("succeeded", 1, _DIGEST)
+    reference: dict[str, object] = {
+        "version": 1,
+        "clock_scope": _SCOPE,
+        "deployment_id": _DEPLOYMENT,
+        "ledger_consistency": "LOCAL_SERIAL",
+        "terminal_rows": [task],
+    }
+    path = tmp_path / "stream.json"
+    path.write_text(json.dumps(reference), encoding="utf-8")
+    evidence = _data(_broker(), _audit())
+    evidence["rows"] = [task]
+    result = verify_stream(evidence, path)
+    assert result is not None
+    assert result["activity_records"] == 0
+    assert result["independent"] == {
+        "broker_state_matched": False,
+        "retained_horizon_matched": False,
+        "ingress_receipts_matched": 0,
+        "terminal_rows_matched": 1,
+    }
+
+    reference["terminal_rows"] = [{**task, "attempt": True}]
+    path.write_text(json.dumps(reference), encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid stream evidence counter"):
+        verify_stream(evidence, path)

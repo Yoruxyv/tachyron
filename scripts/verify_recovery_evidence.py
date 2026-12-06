@@ -75,7 +75,8 @@ def _state(row: Mapping[str, object], state_field: str) -> tuple[object, ...]:
     return (row[state_field], row["attempt"], *_owner(row))
 
 
-def _check_task_attempt(state: object, attempt: int, revision: int) -> None:
+def check_task_attempt(state: object, attempt: int, revision: int) -> None:
+    """Enforce durable scheduler state, attempt, and revision invariants."""
     limits = _ATTEMPT_RANGES.get(state) if isinstance(state, str) else None
     if limits is None:
         raise ValueError("Invalid recovery task state")
@@ -120,8 +121,8 @@ def _check_transition(row: Mapping[str, object]) -> None:
     _require(revision == previous_revision + 1, "nonconsecutive revision")
     _require(before in ("queued", "active"), "unknown or terminal prior state")
     _require(attempt == previous_attempt + (reason == "claimed"), "attempt progression")
-    _check_task_attempt(before, previous_attempt, previous_revision)
-    _check_task_attempt(after, attempt, revision)
+    check_task_attempt(before, previous_attempt, previous_revision)
+    check_task_attempt(after, attempt, revision)
     _ownership_transition(row, previous_attempt, attempt)
     _transition_reason(reason, before, after, attempt)
 
@@ -212,7 +213,7 @@ def _check_rows(
     for row in rows:
         revision = _integer(row["revision"])
         attempt = _integer(row["attempt"], 3)
-        _check_task_attempt(row["state"], attempt, revision)
+        check_task_attempt(row["state"], attempt, revision)
         _check_task_owner(row, attempt)
         transition = revisions.get((*_key(row), revision))
         if transition is not None:
