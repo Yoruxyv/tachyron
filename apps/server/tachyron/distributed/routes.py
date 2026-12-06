@@ -112,6 +112,14 @@ def diagnostics(request: Request) -> JSONResponse:
     )
 
 
+@router.get("/recovery")
+def recovery(request: Request) -> JSONResponse:
+    """Read the bounded in-memory task window using existing operator access."""
+    return JSONResponse(
+        jsonable_encoder(_preview(request).obs.recovery()), headers=_HEADERS
+    )
+
+
 @router.post("/start")
 def start(request: Request) -> JSONResponse:
     """Accept a start request for the sole configured deployment slot."""

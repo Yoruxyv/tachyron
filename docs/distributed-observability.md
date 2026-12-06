@@ -9,17 +9,18 @@ The dashboard holds it in memory until the workspace is locked or closed.
 The token authorizes control and reads for this local single-operator preview.
 The standalone API and history keep their existing schemas.
 
-| Method | Route under `/api/distributed/v1` | Purpose                                                                 |
-| ------ | --------------------------------- | ----------------------------------------------------------------------- |
-| GET    | `/summary`                        | Report capabilities, topology, and the latest observations              |
-| POST   | `/start`                          | Start or resume the operator-configured workload                        |
-| POST   | `/stop`                           | Request durable batch cancellation or pause the stream consumer         |
-| POST   | `/publish`                        | Stage and offer an approved stream input or replay its outbox entry     |
-| POST   | `/backlog-audit`                  | Reconcile the full retained logical roster while the consumer is paused |
-| GET    | `/results/{workload}/{ordinal}`   | Verify and return a committed grayscale result                          |
-| GET    | `/evidence`                       | Export the bounded raw observation window as versioned JSON             |
-| GET    | `/diagnostics`                    | Describe evidence provenance and the active observer scope              |
-| GET    | `/metrics`                        | Optional Prometheus exposition                                          |
+| Method | Route under `/api/distributed/v1` | Purpose                                                                        |
+| ------ | --------------------------------- | ------------------------------------------------------------------------------ |
+| GET    | `/summary`                        | Report capabilities, topology, and the latest observations                     |
+| POST   | `/start`                          | Start or resume the operator-configured workload                               |
+| POST   | `/stop`                           | Request durable batch cancellation or pause the stream consumer                |
+| POST   | `/publish`                        | Stage and offer an approved stream input or replay its outbox entry            |
+| POST   | `/backlog-audit`                  | Reconcile the full retained logical roster while the consumer is paused        |
+| GET    | `/results/{workload}/{ordinal}`   | Verify and return a committed grayscale result                                 |
+| GET    | `/evidence`                       | Export the bounded raw observation window as versioned JSON                    |
+| GET    | `/diagnostics`                    | Describe evidence provenance and the active observer scope                     |
+| GET    | `/recovery`                       | Read the bounded [task ownership and recovery](distributed-recovery.md) window |
+| GET    | `/metrics`                        | Optional Prometheus exposition                                                 |
 
 The API accepts no paths or connection URLs from clients. Workload start
 acceptance and broker acceptance each have their own receipts. Neither receipt

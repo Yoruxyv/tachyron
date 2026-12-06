@@ -258,6 +258,7 @@ class Preview:
                 TransformConfig(),
                 self.workers.pins,
                 on_transition=self.obs.transition,
+                on_stale_upload=self.obs.stale_upload,
             )
             self._running()
             if not batch.done():

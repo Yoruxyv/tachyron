@@ -210,11 +210,13 @@ def test_http_checks_identity_integrity_and_local_origin(
         assert client.get(_PREFIX + "/summary").status_code == 403
         assert client.get(_PREFIX + "/summary", headers=_HEADERS).status_code == 401
         assert client.get(_PREFIX + "/diagnostics", headers=_HEADERS).status_code == 401
+        assert client.get(_PREFIX + "/recovery", headers=_HEADERS).status_code == 401
         bad_origin = {**_HEADERS, "Origin": "https://example.org"}
         assert client.get(_PREFIX + "/evidence", headers=bad_origin).status_code == 403
         assert (
             client.get(_PREFIX + "/diagnostics", headers=bad_origin).status_code == 403
         )
+        assert client.get(_PREFIX + "/recovery", headers=bad_origin).status_code == 403
         authenticated = {**_HEADERS, "Authorization": _OPERATOR}
         assert (
             client.post(
@@ -242,6 +244,11 @@ def test_http_checks_identity_integrity_and_local_origin(
         assert diagnostics.status_code == 200
         assert diagnostics.headers["cache-control"] == "no-store"
         assert diagnostics.json()["observer_scope"] == obs.boot
+        recovery = client.get(_PREFIX + "/recovery", headers=authenticated)
+        assert recovery.status_code == 200
+        assert recovery.headers["cache-control"] == "no-store"
+        assert recovery.json()["clock_scope"] == obs.boot
+        assert recovery.json()["transitions"] == []
         evidence = client.get(_PREFIX + "/evidence", headers=authenticated).json()
         assert evidence["version"] == 1
         assert evidence["provenance"]["observer_scope"] == evidence["clock_scope"]

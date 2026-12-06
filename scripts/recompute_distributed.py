@@ -12,8 +12,10 @@ from typing import NotRequired, TypedDict, cast
 from uuid import UUID
 
 if __package__:
+    from .verify_recovery_evidence import verify_recovery
     from .verify_topology_evidence import verify_topology
 else:
+    from verify_recovery_evidence import verify_recovery
     from verify_topology_evidence import verify_topology
 
 _LEDGER_STALE_SECONDS = 12
@@ -502,6 +504,16 @@ def main() -> None:
         type=Path,
         help="compare topology with the retained operator snapshot",
     )
+    parser.add_argument(
+        "--recovery-reference",
+        type=Path,
+        help="compare with saved independent serial and RPC observations",
+    )
+    parser.add_argument(
+        "--previous-recovery",
+        type=Path,
+        help="join an earlier observer export by task revision",
+    )
     args = parser.parse_args()
     try:
         with args.evidence.open(encoding="utf-8-sig") as evidence:
@@ -512,9 +524,13 @@ def main() -> None:
         _verify_scope(raw, args.reference)
         result = recompute(raw)
         topology = verify_topology(raw, args.topology_snapshot)
-        if topology is not None:
+        recovery = verify_recovery(raw, args.recovery_reference, args.previous_recovery)
+        if topology is not None or recovery is not None:
             result["d5_measurements_verified"] = result.pop("verified")
+        if topology is not None:
             result["topology_verification"] = topology
+        if recovery is not None:
+            result["recovery_verification"] = recovery
     except (KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     sys.stdout.write(json.dumps(result, indent=2) + "\n")

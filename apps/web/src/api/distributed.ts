@@ -1,4 +1,5 @@
 import { ApiError } from './benchmarks';
+import { parseRecovery } from './recovery';
 import { parseTopology } from './topology';
 import {
   array,
@@ -207,6 +208,13 @@ export async function getDistributed(token: string, signal: AbortSignal) {
   if (!response.ok)
     throw new ApiError('Distributed API unavailable', response.status);
   return parseDistributed(await response.json());
+}
+
+export async function getRecovery(token: string, signal: AbortSignal) {
+  const response = await send('/recovery', token, signal);
+  if (!response.ok)
+    throw new ApiError('Recovery observations unavailable', response.status);
+  return parseRecovery(await response.json());
 }
 
 export type StreamOffer = {

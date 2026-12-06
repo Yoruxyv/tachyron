@@ -72,7 +72,8 @@ class DurableBatch(Batch):
         workers: Mapping[str, str],
         *,
         output_budget: int | None = None,
-        on_transition: Callable[[str, str, int, Task, Task], None] | None = None,
+        on_transition: Callable[[str, str, int, Task, Task, str], None] | None = None,
+        on_stale_upload: Callable[[str, str, int, Claim, Task], None] | None = None,
     ) -> None:
         retained, transform, seal = volume.seal(batch, manifest, config)
         self._initialize(retained, transform, volume.inputs, volume.candidates, workers)
@@ -84,6 +85,7 @@ class DurableBatch(Batch):
         self.boot = uuid4().hex
         self.halted = False
         self.on_transition = on_transition
+        self.on_stale_upload = on_stale_upload
         self.entries = retained.entries
         self.ordinals = {entry.relative_path: i for i, entry in enumerate(self.entries)}
         self.deadlines: dict[str, float] = {}
@@ -97,7 +99,7 @@ class DurableBatch(Batch):
         if self.halted:
             raise wire.IndeterminateError("Durable batch stopped for reconciliation")
 
-    def _change(self, ordinal: int, **changes: str | int) -> Task:
+    def _change(self, ordinal: int, reason: str, **changes: str | int) -> Task:
         self._check_ownership()
         before = self.tasks[ordinal]
         after = replace(before, revision=before.revision + 1, **changes)
@@ -108,7 +110,7 @@ class DurableBatch(Batch):
             raise
         self.tasks[ordinal] = after
         if self.on_transition is not None:
-            self.on_transition(self.batch, self.boot, ordinal, before, after)
+            self.on_transition(self.batch, self.boot, ordinal, before, after, reason)
         return after
 
     def _record(self, ordinal: int, task: Task) -> None:
@@ -150,11 +152,15 @@ class DurableBatch(Batch):
                 committed[name] = ordinal
                 visible.add(output_filename(self.entries[ordinal].relative_path))
             elif task.state in ("queued", "active") and self.cancelled:
-                task = self._change(ordinal, state="cancelled")
+                task = self._change(
+                    ordinal, "recovered_cancellation", state="cancelled"
+                )
             elif task.state == "queued" and self.entries[ordinal].size_bytes == 0:
-                task = self._change(ordinal, state="image_failed")
+                task = self._change(ordinal, "invalid_input", state="image_failed")
             elif task.state == "active":
-                task = self._change(ordinal, state=self._retry_state(task))
+                task = self._change(
+                    ordinal, "coordinator_recovery", state=self._retry_state(task)
+                )
             if task.state == "queued":
                 self.pending.append(self.entries[ordinal])
             else:
@@ -183,6 +189,7 @@ class DurableBatch(Batch):
         expiry = time.monotonic() + _LEASE_SECONDS
         task = self._change(
             ordinal,
+            "claimed",
             state="active",
             attempt=self.tasks[ordinal].attempt + 1,
             fence=uuid4().hex,
@@ -194,7 +201,15 @@ class DurableBatch(Batch):
         )
         self.pending.popleft()
         self.deadlines[task.fence] = expiry - _LEASE_SECONDS + wire.ATTEMPT_SECONDS
-        return Claim(entry, task.fence, worker, session.token, expiry)
+        return Claim(
+            entry,
+            task.fence,
+            worker,
+            session.token,
+            expiry,
+            attempt=task.attempt,
+            incarnation=task.incarnation,
+        )
 
     def _owned(self, claim: Claim) -> tuple[int, Task]:
         ordinal = self.ordinals[claim.entry.relative_path]
@@ -220,7 +235,9 @@ class DurableBatch(Batch):
         expiry = min(now + _LEASE_SECONDS, self.deadlines[claim.token])
         if expiry > claim.expires:
             self._change(
-                ordinal, lease_until_ms=int((time.time() + expiry - now) * 1000)
+                ordinal,
+                "lease_renewed",
+                lease_until_ms=int((time.time() + expiry - now) * 1000),
             )
             claim.expires = expiry
 
@@ -239,11 +256,13 @@ class DurableBatch(Batch):
         ordinal, before = self._owned(claim)
         if self.cancelled:
             result = "cancelled"
+            reason = "operator_cancelled"
         elif state in _RETRY or state == "indeterminate":
             result = self._retry_state(before)
+            reason = "lease_expired" if state == "indeterminate" else state
         else:
-            result = state
-        task = self._change(ordinal, state=result, digest=digest, size=size)
+            result = reason = state
+        task = self._change(ordinal, reason, state=result, digest=digest, size=size)
         self._settled(ordinal, task, claim, state)
         claim.digest = digest
         claim.size = size
@@ -264,7 +283,11 @@ class DurableBatch(Batch):
     ) -> None:
         validate_output(candidate, self.config)
         with self.lock:
-            self._active(claim)
+            try:
+                self._active(claim)
+            except wire.RejectedError as error:
+                self._upload_rejected(claim, error)
+                raise
             if not context.is_active():
                 raise wire.RejectedError(
                     grpc.StatusCode.CANCELLED, "Upload cancelled before publication"
@@ -292,7 +315,11 @@ class DurableBatch(Batch):
     @override
     def _reserve(self, claim: Claim, size: int, digest: str) -> Struct | None:
         self._check_ownership()
-        receipt = super()._reserve(claim, size, digest)
+        try:
+            receipt = super()._reserve(claim, size, digest)
+        except wire.RejectedError as error:
+            self._upload_rejected(claim, error)
+            raise
         if receipt is not None:
             ordinal = self.ordinals[claim.entry.relative_path]
             name = _candidate_name(ordinal, self.tasks[ordinal])
@@ -306,6 +333,15 @@ class DurableBatch(Batch):
                     "Committed result failed integrity verification",
                 ) from error
         return receipt
+
+    def _upload_rejected(self, claim: Claim, error: wire.RejectedError) -> None:
+        if (
+            self.on_stale_upload is None
+            or error.status != grpc.StatusCode.FAILED_PRECONDITION
+        ):
+            return
+        ordinal = self.ordinals[claim.entry.relative_path]
+        self.on_stale_upload(self.batch, self.boot, ordinal, claim, self.tasks[ordinal])
 
     @override
     def cancel(self) -> None:
@@ -323,7 +359,10 @@ class DurableBatch(Batch):
             while self.pending:
                 entry = self.pending[0]
                 ordinal = self.ordinals[entry.relative_path]
-                self._record(ordinal, self._change(ordinal, state="cancelled"))
+                self._record(
+                    ordinal,
+                    self._change(ordinal, "operator_cancelled", state="cancelled"),
+                )
                 self.pending.popleft()
             for session in self.sessions.values():
                 claim = session.claim

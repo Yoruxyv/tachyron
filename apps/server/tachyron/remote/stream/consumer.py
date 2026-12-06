@@ -131,6 +131,7 @@ def _process(
             workers.pins,
             output_budget=OUTPUT_BUDGET,
             on_transition=observer.transition if observer is not None else None,
+            on_stale_upload=observer.stale_upload if observer is not None else None,
         )
         _wait_for_result(batch, workers, stop, observer)
         task = batch.confirmed_outcome(0)

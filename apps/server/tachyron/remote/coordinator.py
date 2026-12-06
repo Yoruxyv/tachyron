@@ -64,6 +64,8 @@ class Claim:
     digest: str = ""
     size: int = 0
     reserved: int = 0
+    attempt: int = 0
+    incarnation: str = ""
 
 
 @dataclass(slots=True)

@@ -15,6 +15,7 @@ from tachyron.distributed.provenance import Source, runtime_source
 from tachyron.processing.dataset import read_input
 from tachyron.processing.models import DEFAULT_LIMITS
 from tachyron.processing.processor import output_filename
+from tachyron.remote.coordinator import Claim
 from tachyron.remote.durable import DurableBatch
 from tachyron.remote.ledger import Task
 from tachyron.remote.storage import IntegrityError
@@ -63,6 +64,8 @@ class TaskObservation:
     digest: str | None
     size_bytes: int | None
     owner_boot: str | None = None
+    incarnation: str | None = None
+    lease_until_ms: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +106,7 @@ class Sample:
 
 @dataclass(frozen=True, slots=True)
 class Transition:
-    """Raw coordinator-clock evidence of an applied ledger transition."""
+    """Raw observer-clock evidence of an applied ledger transition."""
 
     workload: str
     boot: str
@@ -116,6 +119,30 @@ class Transition:
     attempt: int
     revision: int
     worker: str
+    clock_scope: str
+    reason: str
+    previous_revision: int
+    previous_attempt: int
+    owner_boot: str
+    incarnation: str
+    lease_until_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class StaleUpload:
+    """A known authenticated upload refused because its claim is no longer active."""
+
+    workload: str
+    ordinal: int
+    boot: str
+    clock_scope: str
+    elapsed_seconds: float
+    worker: str
+    incarnation: str
+    attempt: int
+    current_revision: int
+    current_attempt: int
+    status: str = "FAILED_PRECONDITION"
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +175,9 @@ class Observations:
         self.workers: tuple[WorkerObservation, ...] = ()
         self.samples: deque[Sample] = deque(maxlen=WINDOW)
         self.transitions: deque[Transition] = deque(maxlen=256)
+        self.stale_uploads: deque[StaleUpload] = deque(maxlen=48)
+        self.transition_count = 0
+        self.stale_upload_count = 0
         self.releases: deque[Release] = deque(maxlen=256)
         self.worker_samples: deque[tuple[float, tuple[WorkerObservation, ...]]] = deque(
             maxlen=WINDOW
@@ -180,6 +210,8 @@ class Observations:
                     task.digest or None,
                     task.size if task.digest else None,
                     task.boot or None,
+                    task.incarnation or None,
+                    task.lease_until_ms or None,
                 )
                 for ordinal, task in batch.tasks.items()
             ]
@@ -219,10 +251,17 @@ class Observations:
             )
 
     def transition(
-        self, workload: str, boot: str, ordinal: int, before: Task, after: Task
+        self,
+        workload: str,
+        boot: str,
+        ordinal: int,
+        before: Task,
+        after: Task,
+        reason: str,
     ) -> None:
         """Record task state and worker replacement without exposing fences."""
         with self.lock:
+            self.transition_count += 1
             self.transitions.append(
                 Transition(
                     workload,
@@ -236,6 +275,34 @@ class Observations:
                     after.attempt,
                     after.revision,
                     after.worker,
+                    self.boot,
+                    reason,
+                    before.revision,
+                    before.attempt,
+                    after.boot,
+                    after.incarnation,
+                    after.lease_until_ms,
+                )
+            )
+
+    def stale_upload(
+        self, workload: str, boot: str, ordinal: int, claim: Claim, current: Task
+    ) -> None:
+        """Record a refused upload from a recognized claim without credentials."""
+        with self.lock:
+            self.stale_upload_count += 1
+            self.stale_uploads.append(
+                StaleUpload(
+                    workload,
+                    ordinal,
+                    boot,
+                    self.boot,
+                    monotonic() - self.started,
+                    claim.worker,
+                    claim.incarnation,
+                    claim.attempt,
+                    current.revision,
+                    current.attempt,
                 )
             )
 
@@ -600,8 +667,38 @@ class Observations:
             if evidence:
                 snapshot["provenance"] = self._provenance(now, captured)
                 snapshot["transitions"] = list(self.transitions)
+                snapshot["recovery"] = self._recovery_metadata(now, captured)
                 snapshot["releases"] = list(self.releases)
                 snapshot["worker_samples"] = list(self.worker_samples)
                 snapshot["latency_intervals"] = intervals
                 snapshot["logical_backlog"] = self.backlog_audit
             return snapshot
+
+    def _recovery_metadata(self, now: float, captured: float) -> dict[str, object]:
+        age = None if self.sampled is None else now - self.sampled
+        return {
+            "version": 1,
+            "deployment_id": self.deployment_id,
+            "profile": self.mode,
+            "clock_scope": self.boot,
+            "observed_at_unix_seconds": captured,
+            "ledger_status": self._ledger_status(age),
+            "transitions_omitted": self.transition_count - len(self.transitions),
+            "stale_uploads_omitted": self.stale_upload_count - len(self.stale_uploads),
+            "stale_uploads": list(self.stale_uploads),
+        }
+
+    def recovery(self) -> dict[str, object]:
+        """Read the current observer's bounded recovery window without I/O."""
+        with self.lock:
+            metadata = self._recovery_metadata(monotonic(), time())
+            transitions = list(self.transitions)[-96:]
+            refusals = list(self.stale_uploads)[-24:]
+            return {
+                **metadata,
+                "transitions": transitions,
+                "transitions_omitted": self.transition_count - len(transitions),
+                "stale_uploads": refusals,
+                "stale_uploads_omitted": self.stale_upload_count - len(refusals),
+                "rows": list(self.rows.values())[-32:],
+            }

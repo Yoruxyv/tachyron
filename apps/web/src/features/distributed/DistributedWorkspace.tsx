@@ -20,6 +20,7 @@ import {
 import ChartBoundary from '@/components/ChartBoundary';
 import { NodeResources, LatencyTable } from './MeasurementTables';
 import { TopologyPanel } from './TopologyPanel';
+import { RecoveryPanel } from './RecoveryPanel';
 import './distributed.css';
 
 type Snapshot = DistributedSummary;
@@ -755,6 +756,7 @@ function OperatorWorkspace({
       )}
       <Performance snapshot={snapshot} />
       <LatencyTable latencies={snapshot.latencies} />
+      <RecoveryPanel snapshot={snapshot} token={token} lost={lost} />
       <Results snapshot={snapshot} token={token} />
     </div>
   );
