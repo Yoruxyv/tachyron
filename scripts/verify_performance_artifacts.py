@@ -205,35 +205,51 @@ def _verify_cold(root: Path | None, cold: int | None) -> str:
     return "matched_unhashed_readiness_record"
 
 
+def _verify_cohort(
+    root: Path, name: str, trials: list["Trial"]
+) -> list[dict[str, bool]]:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name):
+        raise ValueError("Invalid performance artifact cohort name")
+    support: list[dict[str, bool]] = []
+    for trial in trials:
+        stem = f"{name}-{trial.block}-{trial.mode}"
+        data = _verify_trial(_file(root, f"{stem}-trial.json"), name, trial)
+        support.append(_verify_support(root, stem, trial, data))
+    return support
+
+
+def _artifact_checks(
+    root: Path, cohorts: list[tuple[str, list["Trial"]]]
+) -> list[dict[str, bool]]:
+    if not root.is_dir():
+        raise ValueError("Performance artifacts must be supplied as a directory")
+    if len({name.lower() for name, _ in cohorts}) != len(cohorts):
+        raise ValueError("Duplicate performance artifact cohort")
+    return [
+        check
+        for name, trials in cohorts
+        for check in _verify_cohort(root, name.lower(), trials)
+    ]
+
+
 def verify_artifacts(
     cohorts: list[tuple[str, list["Trial"]]], directory: Path | None, cold: int | None
 ) -> dict[str, object]:
     """Check every requested primary artifact and count corroborated phase claims."""
     root = None if directory is None else directory.resolve(strict=True)
-    if root is not None and not root.is_dir():
-        raise ValueError("Performance artifacts must be supplied as a directory")
-    lower_names = [name.lower() for name, _ in cohorts]
-    if root is not None and len(set(lower_names)) != len(lower_names):
-        raise ValueError("Duplicate performance artifact cohort")
-    coverage = {name: {"declared": 0, "corroborated": 0} for name in _PHASES}
-    references = sum(len(rows) for _, rows in cohorts)
-    matched = 0
-    for cohort, (_, trials) in zip(lower_names, cohorts, strict=True):
-        if root is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", cohort):
-            raise ValueError("Invalid performance artifact cohort name")
-        for trial in trials:
-            for name in _PHASES:
-                coverage[name]["declared"] += getattr(trial, name) is not None
-            if root is not None:
-                stem = f"{cohort}-{trial.block}-{trial.mode}"
-                data = _verify_trial(_file(root, f"{stem}-trial.json"), cohort, trial)
-                for name, supported in _verify_support(root, stem, trial, data).items():
-                    coverage[name]["corroborated"] += supported
-                matched += 1
+    checked = [] if root is None else _artifact_checks(root, cohorts)
+    trials = [trial for _, rows in cohorts for trial in rows]
+    coverage = {
+        name: {
+            "declared": sum(getattr(trial, name) is not None for trial in trials),
+            "corroborated": sum(check[name] for check in checked),
+        }
+        for name in _PHASES
+    }
     return {
-        "referenced_trials": references,
+        "referenced_trials": len(trials),
         "trial_artifacts": "all_sha256_matched" if root is not None else "not_supplied",
-        "sha256_matched_trials": matched,
+        "sha256_matched_trials": len(checked),
         "phases_and_participation": coverage,
         "cold_storage_startup": _verify_cold(root, cold),
         "decoded_output_pixels": "not_checked",

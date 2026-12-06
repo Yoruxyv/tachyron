@@ -347,27 +347,37 @@ def _same_scalar(expected: object, claimed: object) -> bool:
     return type(expected) is type(claimed) and expected == claimed
 
 
+def _view_error(field: str) -> ValueError:
+    return ValueError(f"Matched performance projection mismatch at {field}")
+
+
+def _check_mapping(expected: dict[str, object], claimed: object, field: str) -> None:
+    if not isinstance(claimed, dict):
+        raise _view_error(field)
+    actual = cast("dict[str, object]", claimed)
+    if expected.keys() != actual.keys():
+        raise _view_error(field)
+    for key, value in expected.items():
+        _check_view(value, actual[key], f"{field}.{key}")
+
+
+def _check_sequence(expected: list[object], claimed: object, field: str) -> None:
+    if not isinstance(claimed, list):
+        raise _view_error(field)
+    actual = cast("list[object]", claimed)
+    if len(expected) != len(actual):
+        raise _view_error(field)
+    for i, (value, other) in enumerate(zip(expected, actual, strict=True)):
+        _check_view(value, other, f"{field}[{i}]")
+
+
 def _check_view(expected: object, claimed: object, field: str = "view") -> None:
-    if not isinstance(expected, (dict, list)):
-        if _same_scalar(expected, claimed):
-            return
-    elif isinstance(expected, dict) and isinstance(claimed, dict):
-        left = cast("dict[str, object]", expected)
-        right = cast("dict[str, object]", claimed)
-        if left.keys() == right.keys():
-            for key, value in left.items():
-                _check_view(value, right[key], f"{field}.{key}")
-            return
-    elif isinstance(expected, list) and isinstance(claimed, list):
-        expected_rows = cast("list[object]", expected)
-        actual_rows = cast("list[object]", claimed)
-        if len(expected_rows) == len(actual_rows):
-            for i, (value, other) in enumerate(
-                zip(expected_rows, actual_rows, strict=True)
-            ):
-                _check_view(value, other, f"{field}[{i}]")
-            return
-    raise ValueError(f"Matched performance projection mismatch at {field}")
+    if isinstance(expected, dict):
+        _check_mapping(cast("dict[str, object]", expected), claimed, field)
+    elif isinstance(expected, list):
+        _check_sequence(cast("list[object]", expected), claimed, field)
+    elif not _same_scalar(expected, claimed):
+        raise _view_error(field)
 
 
 def verify_performance(
