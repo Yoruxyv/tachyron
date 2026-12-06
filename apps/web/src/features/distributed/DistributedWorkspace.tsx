@@ -21,6 +21,7 @@ import ChartBoundary from '@/components/ChartBoundary';
 import { NodeResources, LatencyTable } from './MeasurementTables';
 import { TopologyPanel } from './TopologyPanel';
 import { RecoveryPanel } from './RecoveryPanel';
+import { StreamPanel } from './StreamPanel';
 import './distributed.css';
 
 type Snapshot = DistributedSummary;
@@ -352,13 +353,22 @@ function StreamControls({
 }) {
   const [input, setInput] = useState('');
   const [id, setId] = useState('');
+  const [generation, setGeneration] = useState('0');
+  const version = Number(generation);
+  const validGeneration =
+    generation !== '' &&
+    Number.isInteger(version) &&
+    version >= 0 &&
+    version <= 2147483647;
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const identity = id || crypto.randomUUID();
     setId(identity);
-    offer(
-      input ? { event_id: identity, input_id: input } : { event_id: identity },
-    );
+    offer({
+      event_id: identity,
+      generation: version,
+      ...(input ? { input_id: input } : {}),
+    });
   }
   return (
     <form className="distributed-controls" onSubmit={submit}>
@@ -376,6 +386,18 @@ function StreamControls({
         </select>
       </label>
       <label>
+        <span>Event generation</span>
+        <input
+          type="number"
+          min={0}
+          max={2147483647}
+          required
+          value={generation}
+          onChange={(event) => setGeneration(event.currentTarget.value)}
+          disabled={busy}
+        />
+      </label>
+      <label>
         <span>Event UUID</span>
         <input
           value={id}
@@ -389,14 +411,16 @@ function StreamControls({
       <button
         type="submit"
         className="primary"
-        disabled={busy || (!input && !id)}
+        disabled={busy || !validGeneration || (!input && !id)}
       >
         Offer event
       </button>
       <button
         type="button"
-        disabled={!id || busy}
-        onClick={() => offer({ event_id: id, replay: true })}
+        disabled={!id || busy || !validGeneration}
+        onClick={() =>
+          offer({ event_id: id, generation: version, replay: true })
+        }
       >
         Replay staged event
       </button>
@@ -635,7 +659,6 @@ function OperatorWorkspace({
         </p>
       </section>
     );
-  const broker = snapshot.broker;
   return (
     <div className="stack distributed-workspace">
       {lost && (
@@ -711,48 +734,7 @@ function OperatorWorkspace({
       <Infrastructure snapshot={snapshot} lost={lost} />
       <WorkerTable snapshot={snapshot} lost={lost} />
       {snapshot.mode === 'stream' && (
-        <section className="card distributed-panel">
-          <h2>Stream transport</h2>
-          <p>
-            Broker {snapshot.brokerStatus}. Pending and exhausted records are
-            transport observations.
-          </p>
-          <p>
-            Logical backlog {measured(snapshot.backlog?.total)} · audit{' '}
-            {snapshot.backlog?.status ?? 'unavailable'}
-            {snapshot.backlog?.watermark != null && (
-              <> · through broker sequence {snapshot.backlog.watermark}</>
-            )}
-            {snapshot.backlog?.wall != null && (
-              <>
-                {' '}
-                · {new Date(snapshot.backlog.wall * 1000).toLocaleTimeString()}
-              </>
-            )}
-          </p>
-          <dl className="distributed-stats">
-            <div>
-              <dt>Retained</dt>
-              <dd>{measured(broker?.retained)}</dd>
-            </div>
-            <div>
-              <dt>Pending</dt>
-              <dd>{measured(broker?.pending)}</dd>
-            </div>
-            <div>
-              <dt>Awaiting ACK</dt>
-              <dd>{measured(broker?.ack_pending)}</dd>
-            </div>
-            <div>
-              <dt>Exhaustion advisories</dt>
-              <dd>{measured(broker?.exhausted_advisories)}</dd>
-            </div>
-            <div>
-              <dt>Repeated deliveries observed</dt>
-              <dd>{measured(snapshot.samples.at(-1)?.repeated)}</dd>
-            </div>
-          </dl>
-        </section>
+        <StreamPanel snapshot={snapshot} token={token} lost={lost} />
       )}
       <Performance snapshot={snapshot} />
       <LatencyTable latencies={snapshot.latencies} />

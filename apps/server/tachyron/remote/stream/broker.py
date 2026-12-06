@@ -46,6 +46,7 @@ ALERT_STREAM = "TACHYRON_STREAM_ALERTS_V1"
 _ALERT_SUBJECT = f"$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.{STREAM}.{CONSUMER}"
 _FILTER = f"{SUBJECT}.*"
 _CAPACITY_ERRORS = frozenset(("maximum messages exceeded", "maximum bytes exceeded"))
+CAPACITY_REFUSAL = "Stream capacity reached"
 _UNCONFIRMED = Receipt("indeterminate", "Broker acceptance could not be confirmed")
 
 
@@ -181,7 +182,7 @@ def _prior(path: Path) -> Receipt | None:
 
 def _refusal(error: APIError, *, uncertain: bool) -> Receipt | None:
     if error.err_code == 10077 and error.description in _CAPACITY_ERRORS:
-        detail = "Stream capacity reached"
+        detail = CAPACITY_REFUSAL
     elif error.err_code in (10054, 10060):
         detail = "Broker refused this offer"
     else:

@@ -12,6 +12,11 @@ from uuid import uuid4
 
 from tachyron.distributed.latency import Interval, distributions
 from tachyron.distributed.provenance import Source, runtime_source
+from tachyron.distributed.stream_observations import (
+    DeliveryObservation,
+    OfferObservation,
+    StreamWindow,
+)
 from tachyron.processing.dataset import read_input
 from tachyron.processing.models import DEFAULT_LIMITS
 from tachyron.processing.processor import output_filename
@@ -167,6 +172,7 @@ class Observations:
         self.lock = RLock()
         self.boot = uuid4().hex
         self.started = monotonic()
+        self.stream_window = StreamWindow(self.started) if mode == "stream" else None
         self.sampled: float | None = None
         self.sampled_at: float | None = None
         self.read_unconfirmed = False
@@ -462,6 +468,12 @@ class Observations:
                 self.seen.add(key)
             self._sample()
 
+    def stream_event(self, event: OfferObservation | DeliveryObservation) -> None:
+        """Record an actual producer or consumer boundary from this observer."""
+        with self.lock:
+            if self.stream_window is not None:
+                self.stream_window.record(event)
+
     def ingress(self, key: str) -> None:
         """Record a distinct confirmed offer through this API process."""
         with self.lock:
@@ -651,12 +663,13 @@ class Observations:
                 "workers": self.workers,
                 "broker_status": self._broker_status(now),
                 "broker": self.broker,
+                "broker_sampled_at_unix_seconds": self.broker_sampled_at,
                 "logical_backlog": None
                 if self.backlog_audit is None
                 else {
                     key: value
                     for key, value in self.backlog_audit.items()
-                    if key not in ("records", "variant_counts")
+                    if key not in ("records", "variant_counts", "inventory")
                 },
                 "samples": list(self.samples),
                 "latencies": distributions(intervals, self.boot),
@@ -664,6 +677,13 @@ class Observations:
                 if evidence
                 else list(self.rows.values())[-32:],
             }
+            if self.stream_window is not None:
+                snapshot["stream_deployment_id"] = self.deployment_id
+                snapshot["stream_counts"] = {
+                    "deliveries": self.deliveries,
+                    "repeated_logical_ids": self.replays,
+                    "first_confirmations": len(self.offers),
+                }
             if evidence:
                 snapshot["provenance"] = self._provenance(now, captured)
                 snapshot["transitions"] = list(self.transitions)
@@ -672,7 +692,33 @@ class Observations:
                 snapshot["worker_samples"] = list(self.worker_samples)
                 snapshot["latency_intervals"] = intervals
                 snapshot["logical_backlog"] = self.backlog_audit
+                if self.stream_window is not None:
+                    snapshot["stream_diagnostics"] = self._stream_metadata(
+                        self.stream_window, now, captured, full=True
+                    )
             return snapshot
+
+    def _stream_metadata(
+        self, window: StreamWindow, now: float, captured: float, *, full: bool
+    ) -> dict[str, object]:
+        return {
+            "version": 1,
+            "deployment_id": self.deployment_id,
+            "clock_scope": self.boot,
+            "observed_at_unix_seconds": captured,
+            "broker_status": self._broker_status(now),
+            "broker_sampled_at_unix_seconds": self.broker_sampled_at,
+            **window.snapshot(full=full),
+        }
+
+    def stream_diagnostics(self) -> dict[str, object] | None:
+        """Export the bounded stream activity from memory on operator request."""
+        with self.lock:
+            if self.stream_window is None:
+                return None
+            return self._stream_metadata(
+                self.stream_window, monotonic(), time(), full=False
+            )
 
     def _recovery_metadata(self, now: float, captured: float) -> dict[str, object]:
         age = None if self.sampled is None else now - self.sampled

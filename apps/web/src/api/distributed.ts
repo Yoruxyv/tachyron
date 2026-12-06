@@ -1,5 +1,6 @@
 import { ApiError } from './benchmarks';
 import { parseRecovery } from './recovery';
+import { parseStreamDiagnostics } from './streamDiagnostics';
 import { parseTopology } from './topology';
 import {
   array,
@@ -123,6 +124,12 @@ function backlog(value: unknown) {
     watermark: nullable(raw.through_sequence ?? null, integer),
     unknown: nullable(raw.unknown ?? null, integer),
     conflicts: nullable(raw.conflicts ?? null, integer),
+    firstSequence: nullable(raw.first_sequence ?? null, integer),
+    brokerRecords: nullable(raw.broker_records ?? null, integer),
+    distinctIds: nullable(raw.distinct_ids ?? null, integer),
+    invalidRecords: nullable(raw.invalid_records ?? null, integer),
+    duplicateRecords: nullable(raw.duplicate_records ?? null, integer),
+    knownPending: nullable(raw.known_pending ?? null, integer),
     wall: nullable(raw.observed_at_unix_seconds ?? null, scalar),
   };
 }
@@ -169,6 +176,12 @@ export function parseDistributed(value: unknown) {
       ),
     ),
     brokerStatus: string(raw.broker_status),
+    brokerSampledAt: nullable(
+      raw.broker_sampled_at_unix_seconds ?? null,
+      scalar,
+    ),
+    streamDeployment: nullable(raw.stream_deployment_id ?? null, string),
+    streamCounts: nullable(raw.stream_counts ?? null, counts),
     inputs: array(raw.stream_inputs, string),
     nodes: array(raw.node_resources ?? [], node),
     topology: nullable(raw.topology ?? null, (value) => topology(value, scope)),
@@ -217,8 +230,16 @@ export async function getRecovery(token: string, signal: AbortSignal) {
   return parseRecovery(await response.json());
 }
 
+export async function getStreamDiagnostics(token: string, signal: AbortSignal) {
+  const response = await send('/stream', token, signal);
+  if (!response.ok)
+    throw new ApiError('Stream activity unavailable', response.status);
+  return parseStreamDiagnostics(await response.json());
+}
+
 export type StreamOffer = {
   event_id: string;
+  generation?: number;
   input_id?: string;
   replay?: boolean;
 };
@@ -237,6 +258,8 @@ export async function controlDistributed(
   const data = object(await result.json());
   if (action === 'publish' && typeof data.status === 'string') {
     const sequence = nullable(data.sequence, integer);
+    if (data.status !== 'accepted' && typeof data.detail === 'string')
+      return `${data.status} · ${data.detail}`;
     return sequence === null
       ? string(data.status)
       : `${string(data.status)} · sequence ${sequence}`;

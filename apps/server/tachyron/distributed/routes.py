@@ -120,6 +120,15 @@ def recovery(request: Request) -> JSONResponse:
     )
 
 
+@router.get("/stream")
+def stream_diagnostics(request: Request) -> JSONResponse:
+    """Return bounded stream activity without polling dependencies."""
+    view = _preview(request).obs.stream_diagnostics()
+    if view is None:
+        raise HTTPException(404, "distributed_stream_disabled")
+    return JSONResponse(jsonable_encoder(view), headers=_HEADERS)
+
+
 @router.post("/start")
 def start(request: Request) -> JSONResponse:
     """Accept a start request for the sole configured deployment slot."""

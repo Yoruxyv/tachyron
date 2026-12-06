@@ -6,7 +6,7 @@ import json
 import sys
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event as StopEvent
 from typing import TYPE_CHECKING
@@ -18,6 +18,7 @@ from nats.errors import TimeoutError as NATSTimeout
 from nats.js import JetStreamContext
 from nats.js.errors import NotFoundError
 
+from tachyron.distributed.stream_observations import DeliveryObservation
 from tachyron.processing import DatasetManifest, ManifestEntry, TransformConfig
 from tachyron.processing.dataset import dataset_root, manifest_digest
 from tachyron.processing.models import DEFAULT_LIMITS
@@ -41,6 +42,10 @@ _SOURCE = "source"
 
 class DeferredDeliveryError(RuntimeError):
     """Processing left the accepted delivery outstanding."""
+
+
+class EventCapacityError(DeferredDeliveryError):
+    """The coordinator cannot stage another logical event."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +88,7 @@ class StreamState:
         path = self.events / event.key
         if not path.exists():
             if sum(1 for _ in self.events.iterdir()) >= MAX_EVENTS:
-                raise DeferredDeliveryError("Coordinator event storage is full")
+                raise EventCapacityError("Coordinator event storage is full")
             path.mkdir(mode=0o700)
         return path
 
@@ -184,36 +189,89 @@ async def _delivery(
         event = Event.decode(msg.subject, msg.data)
     except (TypeError, ValueError):
         await msg.nak(delay=2)
+        if observer is not None:
+            observer.stream_event(
+                DeliveryObservation(
+                    sequence, msg.metadata.num_delivered, "invalid_event_retained"
+                )
+            )
         return {"sequence": sequence, "status": "invalid_event_retained"}
     emit({"sequence": sequence, "event": event.key, "status": "delivered"})
+    trace = None
     if observer is not None:
         observer.delivery(event.key)
+        trace = DeliveryObservation(
+            sequence,
+            msg.metadata.num_delivered,
+            "delivered",
+            event.key,
+            event.generation,
+        )
+        observer.stream_event(trace)
     try:
         task = await _settle_delivery(
             msg, event, state, ledger, workers, stop, observer
         )
     except BatchConflictError:
-        await msg.nak(delay=2)
-        return {
-            "sequence": sequence,
-            "event": event.key,
-            "status": "identity_conflict_retained",
-        }
-    except DeferredDeliveryError:
-        await msg.nak(delay=2)
-        return {
-            "sequence": sequence,
-            "event": event.key,
-            "status": "unresolved_retained",
-        }
+        return await _defer(
+            msg, sequence, event.key, "identity_conflict_retained", observer, trace
+        )
+    except DeferredDeliveryError as error:
+        outcome = (
+            "capacity_deferred"
+            if isinstance(error, EventCapacityError)
+            else "unresolved_retained"
+        )
+        return await _defer(msg, sequence, event.key, outcome, observer, trace)
+    except (wire.IndeterminateError, NATSError, OSError):
+        if observer is not None and trace is not None:
+            observer.stream_event(replace(trace, status="processing_indeterminate"))
+        raise
+    return await _acknowledge(msg, sequence, event.key, task, observer, trace)
+
+
+async def _defer(
+    msg: Msg,
+    sequence: int,
+    key: str,
+    status: str,
+    observer: "Observations | None",
+    trace: DeliveryObservation | None,
+) -> dict[str, object]:
+    await msg.nak(delay=2)
+    if observer is not None and trace is not None:
+        observer.stream_event(replace(trace, status=status))
+    cli_status = "unresolved_retained" if status == "capacity_deferred" else status
+    return {"sequence": sequence, "event": key, "status": cli_status}
+
+
+async def _acknowledge(
+    msg: Msg,
+    sequence: int,
+    key: str,
+    task: Task,
+    observer: "Observations | None",
+    trace: DeliveryObservation | None,
+) -> dict[str, object]:
+    if trace is not None:
+        trace = replace(
+            trace,
+            terminal=task.state,
+            attempt=task.attempt,
+            result_digest=task.digest or None,
+        )
     try:
         await msg.ack_sync(timeout=2)
     except NATSError:
-        emit({"sequence": sequence, "event": event.key, "status": "ack_indeterminate"})
+        if observer is not None and trace is not None:
+            observer.stream_event(replace(trace, status="ack_indeterminate"))
+        emit({"sequence": sequence, "event": key, "status": "ack_indeterminate"})
         raise
+    if observer is not None and trace is not None:
+        observer.stream_event(replace(trace, status="acknowledged"))
     return {
         "sequence": sequence,
-        "event": event.key,
+        "event": key,
         "status": "acknowledged",
         "outcome": task.state,
         "attempt": task.attempt,

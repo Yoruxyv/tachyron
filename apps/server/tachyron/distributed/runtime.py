@@ -22,6 +22,7 @@ from tachyron.distributed.backlog import audit_backlog
 from tachyron.distributed.contracts import PublishRequest
 from tachyron.distributed.observations import Observations, RunState
 from tachyron.distributed.provenance import deployment_identity
+from tachyron.distributed.stream_observations import OfferObservation
 from tachyron.processing import ProcessingError, TransformConfig, build_manifest
 from tachyron.remote import wire
 from tachyron.remote.__main__ import _pins
@@ -29,9 +30,15 @@ from tachyron.remote.coordinator import listener
 from tachyron.remote.durable import DurableBatch
 from tachyron.remote.ledger import connect
 from tachyron.remote.storage import own_directory, own_volume
-from tachyron.remote.stream.broker import ALERT_STREAM, check_profile, dial, publish
+from tachyron.remote.stream.broker import (
+    ALERT_STREAM,
+    CAPACITY_REFUSAL,
+    check_profile,
+    dial,
+    publish,
+)
 from tachyron.remote.stream.consumer import StreamState, Workers, consume
-from tachyron.remote.stream.events import TOKEN, stage
+from tachyron.remote.stream.events import TOKEN, StagedIdentityConflictError, stage
 
 
 class BrokerConfig(BaseModel):
@@ -78,6 +85,34 @@ class PreviewConfig(BaseModel):
         ):
             raise ValueError("Invalid producer account or input identifier")
         return self
+
+
+async def _broker_reading(js: JetStreamContext) -> dict[str, int | None]:
+    stream, consumer = await check_profile(js)
+    try:
+        advisories = (await js.stream_info(ALERT_STREAM)).state.messages
+    except NATSError:
+        advisories = None
+    floor, delivered = consumer.ack_floor, consumer.delivered
+    return {
+        "retained": stream.state.messages,
+        "retained_bytes": stream.state.bytes,
+        "pending": consumer.num_pending,
+        "ack_pending": consumer.num_ack_pending,
+        "exhausted_advisories": advisories,
+        "first_sequence": stream.state.first_seq,
+        "last_sequence": stream.state.last_seq,
+        "ack_floor": None if floor is None else floor.stream_seq,
+        "delivered_sequence": None if delivered is None else delivered.stream_seq,
+        "delivered_consumer_sequence": None
+        if delivered is None
+        else delivered.consumer_seq,
+        "redelivered_pending": consumer.num_redelivered,
+        "limit_records": stream.config.max_msgs,
+        "limit_bytes": stream.config.max_bytes,
+        "limit_ack_pending": consumer.config.max_ack_pending,
+        "limit_deliveries": consumer.config.max_deliver,
+    }
 
 
 class Preview:
@@ -292,9 +327,12 @@ class Preview:
         config = self.config.broker
         if config is None:
             raise ValueError("Missing broker settings")
-        async with await dial(
-            config.server, "consumer", config.consumer_password
-        ) as nc:
+        try:
+            nc = await dial(config.server, "consumer", config.consumer_password)
+        except (NATSError, OSError):
+            self.obs.broker_sample(None)
+            raise
+        async with nc:
             js = JetStreamContext(nc, timeout=2)
             with (
                 own_directory(self.config.state) as root,
@@ -308,24 +346,16 @@ class Preview:
                 finally:
                     watch.cancel()
                     await asyncio.gather(watch, return_exceptions=True)
+                    if not nc.is_connected:
+                        self.obs.broker_sample(None)
 
     async def _broker_watch(self, js: JetStreamContext) -> None:
         while not self.stop.is_set():
             try:
-                stream, consumer = await check_profile(js)
-                alerts = await js.stream_info(ALERT_STREAM)
+                sample = await _broker_reading(js)
             except (NATSError, OSError, ValueError):
-                self.obs.broker_sample(None)
-            else:
-                self.obs.broker_sample(
-                    {
-                        "retained": stream.state.messages,
-                        "retained_bytes": stream.state.bytes,
-                        "pending": consumer.num_pending,
-                        "ack_pending": consumer.num_ack_pending,
-                        "exhausted_advisories": alerts.state.messages,
-                    }
-                )
+                sample = None
+            self.obs.broker_sample(sample)
             await asyncio.sleep(2)
 
     async def offer(self, request: PublishRequest) -> dict[str, object]:
@@ -342,12 +372,32 @@ class Preview:
             raise ValueError("Unknown input")
         with self.obs.lock:
             if self.closed or not self.publish_slot.acquire(blocking=False):
+                self.obs.stream_event(
+                    OfferObservation(
+                        None, request.generation, request.replay, "producer_busy"
+                    )
+                )
                 raise BlockingIOError("Producer slot is unavailable")
         started = monotonic() - self.obs.started
+        self.obs.stream_event(
+            OfferObservation(None, request.generation, request.replay, "offered")
+        )
         try:
             return await self._offer(broker, request, image, started)
+        except StagedIdentityConflictError:
+            self.obs.stream_event(
+                OfferObservation(
+                    None, request.generation, request.replay, "identity_conflict"
+                )
+            )
+            raise
         except (NATSError, OSError):
             self.obs.record_offer("", started, "indeterminate", first=False)
+            self.obs.stream_event(
+                OfferObservation(
+                    None, request.generation, request.replay, "indeterminate"
+                )
+            )
             return {
                 "status": "indeterminate",
                 "detail": "Broker or outbox unavailable",
@@ -385,4 +435,17 @@ class Preview:
                     on_accept=confirm,
                 )
         self.obs.record_offer(event.key, started, receipt.status, first=first)
+        status = (
+            "capacity_refused" if receipt.detail == CAPACITY_REFUSAL else receipt.status
+        )
+        self.obs.stream_event(
+            OfferObservation(
+                event.key,
+                event.generation,
+                request.replay,
+                status,
+                receipt.sequence,
+                first,
+            )
+        )
         return {"event": event.key, "digest": event.digest, **asdict(receipt)}

@@ -27,6 +27,10 @@ _NAMESPACE = UUID("8fd71743-4ed2-4d37-99c1-82d93af5b835")
 Status = Literal["accepted", "rejected", "indeterminate"]
 
 
+class StagedIdentityConflictError(ValueError):
+    """A staged logical event was offered with a different immutable input."""
+
+
 @dataclass(frozen=True, slots=True)
 class Event:
     """An image version bound to a broker-authorized producer subject."""
@@ -124,7 +128,9 @@ def _recover_staged(path: Path, expected: Event, image: Path | None) -> Event:
     if image is not None and stored.image != read_input(
         image.parent, image.name, _LIMITS
     ):
-        raise ValueError("Event identity already stages different bytes")
+        raise StagedIdentityConflictError(
+            "Event identity already stages different bytes"
+        )
     return stored
 
 

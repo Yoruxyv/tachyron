@@ -53,6 +53,22 @@ def test_observations_keep_broker_and_terminal_authority_separate() -> None:
     assert obs.replays == 1
 
 
+def test_paused_stream_counts_do_not_wait_for_a_rate_sample(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    obs = Observations("stream", ())
+    monkeypatch.setattr(observations, "monotonic", lambda: obs.started + 1)
+    obs.ingress(UUID(int=1).hex)
+    obs.ingress(UUID(int=2).hex)
+    snapshot = obs.summary()
+    assert snapshot["stream_counts"] == {
+        "deliveries": 0,
+        "repeated_logical_ids": 0,
+        "first_confirmations": 2,
+    }
+    assert obs.samples[-1].confirmed_logical_ingress_observed == 1
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux durable directory locking")
 def test_volume_identity_is_persistent_and_refuses_a_damaged_marker(
     tmp_path: Path,
@@ -211,6 +227,7 @@ def test_http_checks_identity_integrity_and_local_origin(
         assert client.get(_PREFIX + "/summary", headers=_HEADERS).status_code == 401
         assert client.get(_PREFIX + "/diagnostics", headers=_HEADERS).status_code == 401
         assert client.get(_PREFIX + "/recovery", headers=_HEADERS).status_code == 401
+        assert client.get(_PREFIX + "/stream", headers=_HEADERS).status_code == 401
         bad_origin = {**_HEADERS, "Origin": "https://example.org"}
         assert client.get(_PREFIX + "/evidence", headers=bad_origin).status_code == 403
         assert (
@@ -218,6 +235,7 @@ def test_http_checks_identity_integrity_and_local_origin(
         )
         assert client.get(_PREFIX + "/recovery", headers=bad_origin).status_code == 403
         authenticated = {**_HEADERS, "Authorization": _OPERATOR}
+        assert client.get(_PREFIX + "/stream", headers=authenticated).status_code == 404
         assert (
             client.post(
                 _PREFIX + "/start",

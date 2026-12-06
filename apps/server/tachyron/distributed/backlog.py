@@ -39,9 +39,9 @@ async def _inventory(
     last: int,
     count: int,
     cancelled: Callable[[], bool],
-) -> tuple[dict[str, dict[str, Event]], int]:
+) -> tuple[dict[str, dict[str, Event]], list[tuple[int, str | None, str | None]]]:
     inventory: dict[str, dict[str, Event]] = {}
-    invalid = 0
+    scanned: list[tuple[int, str | None, str | None]] = []
     sequence = first
     for _ in range(count):
         if cancelled():
@@ -53,10 +53,12 @@ async def _inventory(
         try:
             event = Event.decode(item.subject or "", item.data or b"")
         except (ValueError, TypeError):
-            invalid += 1
+            scanned.append((item.seq, None, None))
             continue
-        inventory.setdefault(event.key, {})[event.digest] = event
-    return inventory, invalid
+        key, digest = event.key, event.digest
+        scanned.append((item.seq, key, digest))
+        inventory.setdefault(key, {})[digest] = event
+    return inventory, scanned
 
 
 async def audit_backlog(
@@ -91,7 +93,7 @@ async def audit_backlog(
             or not 0 <= count <= MAX_MESSAGES
         ):
             raise wire.IndeterminateError("Invalid retained broker horizon")
-        inventory, invalid = await _inventory(js, first, last, count, cancelled)
+        inventory, scanned = await _inventory(js, first, last, count, cancelled)
         records: dict[str, str] = {}
         for key, variants in inventory.items():
             if cancelled():
@@ -109,6 +111,7 @@ async def audit_backlog(
     )
     totals = Counter(records.values())
     complete = stable and not totals["unknown"]
+    invalid = sum(row[1] is None for row in scanned)
     return {
         "status": "verified" if complete else "partial",
         "logical_backlog": totals["pending"] if complete else None,
@@ -119,12 +122,15 @@ async def audit_backlog(
             for key, variants in inventory.items()
         ),
         "invalid_records": invalid,
+        "duplicate_records": count - invalid - sum(map(len, inventory.values())),
         "distinct_ids": len(records),
         "broker_records": count,
+        "horizon_stable": stable,
         "first_sequence": first,
         "through_sequence": last,
         "observed_at_unix_seconds": time(),
         "observer_elapsed_seconds": monotonic() - observer_started,
         "records": records,
+        "inventory": scanned,
         "variant_counts": {key: len(variants) for key, variants in inventory.items()},
     }
