@@ -2,6 +2,7 @@
 """Check bounded Cassandra capture projection and offline evidence invariants."""
 
 import json
+import os
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
@@ -11,14 +12,17 @@ from typing import cast
 import pytest
 from fastapi.encoders import jsonable_encoder
 
-from scripts.verify_cassandra_evidence import (
+from scripts.verify_cassandra_evidence import verify_cassandra
+from tachyron.distributed import cassandra_diagnostics
+from tachyron.distributed.cassandra_diagnostics import cassandra_view
+from tachyron.distributed.cassandra_ring import (
     check_capture,
     fingerprint,
-    verify_cassandra,
+    murmur3_token,
 )
-from tachyron.distributed.cassandra_diagnostics import cassandra_view
 
 _WORKLOAD = "a" * 32
+_FIXTURE_TOKEN = -6347278595562711519
 _DEPLOYMENT = "b" * 32
 _SCOPE = "c" * 32
 _HOSTS = [str(number) * 32 for number in range(1, 5)]
@@ -39,7 +43,7 @@ def _capture(now: float) -> dict[str, object]:
             "rack": "rack1",
             "schema_version": "0" * 32,
             "status": "UN",
-            "tokens": [str(index * 10)],
+            "tokens": [str(_FIXTURE_TOKEN + (index - 2) * 10 - 1)],
         }
         for index, host in enumerate(_HOSTS, 1)
     ]
@@ -67,8 +71,8 @@ def _capture(now: float) -> dict[str, object]:
                 "ordinal": 16,
                 "shard": 0,
                 "routing_key_hex": "0020" + "61" * 32 + "0000040000000000",
-                "token": "21",
-                "cql_token": "21",
+                "token": str(_FIXTURE_TOKEN),
+                "cql_token": str(_FIXTURE_TOKEN),
                 "replicas": [_HOSTS[2], _HOSTS[3], _HOSTS[0]],
                 "nodetool_replicas": [_HOSTS[0], _HOSTS[2], _HOSTS[3]],
             }
@@ -79,7 +83,7 @@ def _capture(now: float) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("field", "value", "error"),
     [
-        ("token", "22", "Cassandra token"),
+        ("token", str(_FIXTURE_TOKEN + 1), "Cassandra token"),
         ("routing_key_hex", "a" * 84, "typed composite"),
         ("replicas", _HOSTS[:3], "replica placement"),
         ("nodetool_replicas", _HOSTS[:3], "replica placement"),
@@ -98,6 +102,73 @@ def test_fingerprint_refuses_changes_and_recomputes_the_wraparound() -> None:
     assert check_capture(capture) == 1
     capture["post_ring_id"] = "f" * 64
     with pytest.raises(ValueError, match="stable ring identity"):
+        check_capture(capture)
+
+
+def test_agreeing_tokens_must_still_match_the_composite_key() -> None:
+    capture = _capture(100)
+    placement = cast("list[dict[str, object]]", capture["placements"])[0]
+    altered = str(int(str(placement["token"])) + 1)
+    placement.update(token=altered, cql_token=altered)
+    with pytest.raises(ValueError, match="Murmur3 token"):
+        check_capture(capture)
+
+
+@pytest.mark.parametrize(
+    ("hex_key", "expected"),
+    [
+        ("0020" + "61" * 32 + "0000040000000000", _FIXTURE_TOKEN),
+        ("ff00800102030405ff80", 1733485690312486971),
+        # This nonempty key produces the reserved minimum before normalization.
+        ("653cbefb85ec3111b4e38fa9bc7cbcae", 2**63 - 1),
+        ("", -(2**63)),
+    ],
+)
+def test_cassandra_murmur3_vectors(hex_key: str, expected: int) -> None:
+    assert murmur3_token(bytes.fromhex(hex_key)) == expected
+
+
+@pytest.mark.parametrize(
+    ("defect", "error"),
+    [
+        ("replicas", "replica placement"),
+        ("ownership", "conflicting vnode ownership"),
+        ("tokens", "Murmur3 token"),
+    ],
+)
+def test_live_view_withholds_semantically_invalid_capture(
+    tmp_path: Path, defect: str, error: str
+) -> None:
+    capture = _capture(time())
+    path = tmp_path / "cassandra.json"
+    summary: dict[str, object] = {"mode": "stream", "clock_scope": _SCOPE}
+    path.write_text(json.dumps(capture), encoding="utf-8")
+    assert (
+        cassandra_view("test-project", _DEPLOYMENT, summary, root=tmp_path)["status"]
+        == "observed"
+    )
+
+    if defect == "replicas":
+        row = cast("list[dict[str, object]]", capture["placements"])[0]
+        row.update(replicas=_HOSTS[:3], nodetool_replicas=_HOSTS[:3])
+    elif defect == "ownership":
+        members = cast("list[dict[str, object]]", capture["members"])
+        members[1]["tokens"] = members[0]["tokens"]
+        ring = fingerprint(_PARTITIONER, _RF3, members)
+        capture.update(ring_id=ring, post_ring_id=ring)
+    else:
+        row = cast("list[dict[str, object]]", capture["placements"])[0]
+        row.update(token=str(_FIXTURE_TOKEN + 1), cql_token=str(_FIXTURE_TOKEN + 1))
+
+    size = path.stat().st_size
+    timestamp = path.stat().st_mtime_ns
+    path.write_text(json.dumps(capture), encoding="utf-8")
+    os.utime(path, ns=(timestamp, timestamp))
+    assert path.stat().st_size == size
+    view = cassandra_view("test-project", _DEPLOYMENT, summary, root=tmp_path)
+    assert view["status"] == "indeterminate"
+    assert view["capture"] is None
+    with pytest.raises(ValueError, match=error):
         check_capture(capture)
 
 
@@ -130,15 +201,27 @@ def test_projection_respects_scope_and_coverage(
     assert verification["placement_rows"] == (0 if reference is None else 1)
 
 
-def test_missing_and_expired_captures_remain_distinct(tmp_path: Path) -> None:
+def test_cached_capture_still_ages_and_requires_matching_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     data: dict[str, object] = {"mode": "stream", "clock_scope": _SCOPE}
     assert (
         cassandra_view("test-project", _DEPLOYMENT, data, root=tmp_path)["status"]
         == "unavailable"
     )
+    monkeypatch.setattr(cassandra_diagnostics, "time", lambda: 100.0)
     (tmp_path / "cassandra.json").write_text(
-        json.dumps(_capture(time() - 65)), encoding="utf-8"
+        json.dumps(_capture(100.0)), encoding="utf-8"
     )
+    assert (
+        cassandra_view("test-project", _DEPLOYMENT, data, root=tmp_path)["status"]
+        == "observed"
+    )
+    assert (
+        cassandra_view("test-project", "f" * 32, data, root=tmp_path)["status"]
+        == "indeterminate"
+    )
+    monkeypatch.setattr(cassandra_diagnostics, "time", lambda: 165.0)
     assert (
         cassandra_view("test-project", _DEPLOYMENT, data, root=tmp_path)["status"]
         == "stale"

@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Hans Valerie
 """Bounded projections of operator-captured Cassandra evidence."""
 
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from time import time
@@ -8,6 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from tachyron.distributed.cassandra_ring import check_capture
 from tachyron.processing.dataset import read_input
 from tachyron.processing.models import ProcessingError, ResourceLimits
 
@@ -138,12 +140,22 @@ def _history(root: Path) -> list[HistoricalExperiment]:
         return []
 
 
+@lru_cache(maxsize=4)
+def _validated_capture(raw: bytes) -> Capture | None:
+    """Check bounded immutable file contents once per cached capture."""
+    try:
+        capture = Capture.model_validate_json(raw)
+        check_capture(capture.model_dump(mode="json"))
+    except ValueError:
+        return None
+    return capture
+
+
 def _scoped_capture(
     raw: bytes, project: str, profile: object, deployment: object, scope: object
 ) -> Capture | None:
-    try:
-        capture = Capture.model_validate_json(raw)
-    except ValidationError:
+    capture = _validated_capture(raw)
+    if capture is None:
         return None
     if (
         capture.project,

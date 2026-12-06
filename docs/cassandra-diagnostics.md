@@ -7,6 +7,11 @@ The API reads only bounded files on its read-only mount. It issues no topology
 queries or Docker commands when a browser polls. Application workers never
 require Cassandra administration privileges.
 
+The API checks the ring and placement semantics before projecting a capture.
+It caches validation by the exact bounded file contents and reevaluates
+deployment scope and freshness on each request. Contradictory captures remain
+indeterminate, even if their schema and fingerprints appear consistent.
+
 ## Capture a ring and selected task partitions
 
 ```text
@@ -49,9 +54,11 @@ Availability, per-node mutation persistence and result blob availability each
 require their own evidence.
 
 Retain `cassandra.json` alongside the exact export. The verifier recomputes the
-ring ID, composite key encoding, vnode placement and freshness, and checks the
-exact captured file when supplied. It reports the Cassandra checks separately
-from D5 measurement checks. Legacy exports remain readable.
+ring ID, composite key encoding, signed Murmur3 token, vnode placement and
+freshness, and checks the exact captured file when supplied. For a nonempty
+key, Cassandra maps the reserved minimum hash to the maximum signed token.
+Token calculation and validation use the Python standard library. Legacy
+exports remain readable. [Cassandra partitioner](https://github.com/apache/cassandra/blob/cassandra-5.0.9/src/java/org/apache/cassandra/dht/Murmur3Partitioner.java)
 
 ```text
 python scripts/recompute_distributed.py export.json --cassandra-snapshot cassandra.json

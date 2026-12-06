@@ -15,10 +15,10 @@ from uuid import UUID
 
 if __package__:
     from .collect_distributed_topology import _docker, _roster, _scope
-    from .verify_cassandra_evidence import check_capture, fingerprint, record
+    from .verify_cassandra_evidence import cassandra_ring, record
 else:
     from collect_distributed_topology import _docker, _roster, _scope
-    from verify_cassandra_evidence import check_capture, fingerprint, record
+    from verify_cassandra_evidence import cassandra_ring, record
 
 _ROLES = ("db1", "db2", "db3", "db4")
 _PROBE = Path(__file__).with_name("probe_cassandra_ring.py")
@@ -72,7 +72,9 @@ def _membership(deadline: float, db: str, ring: dict[str, object]) -> dict[str, 
         node["status"] = state
     return {
         **ring,
-        "ring_id": fingerprint(ring["partitioner"], ring["replication"], members),
+        "ring_id": cassandra_ring.fingerprint(
+            ring["partitioner"], ring["replication"], members
+        ),
     }
 
 
@@ -169,7 +171,7 @@ def _capture(
         "post_ring_id": after["ring_id"],
         "requested_partitions": len(tasks),
     }
-    check_capture(capture)
+    cassandra_ring.check_capture(capture)
     return capture
 
 
