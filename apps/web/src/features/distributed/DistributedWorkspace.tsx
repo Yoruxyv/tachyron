@@ -19,6 +19,7 @@ import {
 } from '@/api/distributed';
 import ChartBoundary from '@/components/ChartBoundary';
 import { NodeResources, LatencyTable } from './MeasurementTables';
+import { MatchedPerformancePanel } from './MatchedPerformancePanel';
 import { TopologyPanel } from './TopologyPanel';
 import { RecoveryPanel } from './RecoveryPanel';
 import { CassandraPanel } from './CassandraPanel';
@@ -741,6 +742,7 @@ function OperatorWorkspace({
         <StreamPanel snapshot={snapshot} token={token} lost={lost} />
       )}
       <Performance snapshot={snapshot} />
+      <MatchedPerformancePanel token={token} lost={lost} />
       <LatencyTable latencies={snapshot.latencies} />
       <RecoveryPanel snapshot={snapshot} token={token} lost={lost} />
       <Results snapshot={snapshot} token={token} />

@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from tachyron.distributed.cassandra_diagnostics import cassandra_view
 from tachyron.distributed.contracts import PublishRequest
+from tachyron.distributed.matched_performance import performance_view, read_study
 from tachyron.distributed.resources import node_resources
 from tachyron.distributed.topology import topology_view
 from tachyron.processing import ProcessingError
@@ -98,6 +99,8 @@ def evidence(request: Request) -> JSONResponse:
     preview = _preview(request)
     snapshot = preview.obs.summary(evidence=True)
     _add_infrastructure(preview, snapshot)
+    if preview.topology_project and (study := read_study()) is not None:
+        snapshot["matched_performance"] = study
     data = jsonable_encoder(snapshot)
     return JSONResponse(
         data,
@@ -106,6 +109,14 @@ def evidence(request: Request) -> JSONResponse:
             "Content-Disposition": 'attachment; filename="tachyron-distributed-v1.json"',
         },
     )
+
+
+@router.get("/performance")
+def performance(request: Request) -> JSONResponse:
+    """Return an authenticated historical comparison on explicit request."""
+    preview = _preview(request)
+    study = read_study() if preview.topology_project else None
+    return JSONResponse(performance_view(study), headers=_HEADERS)
 
 
 @router.get("/diagnostics")

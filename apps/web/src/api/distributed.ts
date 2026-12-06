@@ -1,5 +1,6 @@
 import { ApiError } from './benchmarks';
 import { parseCassandraDiagnostics } from './cassandraDiagnostics';
+import { parseMatchedPerformance } from './matchedPerformance';
 import { parseRecovery } from './recovery';
 import { parseStreamDiagnostics } from './streamDiagnostics';
 import { parseTopology } from './topology';
@@ -232,6 +233,16 @@ export async function getRecovery(token: string, signal: AbortSignal) {
   if (!response.ok)
     throw new ApiError('Recovery observations unavailable', response.status);
   return parseRecovery(await response.json());
+}
+
+export async function getMatchedPerformance(
+  token: string,
+  signal: AbortSignal,
+) {
+  const response = await send('/performance', token, signal);
+  if (!response.ok)
+    throw new ApiError('Performance evidence unavailable', response.status);
+  return parseMatchedPerformance(await response.json());
 }
 
 export async function getStreamDiagnostics(token: string, signal: AbortSignal) {

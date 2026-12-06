@@ -88,7 +88,8 @@ async def dial(server: str, user: str, password_file: Path) -> Client:
         password=password.decode("utf-8"),
         inbox_prefix=f"_INBOX.{user}",
         allow_reconnect=False,
-        max_reconnect_attempts=0,
+        # nats-py treats zero as unlimited during the initial connection.
+        max_reconnect_attempts=1,
         connect_timeout=2,
     )
     return client

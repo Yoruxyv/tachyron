@@ -12,7 +12,9 @@ from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
+from nats.aio.client import Client
 from nats.aio.msg import Msg
+from nats.errors import NoServersError
 from nats.errors import TimeoutError as NATSTimeout
 from nats.js import JetStreamContext
 from nats.js.api import PubAck
@@ -22,13 +24,28 @@ from tachyron.remote import wire
 from tachyron.remote.ledger import Ledger, Task
 from tachyron.remote.storage import BatchConflictError, IntegrityError
 from tachyron.remote.stream import consumer
-from tachyron.remote.stream.broker import _submit, publish
+from tachyron.remote.stream.broker import _submit, dial, publish
 from tachyron.remote.stream.consumer import StreamState, Workers, _delivery, reconcile
 from tachyron.remote.stream.events import STREAM, Event, stage
 
 
 def event() -> Event:
     return Event("producer1", uuid4().hex, 0, b"image bytes")
+
+
+def test_dial_exits_when_the_only_broker_refuses_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    password = tmp_path / "password"
+    password.write_text("test-password", encoding="utf8")
+    connect = AsyncMock(side_effect=ConnectionRefusedError)
+    monkeypatch.setattr(Client, "_connect_to_server", connect)
+
+    with pytest.raises(NoServersError):
+        asyncio.run(
+            asyncio.wait_for(dial("nats://broker:4222", "operator", password), 5)
+        )
+    assert connect.await_count == 2
 
 
 def test_bound_subject_and_immutable_identity() -> None:

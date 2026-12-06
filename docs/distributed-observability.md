@@ -1,5 +1,8 @@
 # Distributed observability
 
+The workspace also supports [matched performance evidence](matched-performance.md)
+from operator-verified historical experiments.
+
 ## Version 1 HTTP contract
 
 An operator enables one distributed workload mode on the local API. Clients

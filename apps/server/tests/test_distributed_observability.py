@@ -228,12 +228,16 @@ def test_http_checks_identity_integrity_and_local_origin(
         assert client.get(_PREFIX + "/diagnostics", headers=_HEADERS).status_code == 401
         assert client.get(_PREFIX + "/recovery", headers=_HEADERS).status_code == 401
         assert client.get(_PREFIX + "/stream", headers=_HEADERS).status_code == 401
+        assert client.get(_PREFIX + "/performance", headers=_HEADERS).status_code == 401
         bad_origin = {**_HEADERS, "Origin": "https://example.org"}
         assert client.get(_PREFIX + "/evidence", headers=bad_origin).status_code == 403
         assert (
             client.get(_PREFIX + "/diagnostics", headers=bad_origin).status_code == 403
         )
         assert client.get(_PREFIX + "/recovery", headers=bad_origin).status_code == 403
+        assert (
+            client.get(_PREFIX + "/performance", headers=bad_origin).status_code == 403
+        )
         authenticated = {**_HEADERS, "Authorization": _OPERATOR}
         assert client.get(_PREFIX + "/stream", headers=authenticated).status_code == 404
         assert (
@@ -258,6 +262,11 @@ def test_http_checks_identity_integrity_and_local_origin(
         assert summary.status_code == 200
         assert summary.headers["cache-control"] == "no-store"
         assert summary.json()["states"] == {"succeeded": 1}
+        assert "matched_performance" not in summary.json()
+        performance = client.get(_PREFIX + "/performance", headers=authenticated)
+        assert performance.status_code == 200
+        assert performance.headers["cache-control"] == "no-store"
+        assert performance.json() == {"version": 1, "study": None}
         diagnostics = client.get(_PREFIX + "/diagnostics", headers=authenticated)
         assert diagnostics.status_code == 200
         assert diagnostics.headers["cache-control"] == "no-store"
