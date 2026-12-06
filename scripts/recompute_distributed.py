@@ -230,40 +230,52 @@ def _verify_source(value: object, name: str, *, bound: bool) -> None:
     if not isinstance(value, dict):
         raise TypeError("Invalid evidence source")
     source = cast("dict[str, object]", value)
+    _verify_source_identity(source, name)
+    _verify_source_status(source, bound=bound)
+    _verify_source_sample(source)
+
+
+def _verify_source_identity(source: dict[str, object], name: str) -> None:
+    kind = source.get("kind")
+    authority = source.get("authority")
+    identity = _SOURCE_IDENTITIES.get(name)
+    if not isinstance(authority, str) or (
+        identity is not None and (kind, authority) != identity
+    ):
+        raise ValueError("Invalid evidence source kind or authority")
+    if kind not in ("runtime", "configuration", "historical"):
+        raise ValueError("Invalid evidence source kind")
+
+
+def _verify_source_status(source: dict[str, object], *, bound: bool) -> None:
     kind, status, freshness = (
         source.get(name) for name in ("kind", "status", "freshness")
     )
-    authority = source.get("authority")
-    identity = _SOURCE_IDENTITIES.get(name)
-    if identity is not None and (kind, authority) != identity:
-        raise ValueError("Invalid evidence source kind or authority")
     if status not in ("available", "unavailable", "indeterminate"):
         raise ValueError("Invalid evidence source status")
+    allowed = ("not_applicable",)
     if kind == "runtime":
         allowed = ("fresh", "stale") if status == "available" else ("unknown",)
-    elif kind in ("configuration", "historical"):
-        allowed = ("not_applicable",)
-    else:
-        raise ValueError("Invalid evidence source kind")
-    if freshness not in allowed or not isinstance(authority, str):
+    if freshness not in allowed:
         raise ValueError("Invalid evidence source freshness or authority")
     if kind == "runtime" and not bound and status != "unavailable":
         raise ValueError("Runtime evidence requires a deployment identity")
+
+
+def _verify_source_sample(source: dict[str, object]) -> None:
+    kind, status = source["kind"], source["status"]
     observed = source["observed_at_unix_seconds"]
-    if observed is not None or (kind != "configuration" and status == "available"):
+    if kind == "configuration" or status == "unavailable":
+        _equal(observed, None)
+    elif status == "available" or observed is not None:
         _timestamp(observed)
+    coverage, reason = source.get("coverage"), source.get("reason")
     if status == "available":
-        if (
-            not isinstance(source.get("coverage"), str)
-            or source.get("reason") is not None
-        ):
+        if not isinstance(coverage, str) or reason is not None:
             raise ValueError("Invalid available evidence metadata")
-    elif source.get("coverage") is not None or not isinstance(
-        source.get("reason"), str
-    ):
+        return
+    if coverage is not None or not isinstance(reason, str):
         raise ValueError("Invalid unavailable or indeterminate evidence metadata")
-    if observed is not None and (status == "unavailable" or kind == "configuration"):
-        raise ValueError("Unexpected evidence observation timestamp")
 
 
 def _read_provenance(value: object) -> Provenance:
