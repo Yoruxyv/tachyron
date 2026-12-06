@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from tachyron.distributed.backlog import audit_backlog
 from tachyron.distributed.contracts import PublishRequest
 from tachyron.distributed.observations import Observations, RunState
+from tachyron.distributed.provenance import deployment_identity
 from tachyron.processing import ProcessingError, TransformConfig, build_manifest
 from tachyron.remote import wire
 from tachyron.remote.__main__ import _pins
@@ -102,7 +103,11 @@ class Preview:
         self.workers = Workers(
             config.listen, credentials, _pins(folder / "allow.json"), config.timeout
         )
-        self.obs = Observations(config.mode, tuple(self.workers.pins))
+        self.obs = Observations(
+            config.mode,
+            tuple(self.workers.pins),
+            deployment_identity(config.state, config.mode),
+        )
         self.thread: Thread | None = None
         self.stop = Event()
         self.cancel = Event()

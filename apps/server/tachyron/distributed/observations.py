@@ -11,6 +11,7 @@ from typing import Literal
 from uuid import uuid4
 
 from tachyron.distributed.latency import Interval, distributions
+from tachyron.distributed.provenance import Source, runtime_source
 from tachyron.processing.dataset import read_input
 from tachyron.processing.models import DEFAULT_LIMITS
 from tachyron.processing.processor import output_filename
@@ -61,6 +62,7 @@ class TaskObservation:
     worker: str
     digest: str | None
     size_bytes: int | None
+    owner_boot: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,14 +130,18 @@ class Release:
 class Observations:
     """Keep bounded per-run rows and samples without changing ledger ownership."""
 
-    def __init__(self, mode: Mode, workers: tuple[str, ...]) -> None:
+    def __init__(
+        self, mode: Mode, workers: tuple[str, ...], deployment_id: str | None = None
+    ) -> None:
         self.mode = mode
+        self.deployment_id = deployment_id
         self.enrolled = workers
         self.state: RunState = "idle"
         self.lock = RLock()
         self.boot = uuid4().hex
         self.started = monotonic()
         self.sampled: float | None = None
+        self.sampled_at: float | None = None
         self.read_unconfirmed = False
         self.rows: dict[tuple[str, int], TaskObservation] = {}
         self.results: dict[tuple[str, int], Result] = {}
@@ -152,6 +158,7 @@ class Observations:
         self.replays = 0
         self.broker: dict[str, int | None] | None = None
         self.broker_at: float | None = None
+        self.broker_sampled_at: float | None = None
         self.backlog_audit: dict[str, object] | None = None
         self.intervals: deque[Interval] = deque(maxlen=256)
         self.offer_starts: dict[str, float] = {}
@@ -172,6 +179,7 @@ class Observations:
                     task.worker,
                     task.digest or None,
                     task.size if task.digest else None,
+                    task.boot or None,
                 )
                 for ordinal, task in batch.tasks.items()
             ]
@@ -193,6 +201,7 @@ class Observations:
             self.results.update(files)
             self.workers = workers
             self.sampled = monotonic()
+            self.sampled_at = time()
             self.read_unconfirmed = False
             self._sample()
 
@@ -398,6 +407,7 @@ class Observations:
         with self.lock:
             self.broker = values
             self.broker_at = monotonic()
+            self.broker_sampled_at = time() if values is not None else None
             self._sample()
 
     def _sample(self) -> None:
@@ -432,23 +442,124 @@ class Observations:
         with self.lock:
             return self.results.get((workload, ordinal))
 
+    def _ledger_status(self, age: float | None) -> str:
+        if self.state == "indeterminate" or self.read_unconfirmed:
+            return "indeterminate"
+        if age is None:
+            return "unavailable"
+        if age >= STALE_SECONDS or self.state == "unavailable":
+            return "stale"
+        return "observed"
+
+    def _broker_status(self, now: float) -> str:
+        if self.broker is None:
+            return "unavailable"
+        if self.broker_at is not None and now - self.broker_at < STALE_SECONDS:
+            return "observed"
+        return "stale"
+
+    def _backlog_source(self) -> Source:
+        audit = self.backlog_audit or {}
+        captured = audit.get("observed_at_unix_seconds")
+        if isinstance(captured, (float, int)):
+            coverage = (
+                "audited_watermark" if audit["status"] == "verified" else "partial"
+            )
+            return Source(
+                "historical",
+                "paused_backlog_audit",
+                "available",
+                "not_applicable",
+                captured,
+                coverage,
+            )
+        if audit.get("status") == "indeterminate":
+            return Source(
+                "historical",
+                "paused_backlog_audit",
+                "indeterminate",
+                "not_applicable",
+                None,
+                None,
+                "unconfirmed_read",
+            )
+        return Source(
+            "historical",
+            "paused_backlog_audit",
+            "unavailable",
+            "not_applicable",
+            None,
+            None,
+            "observation_missing",
+        )
+
+    def _provenance(self, now: float, captured: float) -> dict[str, object]:
+        age = None if self.sampled is None else now - self.sampled
+        ledger_status = self._ledger_status(age)
+        ledger_coverage = "partial" if self.mode == "stream" else "bounded_roster"
+        workers_observed = any(
+            worker.incarnation is not None for worker in self.workers
+        )
+        return {
+            "schema_version": 1,
+            "deployment_id": self.deployment_id,
+            "profile": self.mode,
+            "observer_scope": self.boot,
+            "captured_at_unix_seconds": captured,
+            "sources": {
+                "configuration": Source(
+                    "configuration",
+                    "operator_preview_config",
+                    "available",
+                    "not_applicable",
+                    None,
+                    "configured",
+                ),
+                "ledger": runtime_source(
+                    "cassandra_task_ledger",
+                    ledger_status,
+                    self.sampled_at,
+                    ledger_coverage,
+                    self.deployment_id,
+                ),
+                "workers": runtime_source(
+                    "authenticated_worker_sessions",
+                    ledger_status,
+                    self.sampled_at if workers_observed else None,
+                    "bounded_sessions",
+                    self.deployment_id,
+                ),
+                "broker": runtime_source(
+                    "jetstream_consumer_and_stream",
+                    self._broker_status(now),
+                    self.broker_sampled_at,
+                    "transport_counters",
+                    self.deployment_id,
+                ),
+                "logical_backlog": self._backlog_source(),
+                "node_resources": Source(
+                    "runtime",
+                    "container_cgroup_v2",
+                    "unavailable",
+                    "unknown",
+                    None,
+                    None,
+                    "service_lifetime_unbound",
+                ),
+            },
+        }
+
+    def provenance(self) -> dict[str, object]:
+        """Capture an identity-bound description without copying raw D5 samples."""
+        with self.lock:
+            return self._provenance(monotonic(), time())
+
     def summary(self, *, evidence: bool = False) -> dict[str, object]:
         """Copy the latest rows, coverage, and a bounded independently usable window."""
         with self.lock:
             now = monotonic()
+            captured = time()
             age = None if self.sampled is None else now - self.sampled
-            freshness = "unavailable"
-            if self.state == "indeterminate" or self.read_unconfirmed:
-                freshness = "indeterminate"
-            elif age is not None:
-                freshness = (
-                    "stale"
-                    if age >= STALE_SECONDS or self.state == "unavailable"
-                    else "observed"
-                )
-            broker_fresh = (
-                self.broker_at is not None and now - self.broker_at < STALE_SECONDS
-            )
             counts = Counter(row.state for row in self.rows.values())
             intervals = self._latency_rows()
             snapshot: dict[str, object] = {
@@ -456,12 +567,12 @@ class Observations:
                 "mode": self.mode,
                 "state": self.state,
                 "clock_scope": self.boot,
-                "ledger_status": freshness,
+                "ledger_status": self._ledger_status(age),
                 "ledger_coverage": "partial"
                 if self.mode == "stream"
                 else "bounded_roster",
                 "ledger_age_seconds": age,
-                "observed_at_unix_seconds": time(),
+                "observed_at_unix_seconds": captured,
                 "states": dict(counts) if self.rows else None,
                 "attempts": sum(row.attempt for row in self.rows.values())
                 if self.rows
@@ -471,11 +582,7 @@ class Observations:
                 else None,
                 "enrolled": self.enrolled,
                 "workers": self.workers,
-                "broker_status": "observed"
-                if self.broker is not None and broker_fresh
-                else "stale"
-                if self.broker is not None
-                else "unavailable",
+                "broker_status": self._broker_status(now),
                 "broker": self.broker,
                 "logical_backlog": None
                 if self.backlog_audit is None
@@ -491,6 +598,7 @@ class Observations:
                 else list(self.rows.values())[-32:],
             }
             if evidence:
+                snapshot["provenance"] = self._provenance(now, captured)
                 snapshot["transitions"] = list(self.transitions)
                 snapshot["releases"] = list(self.releases)
                 snapshot["worker_samples"] = list(self.worker_samples)

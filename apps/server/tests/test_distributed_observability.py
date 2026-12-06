@@ -2,6 +2,7 @@
 """Distributed API boundaries, observation provenance, and result integrity."""
 
 import asyncio
+import sys
 from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
@@ -12,10 +13,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tachyron import api
-from tachyron.distributed import resources
+from tachyron.distributed import observations, resources
 from tachyron.distributed.contracts import PublishRequest
 from tachyron.distributed.latency import Interval, distributions
 from tachyron.distributed.observations import Observations, Result, TaskObservation
+from tachyron.distributed.provenance import deployment_identity
 from tachyron.distributed.resources import node_resources
 from tachyron.distributed.runtime import Preview
 from tachyron.remote.worker_metrics import WorkerMetrics
@@ -33,6 +35,7 @@ def test_disabled_routes_leave_standalone_healthy(tmp_path: Path) -> None:
     ) as client:
         assert client.get("/health").json() == {"status": "ok"}
         assert client.get(_PREFIX + "/summary", headers=_HEADERS).status_code == 404
+        assert client.get(_PREFIX + "/diagnostics", headers=_HEADERS).status_code == 404
         assert client.post(_PREFIX + "/publish", headers=_HEADERS).status_code == 404
 
 
@@ -48,6 +51,50 @@ def test_observations_keep_broker_and_terminal_authority_separate() -> None:
     assert data["ledger_status"] == "unavailable"
     assert obs.deliveries == 2
     assert obs.replays == 1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux durable directory locking")
+def test_volume_identity_is_persistent_and_refuses_a_damaged_marker(
+    tmp_path: Path,
+) -> None:
+    created = deployment_identity(tmp_path, "batch")
+    assert created is not None
+    assert deployment_identity(tmp_path, "batch") == created
+    assert deployment_identity(tmp_path, "stream") not in (None, created)
+    fresh = tmp_path / "other"
+    fresh.mkdir()
+    assert deployment_identity(fresh, "batch") not in (None, created)
+    marker = tmp_path / ".evidence-batch-v1"
+    marker.write_bytes(b"invalid marker")
+    assert deployment_identity(tmp_path, "batch") is None
+    assert marker.read_bytes() == b"invalid marker"
+
+
+def test_provenance_distinguishes_missing_stale_and_historical_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    obs = Observations("stream", (), _ID)
+    monkeypatch.setattr(observations, "monotonic", lambda: obs.started + 1)
+    monkeypatch.setattr(observations, "time", lambda: 1024.0)
+    obs.broker_sample({"pending": 12})
+    obs.backlog_audit = {"status": "verified", "observed_at_unix_seconds": 1000.0}
+
+    def sources() -> dict[str, observations.Source]:
+        return cast("dict[str, observations.Source]", obs.provenance()["sources"])
+
+    assert sources()["ledger"].status == "unavailable"
+    assert sources()["broker"].freshness == "fresh"
+    assert sources()["broker"].observed_at_unix_seconds == pytest.approx(1024.0)
+    assert sources()["logical_backlog"].kind == "historical"
+    assert sources()["node_resources"].reason == "service_lifetime_unbound"
+    monkeypatch.setattr(observations, "monotonic", lambda: obs.started + 15)
+    assert sources()["broker"].freshness == "stale"
+    assert sources()["broker"].observed_at_unix_seconds == pytest.approx(1024.0)
+    obs.unconfirmed_read()
+    assert sources()["ledger"].status == "indeterminate"
+    restarted = Observations("stream", (), _ID)
+    assert restarted.boot != obs.boot
+    assert restarted.deployment_id == obs.deployment_id
 
 
 def test_rpc_counters_keep_method_and_transport_result() -> None:
@@ -156,8 +203,12 @@ def test_http_checks_identity_integrity_and_local_origin(
     with TestClient(api.create_app(settings), base_url="http://localhost") as client:
         assert client.get(_PREFIX + "/summary").status_code == 403
         assert client.get(_PREFIX + "/summary", headers=_HEADERS).status_code == 401
+        assert client.get(_PREFIX + "/diagnostics", headers=_HEADERS).status_code == 401
         bad_origin = {**_HEADERS, "Origin": "https://example.org"}
         assert client.get(_PREFIX + "/evidence", headers=bad_origin).status_code == 403
+        assert (
+            client.get(_PREFIX + "/diagnostics", headers=bad_origin).status_code == 403
+        )
         authenticated = {**_HEADERS, "Authorization": _OPERATOR}
         assert (
             client.post(
@@ -181,6 +232,14 @@ def test_http_checks_identity_integrity_and_local_origin(
         assert summary.status_code == 200
         assert summary.headers["cache-control"] == "no-store"
         assert summary.json()["states"] == {"succeeded": 1}
+        diagnostics = client.get(_PREFIX + "/diagnostics", headers=authenticated)
+        assert diagnostics.status_code == 200
+        assert diagnostics.headers["cache-control"] == "no-store"
+        assert diagnostics.json()["observer_scope"] == obs.boot
+        evidence = client.get(_PREFIX + "/evidence", headers=authenticated).json()
+        assert evidence["version"] == 1
+        assert evidence["provenance"]["observer_scope"] == evidence["clock_scope"]
+        assert evidence["provenance"]["sources"] == diagnostics.json()["sources"]
         assert (
             client.get(_PREFIX + f"/results/{_ID}/0", headers=authenticated).status_code
             == 503

@@ -18,6 +18,7 @@ The standalone API and history keep their existing schemas.
 | POST   | `/backlog-audit`                  | Reconcile the full retained logical roster while the consumer is paused |
 | GET    | `/results/{workload}/{ordinal}`   | Verify and return a committed grayscale result                          |
 | GET    | `/evidence`                       | Export the bounded raw observation window as versioned JSON             |
+| GET    | `/diagnostics`                    | Describe evidence provenance and the active observer scope              |
 | GET    | `/metrics`                        | Optional Prometheus exposition                                          |
 
 The API accepts no paths or connection URLs from clients. Workload start
@@ -115,6 +116,9 @@ docker compose -f compose.stream.yaml -f compose.observability.stream.yaml --pro
 ```
 
 ## Evidence and operational limits
+
+The [evidence identity contract](distributed-evidence.md) defines deployment and
+observer scope for `/diagnostics` and the additive `provenance` export field.
 
 The evidence export retains up to 60 sampled observations and 256 applied
 task transitions. Each transition carries observer elapsed seconds, the

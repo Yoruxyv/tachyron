@@ -90,6 +90,14 @@ def evidence(request: Request) -> JSONResponse:
     )
 
 
+@router.get("/diagnostics")
+def diagnostics(request: Request) -> JSONResponse:
+    """Describe the current scoped evidence sources without collecting new samples."""
+    return JSONResponse(
+        jsonable_encoder(_preview(request).obs.provenance()), headers=_HEADERS
+    )
+
+
 @router.post("/start")
 def start(request: Request) -> JSONResponse:
     """Accept a start request for the sole configured deployment slot."""

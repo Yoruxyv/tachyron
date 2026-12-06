@@ -9,6 +9,16 @@ from itertools import pairwise
 from math import isclose
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
+from uuid import UUID
+
+_SOURCE_KINDS = {
+    "configuration": "configuration",
+    "ledger": "runtime",
+    "workers": "runtime",
+    "broker": "runtime",
+    "logical_backlog": "historical",
+    "node_resources": "runtime",
+}
 
 
 class Task(TypedDict):
@@ -64,6 +74,8 @@ class Backlog(TypedDict):
 class Evidence(TypedDict):
     version: int
     clock_scope: str
+    mode: NotRequired[str]
+    provenance: NotRequired[object]
     rows: list[Task]
     samples: list[Point]
     states: dict[str, int] | None
@@ -177,14 +189,114 @@ def recompute(data: Evidence) -> dict[str, object]:
     }
 
 
+def _scope_id(value: object) -> str:
+    if not isinstance(value, str) or len(value) != 32 or UUID(value).hex != value:
+        raise ValueError("Invalid provenance identity")
+    return value
+
+
+def _timestamp(value: object) -> None:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value < 2**53
+    ):
+        raise ValueError("Invalid provenance timestamp")
+
+
+def _verify_source(value: object, expected_kind: str | None) -> None:
+    if not isinstance(value, dict):
+        raise TypeError("Invalid evidence source")
+    source = cast("dict[str, object]", value)
+    kind, status, freshness = (
+        source.get(name) for name in ("kind", "status", "freshness")
+    )
+    if expected_kind is not None and kind != expected_kind:
+        raise ValueError("Invalid evidence source kind")
+    if status not in ("available", "unavailable", "indeterminate"):
+        raise ValueError("Invalid evidence source status")
+    if kind == "runtime":
+        allowed = ("fresh", "stale") if status == "available" else ("unknown",)
+    elif kind in ("configuration", "historical"):
+        allowed = ("not_applicable",)
+    else:
+        raise ValueError("Invalid evidence source kind")
+    if freshness not in allowed or not isinstance(source.get("authority"), str):
+        raise ValueError("Invalid evidence source freshness or authority")
+    observed = source["observed_at_unix_seconds"]
+    if observed is not None or (kind != "configuration" and status == "available"):
+        _timestamp(observed)
+    if status == "available" and not isinstance(source.get("coverage"), str):
+        raise ValueError("Missing observation coverage")
+
+
+def provenance_scope(value: object) -> tuple[str | None, str, str]:
+    """Read a saved identity after validating the versioned source envelope."""
+    if not isinstance(value, dict):
+        raise TypeError("Missing or malformed evidence provenance")
+    data = cast("dict[str, object]", value)
+    version = data.get("schema_version")
+    if not isinstance(version, int) or isinstance(version, bool) or version != 1:
+        raise ValueError("Unsupported evidence provenance version")
+    profile = data.get("profile")
+    if not isinstance(profile, str) or profile not in ("batch", "stream"):
+        raise ValueError("Invalid evidence profile")
+    _timestamp(data.get("captured_at_unix_seconds"))
+    raw_sources = data.get("sources")
+    if not isinstance(raw_sources, dict):
+        raise TypeError("Missing evidence sources")
+    sources = cast("dict[str, object]", raw_sources)
+    if not _SOURCE_KINDS.keys() <= sources.keys():
+        raise ValueError("Missing evidence sources")
+    for name, source in sources.items():
+        _verify_source(source, _SOURCE_KINDS.get(name))
+    deployment = data["deployment_id"]
+    return (
+        None if deployment is None else _scope_id(deployment),
+        profile,
+        _scope_id(data.get("observer_scope")),
+    )
+
+
+def _verify_scope(evidence: Evidence, reference: Path | None) -> None:
+    if "provenance" not in evidence and reference is None:
+        return
+    deployment, profile, observer = provenance_scope(evidence.get("provenance"))
+    _equal((profile, observer), (evidence.get("mode"), evidence["clock_scope"]))
+    if reference is not None:
+        with reference.open("rb") as stream:
+            raw = stream.read(262145)
+        if len(raw) > 262144:
+            raise ValueError("Diagnostics reference exceeds its byte limit")
+        if deployment is None or provenance_scope(json.loads(raw)) != (
+            deployment,
+            profile,
+            observer,
+        ):
+            raise ValueError(
+                "Evidence scope does not match the supplied diagnostics reference"
+            )
+
+
 def main() -> None:
     """Print a reproducible verification result for one evidence export."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
+    parser.add_argument(
+        "--reference", type=Path, help="compare identity with saved diagnostics"
+    )
     args = parser.parse_args()
-    with args.evidence.open(encoding="utf-8-sig") as evidence:
-        raw = cast("Evidence", json.load(evidence))
-        sys.stdout.write(json.dumps(recompute(raw), indent=2) + "\n")
+    try:
+        with args.evidence.open(encoding="utf-8-sig") as evidence:
+            parsed: object = json.load(evidence)
+        if not isinstance(parsed, dict):
+            raise TypeError("Evidence must be a JSON object")
+        raw = cast("Evidence", parsed)
+        _verify_scope(raw, args.reference)
+        result = recompute(raw)
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        parser.error(str(error))
+    sys.stdout.write(json.dumps(result, indent=2) + "\n")
 
 
 if __name__ == "__main__":
