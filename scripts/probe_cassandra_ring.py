@@ -3,21 +3,11 @@
 
 import json
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager
+from importlib import import_module
 from typing import Protocol, cast
 from uuid import UUID
-
-from cassandra import ConsistencyLevel, __version__
-from cassandra.cluster import (
-    EXEC_PROFILE_DEFAULT,
-    Cluster,
-    ExecutionProfile,
-)
-from cassandra.metadata import Murmur3Token
-from cassandra.policies import (
-    FallthroughRetryPolicy,
-    WhiteListRoundRobinPolicy,
-)
 
 _KEYSPACE = "tachyron_batch"
 _QUERY = (
@@ -88,6 +78,49 @@ class _Cluster(Protocol):
     def connect(self) -> _Session: ...
 
 
+class _Driver(Protocol):
+    __version__: str
+
+    class ConsistencyLevel:
+        LOCAL_QUORUM: int
+
+
+class _ExecutionProfile(Protocol):
+    def __call__(
+        self,
+        *,
+        load_balancing_policy: object,
+        retry_policy: object,
+        request_timeout: int,
+    ) -> object: ...
+
+
+class _ClusterFactory(Protocol):
+    def __call__(
+        self,
+        contact_points: list[str],
+        *,
+        connect_timeout: int,
+        control_connection_timeout: int,
+        execution_profiles: dict[object, object],
+    ) -> AbstractContextManager[_Cluster]: ...
+
+
+class _Clusters(Protocol):
+    EXEC_PROFILE_DEFAULT: object
+    ExecutionProfile: _ExecutionProfile
+    Cluster: _ClusterFactory
+
+
+class _Policies(Protocol):
+    WhiteListRoundRobinPolicy: Callable[[list[str]], object]
+    FallthroughRetryPolicy: Callable[[], object]
+
+
+class _Tokens(Protocol):
+    Murmur3Token: _Hasher
+
+
 def _member(row: _Row, endpoint: str, roles: dict[str, str]) -> dict[str, object]:
     return {
         "host_id": row.host_id.hex,
@@ -130,7 +163,6 @@ def _ring(
     if owners != observed_owners:
         raise ValueError("Driver and server token ownership differ")
     return {
-        "driver_version": __version__,
         "cassandra_version": local.release_version,
         "partitioner": local.partitioner,
         "query_host": local.host_id.hex,
@@ -140,10 +172,15 @@ def _ring(
 
 
 def _placements(
-    cluster: _Cluster, session: _Session, tasks: list[tuple[str, int]]
+    cluster: _Cluster,
+    session: _Session,
+    tasks: list[tuple[str, int]],
+    *,
+    hasher: _Hasher,
+    consistency: int,
 ) -> list[dict[str, object]]:
     prepared = session.prepare(_QUERY)
-    prepared.consistency_level = ConsistencyLevel.LOCAL_QUORUM
+    prepared.consistency_level = consistency
     rows: list[dict[str, object]] = []
     for workload, ordinal in tasks:
         shard = ordinal % 16
@@ -158,7 +195,7 @@ def _placements(
                 "ordinal": ordinal,
                 "shard": shard,
                 "routing_key_hex": key.hex(),
-                "token": str(cast("_Hasher", Murmur3Token).from_key(key).value),
+                "token": str(hasher.from_key(key).value),
                 "cql_token": str(result.task_token),
                 "replicas": sorted(
                     replica.host_id.hex
@@ -174,24 +211,46 @@ def main() -> None:
     roles = cast("dict[str, str]", json.loads(sys.argv[1]))
     tasks = cast("list[tuple[str, int]]", json.loads(sys.argv[2]))
     address = next(endpoint for endpoint, role in roles.items() if role == "db1")
-    profile = ExecutionProfile(
-        load_balancing_policy=WhiteListRoundRobinPolicy([address]),
-        retry_policy=FallthroughRetryPolicy(),
+    driver = cast("_Driver", import_module("cassandra"))
+    clusters = cast("_Clusters", import_module("cassandra.cluster"))
+    policies = cast("_Policies", import_module("cassandra.policies"))
+    tokens = cast("_Tokens", import_module("cassandra.metadata"))
+    profile = clusters.ExecutionProfile(
+        load_balancing_policy=policies.WhiteListRoundRobinPolicy([address]),
+        retry_policy=policies.FallthroughRetryPolicy(),
         request_timeout=3,
     )
-    with Cluster(
+    with clusters.Cluster(
         [address],
         connect_timeout=4,
         control_connection_timeout=4,
-        execution_profiles={EXEC_PROFILE_DEFAULT: profile},
-    ) as connection:
-        cluster = cast("_Cluster", connection)
+        execution_profiles={clusters.EXEC_PROFILE_DEFAULT: profile},
+    ) as cluster:
         session = cluster.connect()
         before = _ring(cluster, session, roles)
-        placements = _placements(cluster, session, tasks) if tasks else []
+        placements = (
+            _placements(
+                cluster,
+                session,
+                tasks,
+                hasher=tokens.Murmur3Token,
+                consistency=driver.ConsistencyLevel.LOCAL_QUORUM,
+            )
+            if tasks
+            else []
+        )
         if before != _ring(cluster, session, roles):
             raise ValueError("Cassandra metadata changed during the CQL probe")
-        sys.stdout.write(json.dumps({**before, "placements": placements}) + "\n")
+        sys.stdout.write(
+            json.dumps(
+                {
+                    **before,
+                    "driver_version": driver.__version__,
+                    "placements": placements,
+                }
+            )
+            + "\n"
+        )
 
 
 if __name__ == "__main__":
