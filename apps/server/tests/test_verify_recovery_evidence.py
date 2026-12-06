@@ -74,6 +74,146 @@ def test_contradictory_recovery_claims_fail(
         verify_recovery(_export(changes), None)
 
 
+@pytest.mark.parametrize(
+    ("state", "reason"), [("active", "lease_renewed"), ("succeeded", "succeeded")]
+)
+def test_transition_rejects_zero_attempt_without_an_owner(
+    state: str, reason: str
+) -> None:
+    evidence = _export(
+        {
+            "after_state": state,
+            "reason": reason,
+            "attempt": 0,
+            "previous_attempt": 0,
+            "worker": "",
+            "owner_boot": "",
+            "previous_owner_boot": "",
+            "incarnation": "",
+        }
+    )
+    evidence["rows"] = []
+    with pytest.raises(ValueError, match="state, attempt, and revision"):
+        verify_recovery(evidence, None)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"worker": ""}, "assigned worker identity"),
+        ({"incarnation": ""}, "assigned worker incarnation"),
+        ({"owner_boot": "", "previous_owner_boot": ""}, "assigned owner boot"),
+        (
+            {
+                "before_state": "queued",
+                "reason": "claimed",
+                "attempt": 2,
+                "owner_boot": _NEW,
+                "lease_until_ms": 1,
+                "previous_owner_boot": "",
+            },
+            "assigned owner boot",
+        ),
+    ],
+)
+def test_attempt_requires_complete_ownership_without_a_predecessor(
+    changes: dict[str, object],
+    message: str,
+) -> None:
+    fields: dict[str, object] = {
+        "after_state": "active",
+        "reason": "lease_renewed",
+        **changes,
+    }
+    evidence = _export(fields)
+    evidence["rows"] = []
+    with pytest.raises(ValueError, match=message):
+        verify_recovery(evidence, None)
+
+
+@pytest.mark.parametrize("state", ["active", "succeeded", "exhausted"])
+def test_ledger_row_rejects_impossible_unassigned_state_without_history(
+    state: str,
+) -> None:
+    data = _export()
+    data["rows"] = [
+        {
+            **_TASK,
+            "state": state,
+            "revision": 3,
+            "attempt": 0,
+            "worker": "",
+            "owner_boot": None,
+            "incarnation": None,
+        }
+    ]
+    data["transitions"] = []
+    with pytest.raises(ValueError, match="state, attempt, and revision"):
+        verify_recovery(data, None)
+
+
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ("queued", None),
+        ("image_failed", "invalid_input"),
+        ("cancelled", "operator_cancelled"),
+        ("cancelled", "recovered_cancellation"),
+    ],
+)
+def test_legitimate_unassigned_rows(state: str, reason: str | None) -> None:
+    evidence = _export(
+        {
+            "before_state": "queued",
+            "after_state": state,
+            "reason": reason,
+            "revision": 1,
+            "previous_revision": 0,
+            "attempt": 0,
+            "previous_attempt": 0,
+            "worker": "",
+            "owner_boot": "",
+            "previous_owner_boot": "",
+            "incarnation": "",
+        }
+    )
+    evidence["rows"] = [
+        {
+            **_TASK,
+            "state": state,
+            "revision": 0 if reason is None else 1,
+            "attempt": 0,
+            "worker": "",
+            "owner_boot": None,
+            "incarnation": None,
+        }
+    ]
+    if reason is None:
+        evidence["transitions"] = []
+    checked = verify_recovery(evidence, None)
+    assert checked is not None
+    assert checked["transitions_observed"] == (0 if reason is None else 1)
+
+
+def test_terminal_row_can_retain_its_previous_coordinator_with_no_history() -> None:
+    evidence = _export()
+    evidence["rows"] = [
+        {
+            **_TASK,
+            "state": "succeeded",
+            "revision": 4,
+            "attempt": 2,
+            "worker": "worker1",
+            "owner_boot": _OLD,
+            "incarnation": "1" * 32,
+        }
+    ]
+    evidence["transitions"] = []
+    checked = verify_recovery(evidence, None)
+    assert checked is not None
+    assert checked["transitions_observed"] == 0
+
+
 def test_reference_only_corroborates_matching_records(tmp_path: Path) -> None:
     data = _export()
     internal = verify_recovery(data, None)

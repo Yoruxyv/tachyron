@@ -8,7 +8,14 @@ from pathlib import Path
 from typing import cast
 from uuid import UUID
 
-_STATES = {"queued", "active", "succeeded", "exhausted", "cancelled", "image_failed"}
+_ATTEMPT_RANGES = {
+    "queued": (0, 2),
+    "active": (1, 3),
+    "succeeded": (1, 3),
+    "exhausted": (3, 3),
+    "cancelled": (0, 3),
+    "image_failed": (0, 3),
+}
 
 
 def _record(value: object) -> dict[str, object]:
@@ -68,35 +75,65 @@ def _state(row: Mapping[str, object], state_field: str) -> tuple[object, ...]:
     return (row[state_field], row["attempt"], *_owner(row))
 
 
+def _check_task_attempt(state: object, attempt: int, revision: int) -> None:
+    limits = _ATTEMPT_RANGES.get(state) if isinstance(state, str) else None
+    if limits is None:
+        raise ValueError("Invalid recovery task state")
+    minimum, maximum = limits
+    _require(
+        minimum <= attempt <= maximum and revision >= attempt,
+        "state, attempt, and revision",
+    )
+
+
+def _owner_boot(value: object, attempt: int) -> str | None:
+    if attempt == 0:
+        _require(value in (None, ""), "unassigned owner boot")
+        return None
+    _require(value not in (None, ""), "missing assigned owner boot")
+    return _uuid(value)
+
+
+def _check_task_owner(row: Mapping[str, object], attempt: int) -> str | None:
+    owner = _owner_boot(row["owner_boot"], attempt)
+    worker, incarnation = row["worker"], row["incarnation"]
+    if attempt == 0:
+        _require(
+            worker == "" and incarnation in (None, ""), "unassigned worker identity"
+        )
+        return owner
+    _require(
+        isinstance(worker, str) and 0 < len(worker) <= 128, "assigned worker identity"
+    )
+    _require(incarnation not in (None, ""), "missing assigned worker incarnation")
+    _uuid(incarnation)
+    return owner
+
+
 def _check_transition(row: Mapping[str, object]) -> None:
     revision = _integer(row["revision"])
+    previous_revision = _integer(row["previous_revision"])
     attempt = _integer(row["attempt"], 3)
     previous_attempt = _integer(row["previous_attempt"], 3)
     before, after = row["before_state"], row["after_state"]
     reason = row["reason"]
-    _require(
-        revision == _integer(row["previous_revision"]) + 1, "nonconsecutive revision"
-    )
-    _require(
-        before in ("queued", "active") and after in _STATES,
-        "unknown or terminal prior state",
-    )
-    _require(
-        attempt == previous_attempt + (reason == "claimed") and revision >= attempt,
-        "attempt progression",
-    )
-    _ownership_transition(row)
+    _require(revision == previous_revision + 1, "nonconsecutive revision")
+    _require(before in ("queued", "active"), "unknown or terminal prior state")
+    _require(attempt == previous_attempt + (reason == "claimed"), "attempt progression")
+    _check_task_attempt(before, previous_attempt, previous_revision)
+    _check_task_attempt(after, attempt, revision)
+    _ownership_transition(row, previous_attempt, attempt)
     _transition_reason(reason, before, after, attempt)
 
 
-def _ownership_transition(row: Mapping[str, object]) -> None:
+def _ownership_transition(
+    row: Mapping[str, object], previous_attempt: int, attempt: int
+) -> None:
     acting = _uuid(row["boot"])
-    old = _uuid(row["previous_owner_boot"]) if row["previous_owner_boot"] else ""
-    owner = _uuid(row["owner_boot"]) if row["owner_boot"] else ""
-    if owner:
-        _uuid(row["incarnation"])
+    old = _owner_boot(row["previous_owner_boot"], previous_attempt)
+    owner = _check_task_owner(row, attempt)
     if row["reason"] == "claimed":
-        _require(owner == acting and bool(row["worker"]), "claim owner identity")
+        _require(owner == acting, "claim owner identity")
         _require(_integer(row["lease_until_ms"]) > 0, "claim lease")
     else:
         _require(owner == old, "changed owner outside claim")
@@ -173,7 +210,11 @@ def _check_rows(
     revisions: Mapping[tuple[str, int, int], dict[str, object]],
 ) -> None:
     for row in rows:
-        transition = revisions.get((*_key(row), _integer(row["revision"])))
+        revision = _integer(row["revision"])
+        attempt = _integer(row["attempt"], 3)
+        _check_task_attempt(row["state"], attempt, revision)
+        _check_task_owner(row, attempt)
+        transition = revisions.get((*_key(row), revision))
         if transition is not None:
             _require(
                 _state(row, "state") == _state(transition, "after_state"),
