@@ -68,6 +68,40 @@ it('keeps list scrolling inside the popup and dismisses on a new document scroll
   expect(trigger).toHaveValue('a');
 });
 
+it('keeps the keyboard highlight when a resize notification arrives after placement', async () => {
+  const user = userEvent.setup();
+  render(<Harness />);
+  const trigger = screen.getByRole('combobox');
+  await user.tab();
+  await user.keyboard('{ArrowDown}{ArrowDown}');
+  const intended = screen.getByRole('option', { name: 'Charlie' });
+
+  fireEvent(window, new Event('resize'));
+
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute('aria-activedescendant', intended.id);
+  await user.keyboard('{Enter}');
+  expect(trigger).toHaveValue('c');
+});
+
+it('dismisses without selecting when the viewport actually changes size', async () => {
+  const user = userEvent.setup();
+  render(<Harness />);
+  const trigger = screen.getByRole('combobox');
+  await user.tab();
+  await user.keyboard('{ArrowDown}{ArrowDown}');
+
+  vi.stubGlobal('innerWidth', window.innerWidth - 100);
+  try {
+    fireEvent(window, new Event('resize'));
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveValue('a');
+    expect(trigger).toHaveFocus();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('navigates enabled options without changing selection until committed and restores focus', async () => {
   const user = userEvent.setup();
   render(<Harness />);

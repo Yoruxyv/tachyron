@@ -208,6 +208,8 @@ export default function Select({
   useEffect(() => {
     if (!open) return;
     const openedAt = performance.now();
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
     /**
      * Dismiss the option list when interaction occurs outside its owner.
      *
@@ -234,14 +236,20 @@ export default function Select({
       )
         setOpen(false);
     }
-    /** Dismiss the menu and release the effect-owned listeners. */
-    const close = () => setOpen(false);
+    // A resize notification can arrive after the popup uses the new size.
+    function resized() {
+      if (
+        window.innerWidth !== viewportWidth ||
+        window.innerHeight !== viewportHeight
+      )
+        setOpen(false);
+    }
     document.addEventListener('pointerdown', outside);
-    window.addEventListener('resize', close);
+    window.addEventListener('resize', resized);
     window.addEventListener('scroll', scrolled, true);
     return () => {
       document.removeEventListener('pointerdown', outside);
-      window.removeEventListener('resize', close);
+      window.removeEventListener('resize', resized);
       window.removeEventListener('scroll', scrolled, true);
     };
   }, [open]);

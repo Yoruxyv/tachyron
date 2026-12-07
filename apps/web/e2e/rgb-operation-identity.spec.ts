@@ -117,8 +117,12 @@ test('submits both benchmark operations and recovers the same RGB request after 
   });
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await selector(page).press('Enter');
-  await expect(page.getByRole('option')).toHaveText([
+  const operation = selector(page);
+  await operation.scrollIntoViewIfNeeded();
+  await operation.focus();
+  await page.keyboard.press('Enter');
+  const options = page.getByRole('listbox', { name: 'Processing operation' });
+  await expect(options.getByRole('option')).toHaveText([
     'Resize + Grayscale',
     'Resize + RGB',
     'Resize + Gaussian Blur',
@@ -127,10 +131,13 @@ test('submits both benchmark operations and recovers the same RGB request after 
   await page.screenshot({
     path: testInfo.outputPath('benchmark-selector-mobile.png'),
   });
-  await selector(page).press('ArrowDown');
-  await selector(page).press('Enter');
-  await expect(selector(page)).toBeFocused();
-  await expect(selector(page)).toHaveJSProperty('value', rgb);
+  await page.keyboard.press('ArrowDown');
+  const rgbOption = options.getByRole('option', { name: 'Resize + RGB' });
+  await expect(rgbOption).toHaveAttribute('data-highlighted', 'true');
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await page.keyboard.press('Enter');
+  await expect(operation).toBeFocused();
+  await expect(operation).toHaveJSProperty('value', rgb);
 
   let original:
     { id: string; key: string | undefined; body: unknown } | undefined;
