@@ -38,6 +38,9 @@ access-control API.
 
 For batch, pass the dataset directory. Ensure container UID 10001 can read the
 dataset and traverse its directories. The launcher uses the dataset in place.
+Choose separate dataset and private configuration directories. Neither may
+contain the other after resolving filesystem aliases. Startup checks the
+effective dataset mount even for a previously prepared bundle.
 For stream, pass a single image of at most 1 MiB. Preparation copies it into
 the producer's private directory and exposes it to the dashboard as `input`.
 

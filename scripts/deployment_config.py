@@ -20,7 +20,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from scripts.compose_preflight import ROOT, Selection
-from scripts.preflight_config import ConfigError, file_bytes, local_path
+from scripts.preflight_config import (
+    ConfigError,
+    disjoint_batch_dataset,
+    file_bytes,
+    local_path,
+)
 
 CONTAINER_UID = 10001
 STREAM = "TACHYRON_INGRESS_V1"
@@ -370,15 +375,14 @@ def prepare(root: Path, plan: Selection, source: Path) -> None:
         raise ConfigError(
             "Private configuration already exists. Choose a new directory; existing files were preserved."
         )
-    source = source.resolve(strict=True)
     image = None
     if plan.mode == "batch":
-        local_path(str(source))
+        source = disjoint_batch_dataset(source, root)
         with os.scandir(source):
             pass
         dotenv({"TACHYRON_BATCH_INPUT": source.as_posix()})
     else:
-        image = file_bytes(source, 1024 * 1024)
+        image = file_bytes(source.resolve(strict=True), 1024 * 1024)
     dotenv({"DIRECTORY": root.as_posix()})
     root.mkdir(mode=0o700)
     if os.name == "nt":

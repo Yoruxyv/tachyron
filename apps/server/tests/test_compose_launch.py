@@ -68,7 +68,10 @@ def test_preflight_shares_interpolation_with_start(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    env_file = tmp_path / "read only settings.env"
+    private, inputs = tmp_path / "private", tmp_path / "inputs"
+    private.mkdir()
+    inputs.mkdir()
+    env_file = private / "read only settings.env"
     env_file.write_text("TACHYRON_BATCH_ID=template\n", encoding="ascii")
     plan = preflight.Selection("batch", "example", True, True, True, env_file)
     docker = preflight.Docker("docker")
@@ -79,7 +82,7 @@ def test_preflight_shares_interpolation_with_start(
     monkeypatch.setattr(launch, "startup_lock", nullcontext)
     monkeypatch.setattr(launch, "docker_client", Mock(return_value=docker))
     perform = Mock()
-    checked = Mock(return_value={"services": {}})
+    checked = Mock(return_value=batch_mount_model(inputs))
     monkeypatch.setattr(launch, "check_startup", checked)
     for method in (
         "check_namespace",
@@ -240,6 +243,129 @@ def bundle_selection(root: Path, mode: str) -> preflight.Selection:
     return preflight.Selection(
         mode, "fresh-project", True, True, False, root / config.ENV_FILE
     )
+
+
+def dataset_alias(path: Path, target: Path) -> Path:
+    try:
+        path.symlink_to(target, target_is_directory=True)
+    except (NotImplementedError, OSError):
+        pytest.skip("Directory symlinks are unavailable")
+    return path
+
+
+def batch_mount_model(source: Path) -> preflight.Model:
+    return {
+        "services": {
+            "coordinator": {
+                "volumes": [
+                    {
+                        "type": "bind",
+                        "source": str(source),
+                        "target": "/inputs",
+                        "read_only": True,
+                    }
+                ]
+            }
+        }
+    }
+
+
+@pytest.mark.parametrize("alias", [False, True], ids=["direct", "symlink"])
+def test_batch_prepare_refuses_bundle_inside_dataset(
+    tmp_path: Path,
+    local_permissions: None,
+    capsys: pytest.CaptureFixture[str],
+    alias: bool,
+) -> None:
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    root = inputs / SENTINEL
+    dataset = dataset_alias(tmp_path / "alias", inputs) if alias else inputs
+    result = launch.main(
+        [
+            "prepare",
+            "--mode",
+            "batch",
+            "--project",
+            "fresh-project",
+            "--config-dir",
+            str(root),
+            "--input",
+            str(dataset),
+        ]
+    )
+    assert result == 1
+    output = capsys.readouterr()
+    assert "BLOCKER private-config" in output.out
+    assert "must be disjoint" in output.out
+    assert SENTINEL not in output.out + output.err
+    assert not root.exists()
+
+
+@pytest.mark.parametrize(
+    "bind_source", ["parent", "same", "child", "symlink", "sibling"]
+)
+def test_batch_start_checks_effective_dataset_against_existing_bundle(
+    tmp_path: Path,
+    local_permissions: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bind_source: str,
+) -> None:
+    root, inputs = tmp_path / SENTINEL, tmp_path / f"{SENTINEL}-inputs"
+    inputs.mkdir()
+    config.prepare(root, bundle_selection(root, "batch"), inputs)
+    key = root / "tls" / "worker1" / "key.pem"
+    original_key = key.read_bytes()
+    source = {
+        "parent": tmp_path,
+        "same": root,
+        "child": root / "tls",
+        "sibling": inputs,
+    }.get(bind_source)
+    if source is None:
+        source = dataset_alias(tmp_path / "alias", root)
+    monkeypatch.setattr(launch, "startup_lock", nullcontext)
+    monkeypatch.setattr(
+        launch, "docker_client", Mock(return_value=preflight.Docker("docker"))
+    )
+    monkeypatch.setattr(
+        launch, "check_startup", Mock(return_value=batch_mount_model(source))
+    )
+    for method in (
+        "check_namespace",
+        "dashboard_health",
+        "verify_container_files",
+        "verify_operator",
+    ):
+        monkeypatch.setattr(launch, method, Mock())
+    startup = Mock()
+    monkeypatch.setattr(launch, "start_stack", startup)
+
+    result = launch.main(
+        [
+            "start",
+            "--mode",
+            "batch",
+            "--project",
+            "fresh-project",
+            "--config-dir",
+            str(root),
+            "--topology",
+        ]
+    )
+
+    if bind_source == "sibling":
+        assert result == 0
+        startup.assert_called_once()
+    else:
+        assert result == 1
+        startup.assert_not_called()
+        output = capsys.readouterr()
+        assert "BLOCKER private-config" in output.out
+        assert "must be disjoint" in output.out
+        assert SENTINEL not in output.out + output.err
+    assert key.read_bytes() == original_key
 
 
 def test_linux_acl_grants_only_the_service_uid_access_to_mounts(

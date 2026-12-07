@@ -27,7 +27,7 @@ from scripts.compose_preflight import (
     docker_client,
     report,
 )
-from scripts.preflight_config import ConfigError
+from scripts.preflight_config import ConfigError, Model, bind, disjoint_batch_dataset
 
 WAIT_TIMEOUT = 420
 START_TIMEOUT = 720
@@ -316,6 +316,14 @@ def verify_operator(
     )
 
 
+def check_batch_dataset_mount(model: Model, env_file: Path | None) -> None:
+    """Keep the effective coordinator dataset bind separate from the managed bundle."""
+    if env_file is None:
+        raise UsageError
+    dataset = bind(model["services"]["coordinator"], "/inputs")
+    disjoint_batch_dataset(dataset, env_file.parent)
+
+
 def start(plan: Selection) -> None:
     """Check and start the same invocation, keeping failed resources for inspection."""
     with startup_lock():
@@ -330,6 +338,8 @@ def start(plan: Selection) -> None:
                 "compose-config",
                 "Compose inputs changed during preflight. Run startup again.",
             )
+        if plan.mode == "batch":
+            check_batch_dataset_mount(model, plan.env_file)
         args, env = compose_command(plan, settings)
         start_stack(docker, args, env)
         dashboard_health()

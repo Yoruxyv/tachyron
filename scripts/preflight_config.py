@@ -32,6 +32,21 @@ def local_path(value: str) -> Path:
     return path
 
 
+def disjoint_batch_dataset(source: Path, bundle: Path) -> Path:
+    """Resolve the dataset and keep it outside the managed credential tree."""
+    try:
+        dataset = local_path(str(source.resolve(strict=True)))
+        private = bundle.resolve()
+    except RuntimeError:
+        # Python 3.11 and 3.12 can report symlink loops as RuntimeError.
+        raise ValueError from None
+    if dataset.is_relative_to(private) or private.is_relative_to(dataset):
+        raise ConfigError(
+            "The batch dataset and private configuration directories must be disjoint."
+        )
+    return dataset
+
+
 def file_bytes(path: Path, limit: int = 65536) -> bytes:
     """Read a small regular file without accepting device or pipe inputs."""
     if not S_ISREG(path.stat().st_mode):
