@@ -13,6 +13,12 @@
   text-underline-offset: 3px;
 }
 
+.worker-results-source .worker-results-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
 .worker-evidence {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));

@@ -71,6 +71,11 @@ test('compares direct sequential and process-pool execution with verified output
   const serial = table.getByRole('button', { name: 'Sequential' });
   await serial.click();
   await expect(serial).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page
+      .getByRole('group', { name: 'Inspect worker count' })
+      .getByRole('button', { name: 'Seq. (Sequential)' }),
+  ).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('canvas')).toHaveCount(6);
   await page.screenshot({
     path: testInfo.outputPath('sequential-compare.png'),
@@ -90,6 +95,9 @@ test('compares direct sequential and process-pool execution with verified output
   await coverage.getByText('Verification by batch').click();
   await expect(coverage.getByRole('row')).toHaveCount(7);
   await expect(coverage.getByText('Reference warm-up')).toBeVisible();
+  const rawEvidence = page.getByRole('link', {
+    name: /Open raw API evidence/u,
+  });
   await page.screenshot({
     path: testInfo.outputPath('sequential-all-results.png'),
     fullPage: true,
@@ -97,6 +105,9 @@ test('compares direct sequential and process-pool execution with verified output
 
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
+    await expect
+      .poll(async () => (await rawEvidence.boundingBox())?.height ?? 0)
+      .toBeGreaterThanOrEqual(24);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
       .toBeLessThanOrEqual(width);

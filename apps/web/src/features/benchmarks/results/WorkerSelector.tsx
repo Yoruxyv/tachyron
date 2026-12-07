@@ -30,7 +30,7 @@ export default function WorkerSelector({
           <button
             key={count}
             type="button"
-            aria-label={count === 0 ? 'Sequential' : undefined}
+            aria-label={count === 0 ? 'Seq. (Sequential)' : undefined}
             aria-pressed={value === count}
             onClick={() => onChange(count)}
           >
