@@ -4,6 +4,8 @@ This optional deployment runs the built dashboard and one API process on a singl
 machine. Use Docker Engine 28 or newer with the Compose plugin and Linux
 containers. On Windows and macOS, select the Linux engine in Docker Desktop.
 [Docker’s loopback publishing behavior](https://docs.docker.com/engine/network/port-publishing/)
+and the [tested host configurations](deployment-acceptance.md#hosts-and-filesystems)
+describe the network and platform boundaries.
 
 ## Start and use
 

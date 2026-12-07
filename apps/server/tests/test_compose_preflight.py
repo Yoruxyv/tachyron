@@ -56,10 +56,11 @@ def docker_results(model: dict[str, Any] = STANDALONE) -> list[str]:
 
 
 def test_fresh_standalone(docker: Mock, capsys: pytest.CaptureFixture[str]) -> None:
-    docker.side_effect = docker_results()
+    docker.side_effect = [*docker_results(), "null"]
     assert preflight.main([]) == 0
     output = capsys.readouterr().out
     assert "PASS preflight" in output
+    assert "UNKNOWN docker-network-capacity" in output
     assert "UNKNOWN readiness" in output
     assert [call.args[:2] for call in docker.call_args_list] == [
         ("context", "show"),
@@ -70,7 +71,70 @@ def test_fresh_standalone(docker: Mock, capsys: pytest.CaptureFixture[str]) -> N
         ("container", "ls"),
         ("volume", "ls"),
         ("network", "ls"),
+        ("info", "--format"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("subnet", "matching_id", "expected"),
+    [
+        ("192.0.2.0/24", True, "WARNING docker-network-capacity: At most 0"),
+        ("192.0.2.64/26", True, "WARNING docker-network-capacity: At most 1"),
+        ("198.51.100.0/24", True, "INFO docker-network-capacity: At most 2"),
+        ("198.51.100.0/24", False, "UNKNOWN docker-network-capacity"),
+        (SENTINEL, True, "UNKNOWN docker-network-capacity"),
+    ],
+)
+def test_bridge_capacity_preflight(
+    docker: Mock,
+    capsys: pytest.CaptureFixture[str],
+    subnet: str,
+    matching_id: bool,
+    expected: str,
+) -> None:
+    network_id = "a" * 64
+    observed_id = network_id if matching_id else "b" * 64
+    docker.side_effect = [
+        *docker_results(),
+        '[{"Base":"192.0.2.0/24","Size":25}]',
+        network_id,
+        json.dumps([observed_id, [{"Subnet": subnet}, {"Subnet": "2001:db8::/64"}]]),
+    ]
+    assert preflight.main([]) == 0
+    output = capsys.readouterr().out
+    assert expected in output
+    assert "192.0.2." not in output
+    assert network_id not in output
+    assert SENTINEL not in output
+    assert docker.call_args.args == (
+        "network",
+        "inspect",
+        "--format",
+        "[{{json .Id}},{{json .IPAM.Config}}]",
+        network_id,
+    )
+
+
+@pytest.mark.parametrize(
+    "pools",
+    [
+        "[]",
+        '[{"Base":"192.0.2.0/24","Size":true}]',
+        '[{"Base":"192.0.2.0/24","Size":25},{"Base":"192.0.2.0/25","Size":25}]',
+        '[{"Base":"10.0.0.0/8","Size":32}]',
+        SENTINEL,
+        subprocess.TimeoutExpired(SENTINEL, 8),
+    ],
+)
+def test_inconclusive_pool_observations_remain_advisory(
+    docker: Mock, capsys: pytest.CaptureFixture[str], pools: str | BaseException
+) -> None:
+    docker.side_effect = [*docker_results(), pools]
+    assert preflight.main([]) == 0
+    output = capsys.readouterr().out
+    assert "UNKNOWN docker-network-capacity" in output
+    assert SENTINEL not in output
+    assert docker.call_count == len(docker_results()) + 1
 
 
 def test_missing_docker(
@@ -216,7 +280,7 @@ def test_unrelated_prefix_is_not_project_ownership(docker: Mock) -> None:
     output = docker_results()
     output[5] = json.dumps(["a" * 64, "tachyron-d6-backend-1", "tachyron-d6"])
     output[6] = json.dumps(["tachyron_d6_state", "tachyron_d6", "state", "local"])
-    docker.side_effect = output
+    docker.side_effect = [*output, "null"]
     assert preflight.main([]) == 0
 
 
@@ -259,7 +323,7 @@ def test_capacity_does_not_invent_a_launch_threshold(
 ) -> None:
     outputs = docker_results()
     outputs[2] = json.dumps(["linux", "amd64", "29.6.2", cpu, ram, 0])
-    docker.side_effect = outputs
+    docker.side_effect = [*outputs, "null"]
     assert preflight.main([]) == 0
     assert level in capsys.readouterr().out
 
@@ -440,7 +504,7 @@ def test_batch_observer_private_inputs(
     }
     tls = Mock()
     monkeypatch.setattr(preflight, "check_tls", tls)
-    docker.side_effect = [*docker_results(plan), json.dumps(base)]
+    docker.side_effect = [*docker_results(plan), json.dumps(base), "null"]
     if problem == "token-reused":
         with pytest.raises(config.ConfigError, match="TACHYRON_OBSERVABILITY_TOKEN"):
             config.check_observer(

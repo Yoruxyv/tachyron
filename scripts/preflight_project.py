@@ -7,8 +7,9 @@ import os
 import re
 import socket
 from collections.abc import Callable
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 _CONTAINER = (
     '[{{json .ID}},{{json .Names}},{{json (.Label "com.docker.compose.project")}}]'
@@ -23,6 +24,7 @@ _INSPECT = (
 )
 _ID = re.compile(r"[0-9a-f]{64}")
 _PORT = 8000
+_BRIDGE_IPAM = "[{{json .Id}},{{json .IPAM.Config}}]"
 
 
 def rows(text: str) -> list[list[Any]]:
@@ -31,6 +33,88 @@ def rows(text: str) -> list[list[Any]]:
     if any(not isinstance(row, list) for row in data):
         raise ValueError
     return data
+
+
+def reported_subnet(value: object) -> IPv4Network | IPv6Network:
+    """Require a CIDR string in a projected Docker observation."""
+    if not isinstance(value, str) or "/" not in value:
+        raise ValueError
+    return ip_network(value)
+
+
+def reported_ipv4_candidates(value: str) -> list[IPv4Network]:
+    """Expand only a bounded, unambiguous list of reported IPv4 pools."""
+    pools = json.loads(value)
+    if not isinstance(pools, list):
+        raise TypeError
+    bases: list[IPv4Network] = []
+    candidates: list[IPv4Network] = []
+    for pool in cast(list[dict[str, Any]], pools):
+        base = reported_subnet(pool["Base"])
+        if not isinstance(base, IPv4Network):
+            continue
+        size = pool["Size"]
+        if type(size) is not int or not base.prefixlen <= size <= 32:
+            raise ValueError
+        if any(base.overlaps(other) for other in bases):
+            raise ValueError
+        if len(candidates) + 2 ** (size - base.prefixlen) > 4096:
+            raise ValueError
+        bases.append(base)
+        candidates.extend(base.subnets(new_prefix=size))
+    if not candidates:
+        raise ValueError
+    return candidates
+
+
+def bridge_allocations(call: Callable[..., str]) -> list[IPv4Network]:
+    """Observe local bridge allocations by full network ID without printing them."""
+    ids = call(
+        "network",
+        "ls",
+        "--filter",
+        "driver=bridge",
+        "--filter",
+        "scope=local",
+        "--no-trunc",
+        "--format",
+        "{{.ID}}",
+    ).splitlines()
+    # Leave room for the inspect arguments under Windows' command-line limit.
+    if (
+        len(ids) > 128
+        or len(set(ids)) != len(ids)
+        or not all(_ID.fullmatch(item) for item in ids)
+    ):
+        raise ValueError
+    if not ids:
+        return []
+    observations = rows(call("network", "inspect", "--format", _BRIDGE_IPAM, *ids))
+    if sorted(row[0] for row in observations) != sorted(ids):
+        raise ValueError
+    allocations: list[IPv4Network] = []
+    for _, configs in observations:
+        if not isinstance(configs, list):
+            raise TypeError
+        entries = cast(list[dict[str, Any]], configs)
+        if not 1 <= len(entries) <= 8:
+            raise ValueError
+        for config in entries:
+            subnet = reported_subnet(config["Subnet"])
+            if isinstance(subnet, IPv4Network):
+                allocations.append(subnet)
+    return allocations
+
+
+def bridge_candidate_upper_bound(call: Callable[..., str]) -> int:
+    """Count candidates not intersecting an observed local bridge subnet."""
+    candidates = reported_ipv4_candidates(
+        call("info", "--format", "{{json .DefaultAddressPools}}")
+    )
+    allocations = bridge_allocations(call)
+    return sum(
+        not any(slot.overlaps(used) for used in allocations) for slot in candidates
+    )
 
 
 def named_resources(

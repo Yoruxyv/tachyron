@@ -82,6 +82,7 @@ perspectives require verification in the running deployment.
 | `PASS preflight`, exit 0   | The observed prerequisites support a fresh startup attempt.                              |
 | `BLOCKER`, exit 1          | A prerequisite failed or a mandatory check was inconclusive.                             |
 | `WARNING` or `UNKNOWN`     | Review advisory findings, such as capacity, or observations that require runtime access. |
+| `INFO`                     | An advisory measurement with its stated limits.                                          |
 | `BLOCKER usage`, exit 2    | Correct the arguments using `--help`.                                                    |
 | `BLOCKER interrupted`, 130 | The operator interrupted preflight.                                                      |
 
@@ -113,6 +114,13 @@ perspectives require verification in the running deployment.
   Compare with the engine's CPU and total memory and check real headroom on the
   engine host. Checkout filesystem free space can differ from Docker data disk
   free space, especially on Docker Desktop.
+- **Bridge network capacity.** When Docker reports usable IPv4 default address
+  pools, preflight compares their candidate subnets with the observed local bridge
+  allocations. It warns when even that upper bound is below the selected Compose
+  network count. Missing pool definitions or incomplete observations produce
+  `UNKNOWN`. Docker can reserve or exclude more subnets because of other drivers,
+  host routes, or concurrent allocations. See the
+  [launcher capacity guidance](deployment-launcher.md#docker-network-capacity).
 
 ## Readiness after startup
 

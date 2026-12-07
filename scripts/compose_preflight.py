@@ -28,7 +28,11 @@ from scripts.preflight_config import (
     local_path,
     stream_passwords,
 )
-from scripts.preflight_project import dashboard_port, inventory
+from scripts.preflight_project import (
+    bridge_candidate_upper_bound,
+    dashboard_port,
+    inventory,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
@@ -654,11 +658,45 @@ def check_startup(
     return model
 
 
+def report_bridge_capacity(docker: Docker, networks: int) -> None:
+    """Keep partial IPAM observations advisory and sanitized."""
+    try:
+        candidates = bridge_candidate_upper_bound(docker.call)
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        subprocess.TimeoutExpired,
+    ):
+        report(
+            "UNKNOWN",
+            "docker-network-capacity",
+            "Docker's IPv4 pools or local bridge allocations could not be evaluated. Review network capacity before startup.",
+        )
+        return
+    if candidates < networks:
+        report(
+            "WARNING",
+            "docker-network-capacity",
+            f"At most {candidates} reported IPv4 pool candidates remain for {networks} Compose networks. Review engine capacity before startup.",
+        )
+        return
+    report(
+        "INFO",
+        "docker-network-capacity",
+        f"At most {candidates} reported IPv4 pool candidates remain after observed local bridge allocations. Docker allocation is unverified.",
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run preflight and emit only fixed diagnostics and validated measurements."""
     try:
         plan = selection(argv)
-        check_startup(docker_client(), plan)
+        docker = docker_client()
+        model = check_startup(docker, plan)
+        report_bridge_capacity(docker, len(model.get("networks", {})))
     except (UsageError, argparse.ArgumentError):
         report(
             "BLOCKER", "usage", "Unsupported arguments or mode selection. See --help."

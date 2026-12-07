@@ -4,6 +4,8 @@ The launcher prepares private configuration and starts a fresh local Tachyron
 project, and can stop or resume projects it owns. Run it from the checkout with the supported local Docker context
 selected. Use the [deployment preflight guide](deployment-preflight.md) for
 platform requirements, resource limits, and an independent read-only check.
+See [deployment acceptance](deployment-acceptance.md) for the exact live-tested
+configurations and remaining platform and interruption coverage.
 
 ## Choose a deployment
 
@@ -279,20 +281,31 @@ that a network or volume is safe to remove. The launcher retains these
 resources and uses the recorded container and network identities for resume.
 Removing the containers would discard part of that ownership evidence. Docker
 named volumes have no immutable ID exposed by volume inspection.
-If the default pools are exhausted, inspect the selected engine's network
-inventory and coordinate capacity with the engine operator. For a fresh
-deployment use a separate supported engine with free default pools and a free
-loopback dashboard port. Keep retained projects intact until their owner
-reviews their data retention and recovery needs.
+If Docker reports `all predefined address pools have been fully subnetted`, the
+selected engine could not supply an automatic subnet. Changing the Compose
+project name does not free one. Preserve the receipt and any partial resources
+from the attempt. For a fresh deployment, use a separate supported engine with
+available default pools and a free loopback dashboard port if one is available.
+On the original engine, have its operator reconcile the retained project
+inventory and review pool sizing against LAN and VPN routes. Carry out any
+configuration change or retirement of a project in a separate maintenance window
+with its owner's approval. Avoid global network pruning.
 
 With the intended local context selected, inspect the bridge allocations and
 the project's containers before drawing conclusions from an empty network:
 
 ```sh
+docker context show
+docker info --format '{{json .DefaultAddressPools}}'
 docker network ls --filter driver=bridge
 docker network inspect NETWORK_NAME --format '{{json .IPAM.Config}}'
 docker ps --all --filter label=com.docker.compose.project=PROJECT_NAME
 ```
+
+`null` or an empty pool list means Docker did not report configured pools. It can
+still use built-in defaults. A subnet inventory alone cannot confirm future
+allocation. See [Docker subnet allocation](https://docs.docker.com/engine/network/#subnet-allocation)
+for how pool sizes and host routes affect capacity.
 
 ### Backup consistency boundary
 
