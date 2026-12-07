@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Hans Valerie
-"""Prepare and explicitly start a new local Tachyron Compose deployment."""
+"""Prepare, start and manage an owned local Tachyron Compose deployment."""
 
 import argparse
 import json
@@ -9,9 +9,10 @@ from contextlib import contextmanager
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
-from tempfile import gettempdir
 from time import monotonic, sleep
+from typing import Literal
 
+from scripts import deployment_ownership as ownership
 from scripts.compose_preflight import (
     ROOT,
     ComposeSettings,
@@ -19,15 +20,21 @@ from scripts.compose_preflight import (
     PreflightError,
     Selection,
     UsageError,
+    capacity,
     check_namespace,
     check_startup,
     compose_command,
     compose_env,
     deployment_selection,
     docker_client,
+    engine_info,
+    model_services,
+    private_config,
+    render,
     report,
 )
 from scripts.preflight_config import ConfigError, Model, bind, disjoint_batch_dataset
+from scripts.preflight_project import dashboard_port
 
 WAIT_TIMEOUT = 420
 START_TIMEOUT = 720
@@ -77,7 +84,11 @@ def parse(
     parser = argparse.ArgumentParser(
         description=__doc__, exit_on_error=False, allow_abbrev=False
     )
-    parser.add_argument("action", nargs="?", choices=("prepare", "start"))
+    parser.add_argument(
+        "action",
+        nargs="?",
+        choices=("prepare", "start", "status", "stop", "resume", "restart"),
+    )
     parser.add_argument(
         "--mode", choices=("standalone", "batch", "stream"), default="standalone"
     )
@@ -102,13 +113,14 @@ def parse(
     if (
         extra
         or args.action is None
-        or distributed != (args.config_dir is not None)
+        or (not distributed and args.config_dir is not None)
+        or (distributed and args.config_dir is None and args.action != "status")
         or (distributed and args.env_file is not None)
         or (args.action == "prepare" and (not distributed or args.input is None))
-        or (args.action == "start" and args.input is not None)
+        or (args.action != "prepare" and args.input is not None)
     ):
         raise UsageError
-    env_file = args.config_dir / "compose.env" if distributed else args.env_file
+    env_file = args.config_dir / "compose.env" if args.config_dir else args.env_file
     plan = deployment_selection(
         args.mode,
         args.project,
@@ -122,14 +134,14 @@ def parse(
 
 @contextmanager
 def startup_lock() -> Generator[None, None, None]:
-    """Serialize launcher attempts in the current user's temporary directory."""
-    lock = Path(gettempdir()) / "tachyron-compose-start.lock"
+    """Serialize changes within the same protected receipt directory."""
+    lock = ownership.receipt_directory(create=True) / "operation.lock"
     try:
         lock.mkdir(mode=0o700)
     except FileExistsError:
         raise PreflightError(
             "startup-lock",
-            "Another startup may be active. Inspect the launcher lock before retrying.",
+            "Another launcher operation may be active. Inspect the lock before retrying.",
         ) from None
     try:
         yield
@@ -324,6 +336,17 @@ def check_batch_dataset_mount(model: Model, env_file: Path | None) -> None:
     disjoint_batch_dataset(dataset, env_file.parent)
 
 
+def check_running(
+    docker: Docker, plan: Selection, args: list[str], env: dict[str, str]
+) -> None:
+    """Verify process health and access while leaving workload admission to the operator."""
+    dashboard_health()
+    if plan.mode != "standalone":
+        docker.deadline = monotonic() + 35
+        verify_container_files(docker, args, env, plan)
+        verify_operator(docker, args, env, plan.mode)
+
+
 def start(plan: Selection) -> None:
     """Check and start the same invocation, keeping failed resources for inspection."""
     with startup_lock():
@@ -341,20 +364,205 @@ def start(plan: Selection) -> None:
         if plan.mode == "batch":
             check_batch_dataset_mount(model, plan.env_file)
         args, env = compose_command(plan, settings)
+        path = ownership.receipt_path(plan.project)
+        key = ownership.selection_key(docker, plan, args, model, before)
+        ownership.reserve(path, key)
         start_stack(docker, args, env)
-        dashboard_health()
-        if plan.mode == "standalone":
-            return
         docker.deadline = monotonic() + 35
-        verify_container_files(docker, args, env, plan)
-        verify_operator(docker, args, env, plan.mode)
+        current = ownership.observe(docker, plan, model, args, env)
+        if (
+            ownership.selection_key(
+                docker, plan, args, model, fingerprint(plan, settings)
+            )
+            != key
+        ):
+            raise PreflightError(
+                "deployment-selection",
+                "Deployment inputs or engine changed during startup. Inspect the pending project.",
+            )
+        ownership.complete(path, key, current.resources)
+        check_running(docker, plan, args, env)
+
+
+def run_lifecycle_step(
+    docker: Docker, args: list[str], env: dict[str, str], step: Literal["stop", "start"]
+) -> None:
+    """Use Compose ordering and grace periods while keeping all existing resources."""
+    if docker.context is None:
+        raise PreflightError(
+            "docker-context", "A verified local Docker context is required."
+        )
+    options = ["--wait", "--wait-timeout", str(WAIT_TIMEOUT)] if step == "start" else []
+    try:
+        result = subprocess.run(  # noqa: S603 -- Fixed operations on the verified Compose invocation.
+            [docker.executable, "--context", docker.context, *args, step, *options],
+            cwd=ROOT,
+            env=env,
+            timeout=START_TIMEOUT,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if result.returncode:
+            raise OSError
+    except (OSError, subprocess.TimeoutExpired):
+        raise PreflightError(
+            "deployment-transition",
+            "Compose did not confirm the transition. Run status before retrying.",
+        ) from None
+    docker.deadline = monotonic() + 35
+
+
+def confirm_resources(
+    current: ownership.Observation, record: ownership.Ownership
+) -> None:
+    if current.resources != record["resources"]:
+        raise PreflightError(
+            "deployment-conflict",
+            "A recorded container, network or volume was replaced. Preserve remaining resources for inspection.",
+        )
+
+
+def check_resume(
+    docker: Docker, plan: Selection, settings: ComposeSettings, model: Model
+) -> None:
+    """Check current capacity, private inputs and the effective dataset before resuming."""
+    cores, memory = engine_info(docker, plan.mode)
+    services = model["services"]
+    capacity(services, cores, memory)
+    private_config(docker, plan, services, settings)
+    if plan.mode == "batch":
+        check_batch_dataset_mount(model, plan.env_file)
+
+
+def check_resume_port(current: ownership.Observation) -> None:
+    if not current.published and dashboard_port() != "free":
+        raise PreflightError(
+            "dashboard-port",
+            "The loopback dashboard port is occupied or could not be verified.",
+        )
+
+
+def describe_unverified(
+    docker: Docker, plan: Selection, record: ownership.Ownership | None
+) -> None:
+    """Report label-only observations without admitting them as ownership evidence."""
+    count, running, volumes, networks = ownership.scoped_states(docker, plan.project)
+    report(
+        "UNKNOWN",
+        "deployment-owner",
+        f"Unverified project labels show {running}/{count} running containers, {volumes} volumes and {networks} networks.",
+    )
+    if record is None:
+        report(
+            "UNKNOWN", "deployment-status", "No launcher ownership receipt was found."
+        )
+    elif record["resources"] is None:
+        report(
+            "UNKNOWN",
+            "deployment-status",
+            "Initial startup was interrupted or incomplete.",
+        )
+    else:
+        report(
+            "UNKNOWN",
+            "deployment-status",
+            "Supply the original private directory and selection to verify ownership.",
+        )
+
+
+def lifecycle(action: str, plan: Selection) -> None:
+    """Verify the retained project before each project-scoped process transition."""
+    docker = docker_client()
+    path = ownership.receipt_path(plan.project)
+    record = ownership.read_receipt(path)
+    if (
+        record is None
+        or record["resources"] is None
+        or (plan.mode != "standalone" and plan.env_file is None)
+    ):
+        if action == "status":
+            describe_unverified(docker, plan, record)
+            return
+        raise PreflightError(
+            "deployment-owner",
+            "No completed matching launcher ownership receipt. Run status to inspect the project.",
+        )
+    settings = interpolation(plan)
+    inputs = fingerprint(plan, settings)
+    model = render(docker, plan, settings=settings)
+    model_services(model, plan)
+    args, env = compose_command(plan, settings)
+    if record["selection"] != ownership.selection_key(
+        docker, plan, args, model, inputs
+    ):
+        raise PreflightError(
+            "deployment-selection",
+            "The engine, checkout, Compose selection or private configuration changed. Use the original deployment settings.",
+        )
+    current = ownership.observe(docker, plan, model, args, env)
+    confirm_resources(current, record)
+    if action == "status":
+        report(
+            "PASS",
+            "deployment-status",
+            f"Owned project process state is {current.phase}.",
+        )
+        report(
+            "UNKNOWN",
+            "workload-readiness",
+            "Use the dashboard and retained receipts to verify workload state.",
+        )
+        return
+    if action != "stop":
+        check_resume(docker, plan, settings, model)
+        check_resume_port(current)
+    if fingerprint(plan, settings) != inputs:
+        raise PreflightError(
+            "compose-config", "Compose inputs changed during lifecycle checks."
+        )
+    if action in {"stop", "restart"} and current.phase != "stopped":
+        run_lifecycle_step(docker, args, env, "stop")
+        current = ownership.observe(docker, plan, model, args, env)
+        confirm_resources(current, record)
+        if current.phase != "stopped":
+            raise PreflightError(
+                "deployment-partial",
+                "Some owned services have not stopped. Run status before retrying.",
+            )
+    if action == "stop":
+        report(
+            "PASS",
+            "deployment-status",
+            "Owned services are stopped. Containers, volumes and networks were retained.",
+        )
+        return
+    if current.phase != "running":
+        if action == "restart":
+            check_resume_port(current)
+        if record["selection"] != ownership.selection_key(
+            docker, plan, args, model, fingerprint(plan, settings)
+        ):
+            raise PreflightError(
+                "compose-config", "Deployment inputs changed before resume."
+            )
+        run_lifecycle_step(docker, args, env, "start")
+        current = ownership.observe(docker, plan, model, args, env)
+        confirm_resources(current, record)
+        if current.phase != "running":
+            raise PreflightError(
+                "deployment-partial",
+                "Some owned services are not running or healthy. Run status before retrying.",
+            )
+    check_running(docker, plan, args, env)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one explicit launcher operation with sanitized outcomes."""
     try:
         action, plan, root, source = parse(argv)
-        if root is not None:
+        if root is not None and action in {"prepare", "start", "resume", "restart"}:
             from scripts.deployment_config import prepare, verify_bundle  # noqa: PLC0415 -- TLS tooling is distributed-only.
 
             if action == "prepare" and source is not None:
@@ -371,7 +579,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "prepared",
                 "Private configuration matches the selected project.",
             )
-        start(plan)
+        if action == "start":
+            start(plan)
+        elif action == "status":
+            lifecycle(action, plan)
+        else:
+            with startup_lock():
+                lifecycle(action, plan)
     except (UsageError, argparse.ArgumentError):
         report("BLOCKER", "usage", "Unsupported launcher arguments. See --help.")
         return 2

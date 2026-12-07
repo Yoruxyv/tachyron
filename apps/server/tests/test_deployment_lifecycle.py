@@ -1,0 +1,345 @@
+# Copyright (c) 2026 Hans Valerie
+"""Test ownership and lifecycle refusal without modifying Docker resources."""
+
+import json
+import subprocess
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import Mock, call
+
+import pytest
+
+from scripts import compose_launch as launch
+from scripts import compose_preflight as preflight
+from scripts import deployment_config as config
+from scripts import deployment_ownership as owner
+
+PLAN = preflight.Selection("standalone", "tachyron", False, False, False, None)
+RUNNING = owner.Observation("original", "running", True)
+STOPPED = owner.Observation("original", "stopped", False)
+PARTIAL = owner.Observation("original", "partial", False)
+
+
+@pytest.fixture
+def receipt(tmp_path: Path) -> Path:
+    return tmp_path / "deployment.json"
+
+
+@pytest.fixture
+def controller(
+    monkeypatch: pytest.MonkeyPatch, receipt: Path
+) -> tuple[Mock, Mock, Mock]:
+    """Drive the real CLI and receipt with a controlled local engine view."""
+    docker = preflight.Docker("docker")
+    docker.context = "desktop-linux"
+    model: preflight.Model = {
+        "services": {
+            "backend": {},
+            "dashboard": {
+                "ports": [
+                    {
+                        "host_ip": "127.0.0.1",
+                        "published": "8000",
+                        "target": 8080,
+                        "protocol": "tcp",
+                    }
+                ]
+            },
+        }
+    }
+    monkeypatch.setattr(launch, "startup_lock", nullcontext)
+    monkeypatch.setattr(launch, "docker_client", Mock(return_value=docker))
+    monkeypatch.setattr(launch, "render", Mock(return_value=model))
+    monkeypatch.setattr(launch, "interpolation", Mock(return_value=([], {})))
+    monkeypatch.setattr(launch, "dashboard_port", Mock(return_value="free"))
+    monkeypatch.setattr(owner, "receipt_path", Mock(return_value=receipt))
+    monkeypatch.setattr(owner, "selection_key", Mock(return_value="selection"))
+    observe = Mock(return_value=RUNNING)
+    mutate = Mock()
+    probes = Mock()
+    monkeypatch.setattr(owner, "observe", observe)
+    monkeypatch.setattr(launch, "run_lifecycle_step", mutate)
+    monkeypatch.setattr(launch, "check_resume", Mock())
+    monkeypatch.setattr(launch, "check_running", probes)
+    return observe, mutate, probes
+
+
+def test_receipt_remains_pending_until_completed(receipt: Path) -> None:
+    assert owner.read_receipt(receipt) is None
+    owner.reserve(receipt, "selection")
+    assert owner.read_receipt(receipt) == {"selection": "selection", "resources": None}
+    with pytest.raises(preflight.PreflightError, match="already exists"):
+        owner.reserve(receipt, "another")
+    owner.complete(receipt, "selection", "original")
+    assert owner.read_receipt(receipt) == {
+        "selection": "selection",
+        "resources": "original",
+    }
+    assert list(receipt.parent.iterdir()) == [receipt]
+
+
+def test_selection_is_bound_to_engine_and_exact_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    docker = preflight.Docker("docker")
+    monkeypatch.setattr(
+        docker,
+        "call",
+        Mock(side_effect=["engine-a", "engine-b", "engine-a", "engine-a"]),
+    )
+    args = ["compose", "--project-directory", str(preflight.ROOT), "-p", PLAN.project]
+    model: preflight.Model = {"services": {}}
+    original = owner.selection_key(docker, PLAN, args, model, (b"first",))
+    assert owner.selection_key(docker, PLAN, args, model, (b"first",)) != original
+    assert owner.selection_key(docker, PLAN, args, model, (b"updated",)) != original
+    assert (
+        owner.selection_key(
+            docker, PLAN, [*args, "--profile", "extra"], model, (b"first",)
+        )
+        != original
+    )
+
+
+@pytest.mark.parametrize(
+    "registered", [False, True], ids=["foreign", "interrupted-start"]
+)
+def test_unverified_deployment_can_be_inspected_but_not_stopped(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    registered: bool,
+) -> None:
+    if registered:
+        owner.reserve(receipt, "selection")
+    monkeypatch.setattr(owner, "scoped_states", Mock(return_value=(2, 1, 1, 2)))
+    assert launch.main(["status"]) == 0
+    assert "1/2 running containers" in capsys.readouterr().out
+    assert launch.main(["stop"]) == 1
+    controller[0].assert_not_called()
+    controller[1].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("action", "observed", "steps", "probed"),
+    [
+        ("stop", (RUNNING, STOPPED), ["stop"], False),
+        ("stop", (STOPPED,), [], False),
+        ("resume", (STOPPED, RUNNING), ["start"], True),
+        ("resume", (RUNNING,), [], True),
+        ("resume", (PARTIAL, RUNNING), ["start"], True),
+        ("restart", (RUNNING, STOPPED, RUNNING), ["stop", "start"], True),
+    ],
+)
+def test_owned_transitions_preserve_the_same_receipt(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    action: str,
+    observed: tuple[owner.Observation, ...],
+    steps: list[str],
+    probed: bool,
+) -> None:
+    observe, mutate, probes = controller
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    original = receipt.read_bytes()
+    observe.side_effect = observed
+    assert launch.main([action]) == 0
+    assert [invocation.args[3] for invocation in mutate.call_args_list] == steps
+    assert probes.called == probed
+    assert receipt.read_bytes() == original
+
+
+@pytest.mark.parametrize("mode", ["batch", "stream"])
+def test_distributed_resume_keeps_profiles_and_mount_selection(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+) -> None:
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    env_file = bundle / "compose.env"
+    env_file.write_text("", encoding="utf-8")
+    checked = Mock()
+    monkeypatch.setattr(config, "verify_bundle", checked)
+    monkeypatch.setattr(
+        launch, "interpolation", Mock(return_value=(["--env-file", str(env_file)], {}))
+    )
+    monkeypatch.setattr(launch, "model_services", Mock())
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    observe, mutate, probes = controller
+    observe.side_effect = [STOPPED, RUNNING]
+
+    assert (
+        launch.main(
+            [
+                "resume",
+                "--mode",
+                mode,
+                "--project",
+                "test-a",
+                "--config-dir",
+                str(bundle),
+                "--topology",
+            ]
+        )
+        == 0
+    )
+
+    checked.assert_called_once()
+    selection = checked.call_args.args[1]
+    assert selection.project == "test-a"
+    assert selection.files[-1].name == f"compose.topology.{mode}.yaml"
+    mutate.assert_called_once()
+    _, arguments, environment, step = mutate.call_args.args
+    assert step == "start"
+    assert arguments[arguments.index("-p") + 1] == "test-a"
+    assert arguments[arguments.index("--env-file") + 1] == str(env_file)
+    assert environment["COMPOSE_PROFILES"] == (
+        "distributed" if mode == "batch" else "stream"
+    )
+    probes.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["selection", "resource", "missing", "port", "tls"])
+def test_restart_refuses_before_mutation(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    observe, mutate, _ = controller
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    action = "restart"
+    if failure == "selection":
+        monkeypatch.setattr(owner, "selection_key", Mock(return_value="changed"))
+    elif failure == "resource":
+        observe.return_value = owner.Observation("replaced", "stopped", False)
+    elif failure == "missing":
+        observe.side_effect = preflight.PreflightError(
+            "deployment-missing", "Project is missing."
+        )
+    elif failure == "port":
+        observe.return_value = STOPPED
+        action = "resume"
+        monkeypatch.setattr(launch, "dashboard_port", Mock(return_value="occupied"))
+    else:
+        monkeypatch.setattr(
+            launch,
+            "check_resume",
+            Mock(side_effect=preflight.ConfigError("Check TLS credentials.")),
+        )
+    assert launch.main([action]) == 1
+    assert "BLOCKER " in capsys.readouterr().out
+    mutate.assert_not_called()
+
+
+def test_interrupted_stop_preserves_ownership_for_an_explicit_retry(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+) -> None:
+    observe, mutate, _ = controller
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    mutate.side_effect = KeyboardInterrupt
+    assert launch.main(["stop"]) == 130
+    assert owner.read_receipt(receipt) == {
+        "selection": "selection",
+        "resources": "original",
+    }
+    observe.side_effect = [PARTIAL, STOPPED]
+    mutate.side_effect = None
+    assert launch.main(["stop"]) == 0
+    assert [invocation.args[3] for invocation in mutate.call_args_list] == [
+        "stop",
+        "stop",
+    ]
+
+
+def test_stream_initializer_success_is_a_running_stack() -> None:
+    init: preflight.Model = {
+        "Service": "stream-init",
+        "State": "exited",
+        "ExitCode": 0,
+        "Health": "",
+    }
+    consumer: preflight.Model = {
+        "Service": "consumer",
+        "State": "running",
+        "ExitCode": 0,
+        "Health": "healthy",
+    }
+    assert owner.phase([init, consumer]) == "running"
+    assert owner.phase([{**init, "ExitCode": 1}, consumer]) == "partial"
+    assert owner.phase([init, {**consumer, "State": "exited"}]) == "stopped"
+
+
+def test_required_volume_and_network_fingerprints_detect_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    docker = preflight.Docker("docker")
+    model: preflight.Model = {
+        "services": {
+            "backend": {
+                "volumes": [{"type": "volume", "source": "state"}],
+                "networks": {"api": None},
+            },
+        },
+        "volumes": {"state": {"name": "tachyron_state"}},
+        "networks": {"api": {"name": "tachyron_api"}},
+    }
+    volume: list[object] = [
+        "tachyron_state",
+        "initial",
+        "/volume",
+        {"scope": "tachyron"},
+        None,
+    ]
+    network: list[object] = ["tachyron_api", "network-id", {"owned-container": {}}]
+    list_resources = Mock(side_effect=[json.dumps(volume), json.dumps(network)])
+    monkeypatch.setattr(docker, "call", list_resources)
+    original = owner.resource_ids(docker, model, {"owned-container"})
+    assert original == [[volume], [network[:2]]]
+    assert [invocation.args[-1] for invocation in list_resources.call_args_list] == [
+        "tachyron_state",
+        "tachyron_api",
+    ]
+    list_resources.side_effect = [
+        json.dumps([volume[0], "later", *volume[2:]]),
+        json.dumps(network),
+    ]
+    assert owner.resource_ids(docker, model, {"owned-container"}) != original
+    list_resources.side_effect = [json.dumps(volume), json.dumps(network)]
+    with pytest.raises(
+        preflight.PreflightError, match="unverified container attachments"
+    ):
+        owner.resource_ids(docker, model, {"other-container"})
+    list_resources.side_effect = OSError("missing")
+    with pytest.raises(OSError, match="missing"):
+        owner.resource_ids(docker, model, {"owned-container"})
+
+
+def test_compose_steps_reuse_existing_containers_and_sanitize_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    docker = preflight.Docker("docker")
+    docker.context = "desktop-linux"
+    runner = Mock(return_value=subprocess.CompletedProcess([], 0))
+    monkeypatch.setattr(launch.subprocess, "run", runner)
+    args = ["compose", "-p", "tachyron"]
+    launch.run_lifecycle_step(docker, args, {}, "stop")
+    launch.run_lifecycle_step(docker, args, {}, "start")
+    prefix = ["docker", "--context", "desktop-linux", *args]
+    assert [call(invocation.args[0]) for invocation in runner.call_args_list] == [
+        call([*prefix, "stop"]),
+        call([*prefix, "start", "--wait", "--wait-timeout", str(launch.WAIT_TIMEOUT)]),
+    ]
+    runner.side_effect = subprocess.TimeoutExpired("secret", 1)
+    with pytest.raises(preflight.PreflightError, match="did not confirm") as error:
+        launch.run_lifecycle_step(docker, args, {}, "stop")
+    assert "secret" not in str(error.value)
