@@ -2,7 +2,7 @@
 
 The local API serves three workflows over registered datasets. Use
 `/api/jobs` and `/api/benchmarks` for measured comparisons and durable benchmark
-history, `/api/operations` for a single manual, adaptive, or calibration-reuse execution with live
+history, `/api/operations` for manual execution, calibration, or Reuse with live
 telemetry, and `/api/dataset-imports` for local folder registration.
 [Operational API](operational-telemetry.md) · [Dataset imports](dataset-imports.md)
 

@@ -107,6 +107,7 @@ function validRepetitions(request: RunRequest) {
 function submitLabel(mode: ExecutionMode, pending: RunRequest | undefined) {
   if (mode === 'manual') return 'Start manual run';
   if (mode === 'adaptive') return 'Start adaptive run';
+  if (mode === 'full-calibration') return 'Start full-workload calibration';
   if (mode === 'reuse') return 'Start with reused calibration';
   return pending ? 'Retry same submission' : '▷ Run experiment';
 }
@@ -154,6 +155,7 @@ function configurationIsValid(
 ) {
   if (dataset?.error_code !== null || !dataset.input_count) return false;
   if (mode === 'reuse') return true;
+  if (mode === 'full-calibration' && dataset.input_count > 40) return false;
   return (
     validDimension(request.width) &&
     validDimension(request.height) &&
@@ -227,6 +229,7 @@ function ExperimentSummary({
   const configurationCount =
     counts && counts.length + Number(request.include_sequential === true);
   let configurations = 'Chosen during calibration';
+  if (mode === 'full-calibration') configurations = '1W · 4W';
   if (mode === 'reuse') configurations = 'From calibration';
   if (mode === 'manual') configurations = `${fixedWorkers}W`;
   if (benchmark) {
@@ -352,7 +355,10 @@ export default function JobForm({
   const request: RunRequest = pending ?? {
     ...defaults,
     dataset_id: selected,
-    operation: mode === 'adaptive' ? defaultOperation : processingOperation,
+    operation:
+      mode === 'adaptive' || mode === 'full-calibration'
+        ? defaultOperation
+        : processingOperation,
     width: Number(width),
     height: Number(height),
     repetitions: Number(repetitions),
@@ -438,7 +444,9 @@ export default function JobForm({
         descriptionId={`${id}-operation-note`}
         value={request.operation}
         options={processingOperations}
-        disabled={fieldsDisabled || mode === 'adaptive'}
+        disabled={
+          fieldsDisabled || mode === 'adaptive' || mode === 'full-calibration'
+        }
         onChange={(value) =>
           setProcessingOperation(parseProcessingOperation(value))
         }
@@ -525,7 +533,7 @@ export default function JobForm({
           autoComplete="off"
         />
         <p id={`${id}-reuse-note`} className="fine-print">
-          Use the same dataset. A completed adaptive run supplies the worker
+          Use the same dataset. A completed calibration supplies the worker
           count and output dimensions.
         </p>
       </div>
@@ -746,6 +754,13 @@ export default function JobForm({
             <p className="fine-print">
               Calibration adds work before processing and may fall back to a
               safe worker count.
+            </p>
+          )}
+          {mode === 'full-calibration' && (
+            <p className="fine-print">
+              For recurring datasets of up to 40 images. Compares one and four
+              workers in up to 12 complete executions over a two-minute trial
+              admission window, then runs once to produce final outputs.
             </p>
           )}
           <button

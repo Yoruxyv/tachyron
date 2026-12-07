@@ -16,6 +16,7 @@ from tachyron.benchmarking.evidence import (
 from tachyron.benchmarking.models import Environment
 from tachyron.execution.calibration import (
     ADAPTIVE_MODE,
+    DEFAULT_CALIBRATION_POLICY,
     METHOD,
     METHOD_V3,
     METHOD_V4,
@@ -32,6 +33,18 @@ from tachyron.execution.calibration import (
     select_workers,
     trial_image_budget,
 )
+from tachyron.execution.full_calibration import (
+    FULL_MAX_FILES,
+    FULL_MAX_SECONDS,
+    FULL_METHOD,
+    FULL_MODE,
+    FULL_PAIRS,
+    FULL_STOP_REASONS,
+    FULL_WORKERS,
+    full_schedule,
+    select_full_workers,
+)
+from tachyron.execution.models import ExecutionResult
 from tachyron.execution.resources import Resources
 from tachyron.execution.sampling import ImageProfile, sample_manifest
 from tachyron.execution.storage import (
@@ -86,6 +99,7 @@ _CALIBRATION_FIELDS = {
     "adaptive-calibration-v4": _PROGRESSIVE_FIELDS,
     "adaptive-calibration-v5": _PROGRESSIVE_FIELDS,
     ADAPTIVE_MODE: _PROGRESSIVE_FIELDS,
+    FULL_MODE: _PROGRESSIVE_FIELDS,
 }
 _METHODS = {
     "adaptive-calibration-v2": METHOD,
@@ -93,6 +107,7 @@ _METHODS = {
     "adaptive-calibration-v4": METHOD_V4,
     "adaptive-calibration-v5": METHOD_V5,
     ADAPTIVE_MODE: METHOD_V6,
+    FULL_MODE: FULL_METHOD,
 }
 
 
@@ -614,11 +629,147 @@ def _verify_full_execution(
     return None
 
 
+def _verify_committed_records(directory: Path, result: ExecutionResult) -> None:
+    """Confirm each completed outcome against its individually published record."""
+    for index, item in enumerate(result.items):
+        record = _read(directory, f"records/{index:05d}.json", 4096)
+        expected: dict[str, object] = {
+            "execution_id": result.execution_id,
+            "index": index,
+            "outcome": asdict(item.outcome) if item.outcome else None,
+        }
+        if encode(record) != encode(expected):
+            raise ValueError("Committed record contradicts full-workload evidence")
+
+
+def _full_trial(
+    directory: Path,
+    value: object,
+    manifest: DatasetManifest,
+    config: TransformConfig,
+    resources: Resources,
+    slot: tuple[int, int, int],
+    *,
+    stopped: bool,
+) -> Trial:
+    """Read the exact linked fixed-run measurement for a preassigned slot."""
+    index, workers, pair = slot
+    fields_data = _exact(value, {field.name for field in fields(Trial)})
+    actual = inspect_execution(directory)
+    admission = _read_execution_context(
+        directory, actual.execution_id, config, resources.environment
+    )
+    feasible = _workers(fields_data["feasible_workers"])
+    seconds = _number(fields_data["seconds"])
+    if (
+        _integer(fields_data["index"]) != index
+        or _integer(fields_data["workers"]) != workers
+        or _integer(fields_data["repetition"]) != pair
+        or _integer(fields_data["sample_count"]) != len(manifest.entries)
+        or fields_data["sample_sha256"] != manifest.sha256
+        or actual.manifest_sha256 != manifest.sha256
+        or actual.workers != workers
+        or fields_data["execution_id"] != actual.execution_id
+        or fields_data["state"] != actual.state
+        or fields_data["error_code"] != actual.error_code
+        or fields_data["first_acknowledgement_seconds"] is not None
+        or actual.processing_seconds != seconds
+        or not set(FULL_WORKERS).issubset(feasible)
+        or admission.get("pipeline") != config.pipeline
+    ):
+        raise ValueError("Fixed execution contradicts its full-workload trial")
+    state = actual.state
+    if state == "COMPLETED":
+        if actual.cancel_requested and not stopped:
+            raise ValueError("Cancelled trial cannot qualify a selection")
+        _verify_committed_records(directory, actual)
+    return Trial(
+        index,
+        workers,
+        len(manifest.entries),
+        pair,
+        manifest.sha256,
+        actual.execution_id,
+        state,
+        actual.error_code,
+        seconds,
+        parse_telemetry(fields_data["resources"]),
+        feasible,
+        _optional_number(fields_data["memory_budget_mib"]),
+    )
+
+
+def _full_decision(
+    directory: Path,
+    calibration: dict[str, object],
+    manifest: DatasetManifest,
+    config: TransformConfig,
+    identifier: str,
+) -> CalibrationEvidence:
+    """Replay the comparison from bounded, distinct, owned fixed-run receipts."""
+    values = _array(calibration["trials"])
+    schedule = full_schedule(identifier)
+    resources = _resources(calibration["resources"])
+    stop = calibration["stop_reason"]
+    seconds = _number(calibration["seconds"])
+    if (
+        len(values) > len(schedule)
+        or _integer(calibration["trial_image_budget"])
+        != 2 * FULL_PAIRS * len(manifest.entries)
+        or _integer(calibration["max_input_pixels"]) != manifest.limits.max_pixels
+        or calibration["sample_paths"] != []
+        or _integer(calibration["profiled_inputs"]) != 0
+        or _number(calibration["profile_seconds"]) != 0
+        or _number(calibration["trial_seconds"]) != seconds
+        or (stop is not None and stop not in FULL_STOP_REASONS)
+    ):
+        raise ValueError("Invalid full-workload calibration budget or constraints")
+    trials = tuple(
+        _full_trial(
+            directory / f"trial-{index:03d}",
+            value,
+            manifest,
+            config,
+            resources,
+            (index, *schedule[index]),
+            stopped=stop is not None,
+        )
+        for index, value in enumerate(values)
+    )
+    selection = _selection(calibration["selection"])
+    unconfirmed = calibration["unconfirmed_trial"]
+    if (
+        len({trial.execution_id for trial in trials}) != len(trials)
+        or sum(trial.seconds for trial in trials) > seconds + 1e-6
+        or (
+            unconfirmed is not None
+            and (
+                unconfirmed != f"trial-{len(trials):03d}"
+                or stop is None
+                or len(trials) == len(schedule)
+            )
+        )
+        or (
+            stop is None
+            and (
+                len(trials) != len(schedule)
+                or seconds >= FULL_MAX_SECONDS
+                or not set(FULL_WORKERS).issubset(resources.candidates)
+            )
+        )
+        or selection
+        != select_full_workers(trials, identifier, cast("str | None", stop))
+    ):
+        raise ValueError("Full-workload selection contradicts its measurements")
+    return CalibrationEvidence(resources, selection, trials)
+
+
 def _read_adaptive_report(
     directory: Path,
     admission: dict[str, object],
     manifest: DatasetManifest,
     policy: CalibrationPolicy,
+    config: TransformConfig,
 ) -> tuple[dict[str, object], CalibrationEvidence, str | None]:
     """Read the primary report and verify its owner, calibration, and full-run
     evidence.
@@ -679,7 +830,7 @@ def _read_adaptive_report(
         "receipt_failure",
         "fallback_resource_limit",
         "adaptive_failure",
-    }:
+    } | ({"image_failure"} if mode == FULL_MODE else set()):
         raise ValueError("Invalid calibration failure")
     if calibration["error_code"] is not None and (
         state not in {"FAILED", "UNCONFIRMED"} or data["execution_id"] is not None
@@ -693,10 +844,33 @@ def _read_adaptive_report(
         or elapsed + 1e-6 < setup + seconds + execution_seconds
     ):
         raise ValueError("Invalid adaptive accounting")
-    evidence = _validate_calibration_decision(
-        directory, calibration, manifest, policy, mode, seconds, setup
+    evidence = (
+        _full_decision(
+            directory,
+            calibration,
+            manifest,
+            config,
+            _string(admission["calibration_id"]),
+        )
+        if mode == FULL_MODE
+        else _validate_calibration_decision(
+            directory, calibration, manifest, policy, mode, seconds, setup
+        )
     )
     execution_id = _verify_full_execution(directory, data, manifest, evidence.selection)
+    if mode == FULL_MODE and execution_id is not None:
+        if execution_id in {trial.execution_id for trial in evidence.trials}:
+            raise ValueError("Final execution must be distinct from calibration trials")
+        if state == "COMPLETED" and evidence.selection.status == "SELECTED":
+            final = directory / "execution"
+            context = _read_execution_context(
+                final, execution_id, config, evidence.resources.environment
+            )
+            if context.get("pipeline") != config.pipeline or calibration_context(
+                _resources(data["resources_before_execution"])
+            ) != calibration_context(evidence.resources):
+                raise ValueError("Final execution context contradicts calibration")
+            _verify_committed_records(final, inspect_execution(final))
     return data, evidence, execution_id
 
 
@@ -838,9 +1012,15 @@ def read_adaptive_receipt(directory: Path) -> AdaptiveReceipt:
             raise ValueError("Invalid adaptive admission")
         mode = _string(admission["mode"])
         progressive = mode != "adaptive-calibration-v2"
-        manifest, policy = (
-            _manifest(admission),
-            _policy(admission["policy"], progressive=progressive),
+        manifest = _manifest(admission)
+        if mode == FULL_MODE and (
+            admission["policy"] != {} or len(manifest.entries) > FULL_MAX_FILES
+        ):
+            raise ValueError("Invalid full-workload calibration policy")
+        policy = (
+            DEFAULT_CALIBRATION_POLICY
+            if mode == FULL_MODE
+            else _policy(admission["policy"], progressive=progressive)
         )
         if admission["method"] != _METHODS[mode]:
             raise ValueError("Unsupported calibration methodology")
@@ -866,7 +1046,7 @@ def read_adaptive_receipt(directory: Path) -> AdaptiveReceipt:
                 },
             )
         data, calibration, execution_id = _read_adaptive_report(
-            directory, admission, manifest, policy
+            directory, admission, manifest, policy, config
         )
         timing = _timing_footer(directory, identifier, data)
         document = data.copy()
@@ -913,6 +1093,15 @@ def calibration_runtime(environment: Environment) -> Environment:
     """
     return replace(
         environment, available_memory_mib=None, git_commit=None, git_dirty=None
+    )
+
+
+def calibration_context(resources: Resources) -> tuple[Environment, float | None, str]:
+    """Identify the runtime and stable capacity constraints for a comparison."""
+    return (
+        calibration_runtime(resources.environment),
+        resources.cpu_quota_cores,
+        resources.constraint_status,
     )
 
 

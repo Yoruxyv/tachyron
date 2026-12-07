@@ -25,6 +25,7 @@ const connectionLabels = {
 const modeLabels = {
   manual: 'Manual',
   adaptive: 'Adaptive',
+  'full-calibration': 'Full-workload calibration',
   reuse: 'Reused calibration',
 };
 
@@ -70,7 +71,7 @@ function AttachedRun({
   const { snapshot, connection, message, animateAfter, retry } =
     useOperationMonitor(runId, onState);
   const reusable =
-    snapshot?.mode === 'adaptive' &&
+    (snapshot?.mode === 'adaptive' || snapshot?.mode === 'full-calibration') &&
     snapshot.state === 'COMPLETED' &&
     snapshot.selection?.fallback === false &&
     snapshot.dataset_id;

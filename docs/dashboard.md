@@ -86,12 +86,12 @@ and delivery observations have distinct sources from saved benchmarks.
    verify the dataset picker before starting another workload. Registered imports
    remain available even if the picker shows a different dataset.
    [Folder import limits and recovery](dataset-imports.md)
-2. Choose an execution mode. Set output dimensions for Benchmark, Manual, or Adaptive.
+2. Choose an execution mode and set output dimensions when the mode offers them.
    Benchmark and Manual offer **Resize + Grayscale** (the default), **Resize + RGB**,
    **Resize + Gaussian Blur**, and **Resize + Edge Detection**. Gaussian Blur softens
    resized RGB using a fixed 2 px radius and needs extra worker memory. Edge
    Detection highlights local contrast in resized grayscale and keeps its outer
-   border. Adaptive uses Grayscale. Reuse takes its grayscale transform from the
+   border. Both calibration modes use Grayscale. Reuse takes its grayscale transform from the
    saved calibration. [Processing operation contract](processing.md#operation-identity)
    - **Benchmark** repeats the same dataset and transform across 1, 2, 4 and 8
      workers by default. Choose the **1 / 2** preset or **Custom** for up to ten
@@ -109,8 +109,13 @@ and delivery observations have distinct sources from saved benchmarks.
    - **Adaptive** profiles and evaluates bounded samples before processing the full
      dataset once. It can abstain and fall back to one worker. Compare total time,
      including calibration, against a fixed run. [Adaptive policy](adaptive-execution.md)
+   - **Calibrate full workload** compares one and four workers on every image
+     in a recurring dataset of up to 40 images. It can run up to 12 measured
+     executions before producing final outputs. The live monitor shows how
+     many trials finished and how long calibration took.
+     [Full-workload method](adaptive-execution.md#calibrate-a-recurring-full-workload)
    - **Reuse calibration** uses the worker count and dimensions from a compatible
-     measured decision. After Adaptive completes with **Selected**, choose
+     measured decision. After a calibration completes with **Selected**, choose
      **Reuse this selection** in the live monitor, then **Start with reused
      calibration**. A **Fallback** result is ineligible. Two-image and other tiny
      test datasets can verify the workflow through fallback without yielding a

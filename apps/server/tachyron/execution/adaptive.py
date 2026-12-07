@@ -21,6 +21,7 @@ from tachyron.execution.adaptive_storage import (
     ADAPTIVE_ADMISSION_FILENAME,
     ADAPTIVE_REPORT_FILENAME,
     ADAPTIVE_TIMING_FILENAME,
+    calibration_context,
 )
 from tachyron.execution.calibration import (
     ADAPTIVE_MODE,
@@ -34,6 +35,17 @@ from tachyron.execution.calibration import (
     candidate_schedule,
     select_supported_workers,
     trial_image_budget,
+)
+from tachyron.execution.full_calibration import (
+    FULL_MAX_FILES,
+    FULL_MAX_SECONDS,
+    FULL_METHOD,
+    FULL_MODE,
+    FULL_PAIRS,
+    FULL_WORKERS,
+    full_schedule,
+    select_full_workers,
+    usable_full_trial,
 )
 from tachyron.execution.live import LiveTelemetry, TrialScope
 from tachyron.execution.models import (
@@ -54,6 +66,7 @@ from tachyron.execution.storage import encode
 from tachyron.processing import (
     DatasetManifest,
     ManifestEntry,
+    ProcessingError,
     ResourceLimits,
     TransformConfig,
     build_manifest,
@@ -116,6 +129,7 @@ class AdaptiveResult:
     calibration: Calibration
     execution: ExecutionResult | None
     total_seconds: float
+    mode: str = ADAPTIVE_MODE
 
     def observed_terminal(self) -> tuple[ExecutionState, str | None]:
         """Conservatively reconcile workflow evidence for telemetry consumers.
@@ -137,7 +151,7 @@ class AdaptiveResult:
         """Return a bounded console summary; full sample evidence lives in adaptive.json."""
         return {
             "schema_version": 1,
-            "mode": ADAPTIVE_MODE,
+            "mode": self.mode,
             "calibration_id": self.calibration_id,
             "state": self.state,
             "selection": asdict(self.calibration.selection),
@@ -752,7 +766,13 @@ def _measure_full_workload(
         admit: Whether execution is allowed to dispatch after the resource recheck.
     """
     if control.live is not None:
-        control.live.select(calibration.selection, calibration.profiled_inputs)
+        control.live.select(
+            calibration.selection,
+            calibration.profiled_inputs,
+            calibration_seconds=(
+                calibration.seconds if control.live.mode == "full-calibration" else None
+            ),
+        )
     if not admit:
         return None, 0.0, None
     return _measure(
@@ -784,6 +804,107 @@ def _default_policy(manifest: DatasetManifest) -> CalibrationPolicy:
     return wider
 
 
+def _measure_full_trials(
+    manifest: DatasetManifest,
+    directory: Path,
+    config: TransformConfig,
+    control: _Control,
+    resources: Resources,
+    identifier: str,
+) -> tuple[tuple[Trial, ...], str | None, str | None]:
+    """Execute the admitted full-workload schedule, retaining its executed prefix."""
+    trials: list[Trial] = []
+    compressed = max(entry.size_bytes for entry in manifest.entries)
+    for index, (workers, pair) in enumerate(full_schedule(identifier)):
+        if control.stopped():
+            return tuple(trials), "calibration_stopped", None
+        try:
+            current = observe_resources(config, manifest.limits.max_pixels, compressed)
+        except (OSError, ValueError):
+            return tuple(trials), "resources_changed", None
+        if not set(FULL_WORKERS).issubset(current.candidates) or calibration_context(
+            current
+        ) != calibration_context(resources):
+            return tuple(trials), "resources_changed", None
+        name = f"trial-{index:03d}"
+        try:
+            result, _, telemetry = _measure(
+                manifest,
+                directory / name,
+                config,
+                workers,
+                control.stopped,
+                **_measurement_options(control.live, TrialScope(index, pair)),
+            )
+        except KeyboardInterrupt:
+            control.requested = True
+            return tuple(trials), "calibration_stopped", name
+        except (OSError, ValueError, ProcessingError, WorkerExecutionError):
+            return tuple(trials), "adaptive_failure", name
+        trial = Trial(
+            index,
+            workers,
+            len(manifest.entries),
+            pair,
+            manifest.sha256,
+            result.execution_id,
+            result.state,
+            result.error_code,
+            result.processing_seconds or 0.0,
+            telemetry,
+            current.candidates,
+            current.memory_budget_mib,
+        )
+        trials.append(trial)
+        if result.cancel_requested or control.stopped():
+            return tuple(trials), result.error_code or "calibration_stopped", None
+        if not usable_full_trial(trial):
+            return (
+                tuple(trials),
+                result.error_code or "resource_observations_inadequate",
+                None,
+            )
+    return tuple(trials), None, None
+
+
+def _calibrate_full(
+    manifest: DatasetManifest,
+    directory: Path,
+    config: TransformConfig,
+    control: _Control,
+    initial: Calibration,
+    identifier: str,
+) -> Calibration:
+    """Check aggregate disk headroom and run the predeclared comparison once."""
+    budget = 2 * FULL_PAIRS * len(manifest.entries)
+    required = 2 * config.max_output_bytes() * (budget + len(manifest.entries))
+    trials: tuple[Trial, ...] = ()
+    unconfirmed = None
+    if shutil.disk_usage(directory).free < required + 64 * 1024**2:
+        reason = "calibration_disk_budget"
+    else:
+        trials, reason, unconfirmed = _measure_full_trials(
+            manifest, directory, config, control, initial.resources, identifier
+        )
+    elapsed = perf_counter() - control.started
+    if reason is None and elapsed >= FULL_MAX_SECONDS:
+        reason = "calibration_stopped"
+    return replace(
+        initial,
+        selection=select_full_workers(trials, identifier, reason),
+        trials=trials,
+        seconds=elapsed,
+        error_code=reason
+        if reason
+        in {"adaptive_failure", "image_failure", "worker_failure", "receipt_failure"}
+        else None,
+        stop_reason=reason,
+        unconfirmed_trial=unconfirmed,
+        trial_image_budget=budget,
+        trial_seconds=elapsed,
+    )
+
+
 def _run_adaptive_manifest(
     manifest: DatasetManifest,
     output: Path,
@@ -793,6 +914,7 @@ def _run_adaptive_manifest(
     cancelled: Callable[[], bool] | None = None,
     start: float,
     live: LiveTelemetry | None = None,
+    full: bool = False,
 ) -> AdaptiveResult:
     """Run calibration and final processing under the caller-owned host lock.
 
@@ -813,18 +935,23 @@ def _run_adaptive_manifest(
     """
     _require_calibration_pipeline(config)
     policy = policy or _default_policy(manifest)
+    mode = FULL_MODE if full else ADAPTIVE_MODE
+    if full and len(manifest.entries) > FULL_MAX_FILES:
+        raise ProcessingError(
+            "resource_limit", "Full-workload calibration supports at most 40 images"
+        )
     limits = manifest.limits
     _admit(manifest, output, config)
     directory = prepare_run(manifest, output, config)
     calibration_id = live.run_id if live is not None else str(uuid4())
     admission: dict[str, object] = {
         "schema_version": 1,
-        "mode": ADAPTIVE_MODE,
+        "mode": mode,
         "calibration_id": calibration_id,
         "config": asdict(config),
         "limits": asdict(limits),
-        "policy": asdict(policy),
-        "method": METHOD_V6,
+        "policy": {} if full else asdict(policy),
+        "method": FULL_METHOD if full else METHOD_V6,
         "manifest": {
             "sha256": manifest.sha256,
             "total_bytes": manifest.total_bytes,
@@ -833,10 +960,17 @@ def _run_adaptive_manifest(
     }
     publish_bytes(directory, ADAPTIVE_ADMISSION_FILENAME, encode(admission))
     evidence = _run_calibration_and_execution(
-        manifest, directory, config, policy, cancelled=cancelled, start=start, live=live
+        manifest,
+        directory,
+        config,
+        policy,
+        cancelled=cancelled,
+        start=start,
+        live=live,
+        full_id=calibration_id if full else None,
     )
     return _publish_adaptive_result(
-        directory, calibration_id, manifest.sha256, evidence, start
+        directory, calibration_id, manifest.sha256, evidence, start, mode=mode
     )
 
 
@@ -862,6 +996,7 @@ def _run_calibration_and_execution(
     cancelled: Callable[[], bool] | None,
     start: float,
     live: LiveTelemetry | None,
+    full_id: str | None = None,
 ) -> _AdaptiveEvidence:
     """Own the two execution phases and reconcile interruptions before publication.
 
@@ -891,15 +1026,22 @@ def _run_calibration_and_execution(
         0,
         limits.max_pixels,
         0,
-        trial_image_budget=trial_image_budget(len(manifest.entries), policy),
+        trial_image_budget=(
+            2 * FULL_PAIRS * len(manifest.entries)
+            if full_id is not None
+            else trial_image_budget(len(manifest.entries), policy)
+        ),
     )
     if live is not None:
         live.start_calibration()
     setup_seconds = perf_counter() - start
-    control = _Control(cancelled, perf_counter() + policy.max_seconds, live)
+    budget = FULL_MAX_SECONDS if full_id is not None else policy.max_seconds
+    control = _Control(cancelled, perf_counter() + budget, live)
     try:
-        calibration = _calibrate(
-            manifest, directory, config, policy, control, setup_seconds
+        calibration = (
+            _calibrate_full(manifest, directory, config, control, calibration, full_id)
+            if full_id is not None
+            else _calibrate(manifest, directory, config, policy, control, setup_seconds)
         )
         full_resources = observe_resources(
             config,
@@ -909,6 +1051,23 @@ def _run_calibration_and_execution(
         calibration = _revalidate_selection(
             calibration, full_resources, policy, control
         )
+        if (
+            full_id is not None
+            and calibration.selection.status == "SELECTED"
+            and (
+                calibration_context(full_resources)
+                != calibration_context(calibration.resources)
+                or control.cancelled()
+            )
+        ):
+            reason = "cancelled" if control.requested else "resources_changed"
+            calibration = replace(
+                calibration,
+                selection=Selection("INCONCLUSIVE", 1, reason),
+                stop_reason=reason,
+            )
+        if full_id is not None and calibration.selection.reason == "resources_changed":
+            calibration = replace(calibration, stop_reason="resources_changed")
         execution, execution_seconds, execution_resources = _measure_full_workload(
             manifest,
             directory,
@@ -947,6 +1106,15 @@ def _run_calibration_and_execution(
         )
         calibration = replace(calibration, error_code="adaptive_failure")
         state = "UNCONFIRMED" if (directory / "execution").exists() else "FAILED"
+    if full_id is not None and calibration.selection.reason in {
+        "cancelled",
+        "adaptive_failure",
+    }:
+        calibration = replace(
+            calibration,
+            stop_reason=calibration.selection.reason,
+            trial_seconds=calibration.seconds,
+        )
     if live is not None and (
         control.requested or (execution and execution.cancel_requested)
     ):
@@ -968,6 +1136,8 @@ def _publish_adaptive_result(
     manifest_sha256: str,
     evidence: _AdaptiveEvidence,
     start: float,
+    *,
+    mode: str = ADAPTIVE_MODE,
 ) -> AdaptiveResult:
     """Commit the primary receipt, then its hash-linked publication timing.
 
@@ -985,7 +1155,7 @@ def _publish_adaptive_result(
     execution = evidence.execution
     report: dict[str, object] = {
         "schema_version": 1,
-        "mode": ADAPTIVE_MODE,
+        "mode": mode,
         "calibration_id": calibration_id,
         "manifest_sha256": manifest_sha256,
         "state": evidence.state,
@@ -1017,4 +1187,5 @@ def _publish_adaptive_result(
         evidence.calibration,
         execution,
         perf_counter() - start,
+        mode,
     )

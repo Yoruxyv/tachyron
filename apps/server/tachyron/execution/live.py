@@ -14,7 +14,7 @@ from tachyron.processing import ImageOutcome
 from tachyron.processing.models import PipelineId
 from tachyron.workers.telemetry import EVENT_WINDOW, ObservationChannel
 
-Mode = Literal["manual", "adaptive", "reuse"]
+Mode = Literal["manual", "adaptive", "full-calibration", "reuse"]
 State = Literal["QUEUED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "UNCONFIRMED"]
 Phase = Literal["queued", "preparing", "calibration", "execution"]
 Coverage = Literal["best_effort", "best_effort_with_gaps", "unavailable"]
@@ -290,12 +290,19 @@ class LiveTelemetry:
             self._phase = "calibration"
             self._event("calibration_started")
 
-    def select(self, decision: Selection, profiled_inputs: int) -> None:
+    def select(
+        self,
+        decision: Selection,
+        profiled_inputs: int,
+        *,
+        calibration_seconds: float | None = None,
+    ) -> None:
         """Record the final decision after Stage B resource revalidation.
 
         Args:
             decision: Calibration selection and its supporting estimates.
             profiled_inputs: Number of input headers observed during profiling.
+            calibration_seconds: Full-workload calibration phase cost, when used.
         """
         with self._lock:
             selection: dict[str, object] = {
@@ -305,6 +312,8 @@ class LiveTelemetry:
                 "reason": decision.reason,
                 "profiled_inputs": profiled_inputs,
             }
+            if calibration_seconds is not None:
+                selection["calibration_seconds"] = calibration_seconds
             if self._selection != selection:
                 self._selection = selection
                 self._event("selection_decided", **selection)

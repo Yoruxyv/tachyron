@@ -35,6 +35,7 @@ function recover(): Recovery | null {
       !('mode' in value) ||
       (value.mode !== 'manual' &&
         value.mode !== 'adaptive' &&
+        value.mode !== 'full-calibration' &&
         value.mode !== 'reuse') ||
       !('kind' in value)
     )

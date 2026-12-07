@@ -11,6 +11,7 @@ const modes = [
   { value: 'benchmark', label: 'Benchmark' },
   { value: 'manual', label: 'Manual' },
   { value: 'adaptive', label: 'Adaptive (experimental)' },
+  { value: 'full-calibration', label: 'Calibrate full workload' },
   { value: 'reuse', label: 'Reuse calibration' },
 ] as const;
 

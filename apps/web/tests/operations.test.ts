@@ -193,6 +193,34 @@ describe('C2 dashboard writes', () => {
 });
 
 describe('C2 snapshot decoding', () => {
+  it('retains measured full-workload calibration cost', () => {
+    const selection = {
+      status: 'SELECTED',
+      fallback: false,
+      workers: 4,
+      reason: 'measured_execution_gain',
+      profiled_inputs: 0,
+      calibration_seconds: 20.25,
+    };
+    const snapshot = operation({
+      mode: 'full-calibration',
+      calibration_trials_finished: 12,
+      selection,
+    });
+    expect(parseOperation(snapshot, runId, null)).toMatchObject({
+      mode: 'full-calibration',
+      calibration_trials_finished: 12,
+      selection: { workers: 4, calibration_seconds: 20.25 },
+    });
+    expect(() =>
+      parseOperation(
+        { ...snapshot, selection: { ...selection, calibration_seconds: -1 } },
+        runId,
+        null,
+      ),
+    ).toThrow();
+  });
+
   it('sends cursor-scoped reads with request security and a cancellation signal', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()

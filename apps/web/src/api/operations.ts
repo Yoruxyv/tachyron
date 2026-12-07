@@ -38,7 +38,7 @@ export function parseRetainedOperations(value: unknown) {
     return {
       run_id: id(run.run_id),
       dataset_id: nullable(run.dataset_id, string),
-      mode: choice(run.mode, ['manual', 'adaptive', 'reuse'] as const),
+      mode: choice(run.mode, operationModes),
       state: choice(run.state, runStates),
       admitted_at: timestamp(run.admitted_at),
     };
@@ -237,11 +237,18 @@ function selection(value: unknown) {
   const status = choice(data.status, ['SELECTED', 'INCONCLUSIVE'] as const);
   const fallback = boolean(data.fallback);
   if (fallback !== (status === 'INCONCLUSIVE')) throw invalid();
+  const seconds = data.calibration_seconds;
+  if (
+    seconds !== undefined &&
+    (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0)
+  )
+    throw invalid();
   return {
     fallback,
     workers: capacity(data.workers),
     reason: string(data.reason),
     profiled_inputs: count(data.profiled_inputs),
+    ...(seconds !== undefined && { calibration_seconds: seconds }),
   };
 }
 
@@ -315,7 +322,13 @@ function eventWindowFrom(data: Record<string, unknown>, after: number | null) {
 }
 
 /** Backend operational execution modes accepted by submission. */
-export type OperationMode = 'manual' | 'adaptive' | 'reuse';
+export const operationModes = [
+  'manual',
+  'adaptive',
+  'full-calibration',
+  'reuse',
+] as const;
+export type OperationMode = (typeof operationModes)[number];
 
 /** Common registered dataset input for operational submission. */
 interface OperationInput {
@@ -336,7 +349,7 @@ export type OperationRequest = OperationInput &
         readonly workers: WorkerCount;
         readonly operation?: ProcessingOperation;
       })
-    | (OutputSize & { readonly mode: 'adaptive' })
+    | (OutputSize & { readonly mode: 'adaptive' | 'full-calibration' })
     | { readonly mode: 'reuse'; readonly calibration_id: string }
   );
 
@@ -355,7 +368,7 @@ export function parseOperation(
 ) {
   const data = object(value);
   if (data.schema_version !== 1 || data.run_id !== runId) throw invalid();
-  const mode = choice(data.mode, ['manual', 'adaptive', 'reuse'] as const);
+  const mode = choice(data.mode, operationModes);
   const source = optional(data.source_calibration_id, id);
   if ((mode === 'reuse') !== (source !== null)) throw invalid();
   return {

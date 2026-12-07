@@ -227,13 +227,16 @@ function AdaptiveDetails({
   readonly snapshot: OperationSnapshot;
 }) {
   const { selection, pool, calibration_trials_finished: finished } = snapshot;
+  const full = snapshot.mode === 'full-calibration';
   const trial = pool?.trial;
   return (
     <section
       className="monitor-panel monitor-adaptive"
       aria-labelledby="monitor-adaptive-heading"
     >
-      <h3 id="monitor-adaptive-heading">Adaptive calibration</h3>
+      <h3 id="monitor-adaptive-heading">
+        {full ? 'Full-workload calibration' : 'Adaptive calibration'}
+      </h3>
       <div>
         <p>
           {finished.toLocaleString()} {finished === 1 ? 'trial' : 'trials'}{' '}
@@ -257,8 +260,11 @@ function AdaptiveDetails({
               {selection.workers === 1 ? 'worker' : 'workers'}
             </strong>
             <p>
-              {readableCode(selection.reason)} ·{' '}
-              {selection.profiled_inputs.toLocaleString()} inputs profiled
+              {readableCode(selection.reason)}
+              {full
+                ? selection.calibration_seconds !== undefined &&
+                  ` · ${selection.calibration_seconds.toFixed(2)} s spent calibrating`
+                : ` · ${selection.profiled_inputs.toLocaleString()} inputs profiled`}
             </p>
           </>
         ) : (
@@ -434,7 +440,8 @@ function RecentEvents({ snapshot }: { readonly snapshot: OperationSnapshot }) {
             { value: 'all', label: 'All observations' },
             { value: 'workers', label: 'Worker lifecycle' },
             { value: 'tasks', label: 'Task observations' },
-            ...(snapshot.mode === 'adaptive'
+            ...(snapshot.mode === 'adaptive' ||
+            snapshot.mode === 'full-calibration'
               ? [{ value: 'calibration', label: 'Calibration' }]
               : []),
           ]}
@@ -544,7 +551,10 @@ export default function OperationDetails({
           Reported issue · {reportedIssue(snapshot.error_code)}
         </p>
       )}
-      {snapshot.mode === 'adaptive' && <AdaptiveDetails snapshot={snapshot} />}
+      {(snapshot.mode === 'adaptive' ||
+        snapshot.mode === 'full-calibration') && (
+        <AdaptiveDetails snapshot={snapshot} />
+      )}
       <div className="monitor-columns">
         <FinalProgress progress={snapshot.progress} />
         <WorkerPool snapshot={snapshot} animateAfter={animateAfter} />

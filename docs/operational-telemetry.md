@@ -2,7 +2,8 @@
 
 The local API admits explicit image-processing runs against dataset IDs from
 [`GET /api/datasets`](api.md#http-contract). Use `manual` for a fixed worker cap or
-`adaptive` to use experimental calibration with an explicit fallback. Use
+`adaptive` for the one-shot sample strategy. Use `full-calibration` to
+explicitly authorize full-dataset comparisons for recurring workloads. Use
 `reuse` to run a compatible, previously measured configuration.
 The work uses the registered manifest and its resource limits. Scientific
 benchmark jobs continue to use `/api/jobs` and `/api/benchmarks`.
@@ -31,16 +32,21 @@ the corresponding live snapshot disappears.
 Send a strict JSON body with `dataset_id`, `mode`, optional `width` and
 `height` (each 1–4096, default 256), and `workers` for manual mode. Manual mode
 also accepts an optional `operation` of `resize-grayscale-v1` (default),
-`resize-rgb-v1`, `resize-gaussian-blur-v1`, or `resize-edge-detection-v1`. Adaptive accepts only
-`resize-grayscale-v1`, and reuse
+`resize-rgb-v1`, `resize-gaussian-blur-v1`, or `resize-edge-detection-v1`. Both calibration
+modes accept only `resize-grayscale-v1`, and reuse
 rejects `operation` because it uses the calibration's recorded transform. Workers must
-be 1, 2, 4, or 8. For adaptive mode, omit `workers`. The server derives the
+be 1, 2, 4, or 8. Omit `workers` for both calibration modes. The server derives the
 output namespace and writes PNGs in the admitted pipeline's mode.
 [Processing operation contract](processing.md#operation-identity) ·
 [Default adaptive policy](adaptive-execution.md)
 
+Send `{"dataset_id":"example","mode":"full-calibration","width":512,"height":512}`
+to authorize up to 12 measured full executions plus the final output execution.
+The server refuses datasets over 40 images at admission with `resource_limit`.
+[Full-workload protocol](adaptive-execution.md#calibrate-a-recurring-full-workload)
+
 For reuse, send `{"dataset_id":"example","mode":"reuse","calibration_id":"<uuid>"}`.
-The source UUID identifies an adaptive operation in the server's stored
+The source UUID identifies a calibration operation in the server's stored
 `operations/<uuid>` directory. Omit `workers`, `width`, and `height` to use the
 original values. The run has mode `reuse` and reports `source_calibration_id`
 in its snapshots. The worker pool appears after validation. Reuse runs no
@@ -122,10 +128,11 @@ An abbreviated running manual response:
   manifest digest, requested worker cap, `trial` scope (if any), and observed
   workers. The observed list can be shorter than the cap. `READY` describes
   an initializer observation. It does not describe worker idleness.
-- Adaptive mode reports `calibration_trials_finished` and `selection`, including
+- Both calibration modes report `calibration_trials_finished` and `selection`, including
   measured selection or planned fallback, its reason, and the number of profiled
   inputs. `final_execution_id` identifies the full processing receipt when one
   was admitted. A trial event carries a distinct `execution_id` and `trial_index`.
+  Full-workload decisions also report `selection.calibration_seconds`.
 - Events use a sequence scoped to `run_id`. Store these values together. A
   successful poll always contains current counts and worker state, even when
   `events` is empty. If a cursor predates the retained window or is ahead of the
@@ -143,15 +150,16 @@ An abbreviated running manual response:
 
 ## Live Worker Monitor
 
-In **Experiments**, choose **Benchmark**, **Manual**, **Adaptive**, or **Reuse calibration**.
+In **Experiments**, choose **Benchmark**, **Manual**, **Adaptive**,
+**Calibrate full workload**, or **Reuse calibration**.
 Benchmark defaults to the 1/2/4/8 comparison and supports bounded custom counts.
 Manual processes one registered dataset with a fixed worker count. Adaptive calibrates before final
 processing, so it adds overhead and can fall back to one worker. It can take
 longer than a fixed run.
 
-Use **Reuse this selection** on a completed Adaptive run with a measured
+Use **Reuse this selection** on a completed calibration run with a measured
 decision to prepare another operation. Open **Reuse calibration** to enter a
-previously saved run ID. Starting a manual, adaptive, or reuse operation
+previously saved run ID. Starting an operation
 automatically attaches the **Live Worker
 Monitor** when the server returns an accepted run ID. The current tab remembers
 the ID across navigation and reloads. Use **Cancel operation** in the monitor to

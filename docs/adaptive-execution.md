@@ -84,7 +84,8 @@ measured worker count, decision, transform, and original runtime context.
 The standard execution receipt remains inspectable with `inspect`.
 Add `--telemetry` for the usual bounded fixed-worker observations.
 
-Reuse accepts completed, compatible v6 receipts with a measured selection.
+Reuse accepts completed, compatible v6 and full-workload calibration receipts
+with a measured selection.
 Older receipts, including measured v5 selections, remain inspectable but are
 refused as `calibration_incompatible`. Switching backend builds, operating systems,
 or machines requires a compatible calibration from the new context. Reuse can
@@ -99,6 +100,41 @@ keeps this fingerprint stable. Reuse excludes Git commit, dirty state and
 available memory from its identity comparison and checks current resources
 separately. A new benchmark can still record a different Git commit in its
 provenance.
+
+## Calibrate a recurring full workload
+
+In **Experiments**, choose **Calibrate full workload** for a registered dataset
+of up to 40 images. This is a separate opt-in strategy for repeated use of the
+same dataset and grayscale transform. The original one-shot Adaptive strategy
+still uses bounded v6 samples and can safely abstain.
+
+The full-workload method compares one and four workers in six pairs. Each pair
+runs the complete frozen manifest. The server assigns three pairs to each order
+from the calibration UUID before timing begins. It selects four workers only
+when all six pairs finish with adequate resource observations and four takes
+strictly less than 90% of the one-worker processing time in every pair. The
+fixed-run processing clock includes pool startup, processing, durable outcome
+records, and pool drain. It excludes API admission and terminal report
+publication. The calibration clock also accounts for orchestration.
+
+This costs up to 12 measured executions, followed by one final output
+execution. The server checks aggregate disk headroom and rechecks capacity
+before each trial. A two-minute cooperative deadline stops trial admission
+and requests that active trials stop. In-flight work can still drain. An
+incomplete comparison or a pair that misses the margin leaves the decision
+inconclusive. Receipts retain the measurements and stopping reason.
+
+The single fixed look measures a consistent gain during the comparison.
+Counterbalancing helps account for run order. Repeated timings on one host
+can still be correlated, and future load or resource demand can change.
+Factor in calibration cost when deciding whether the dataset will be reused
+often enough. The decision makes no claim about expected savings.
+
+The server writes `full-workload-calibration-v1` in the adaptive receipt
+envelope. Inspection reconstructs the schedule and decision from linked fixed
+executions and their committed outcome records. Reuse verifies the selected
+source under the same ownership, compatibility, and capacity checks as v6.
+Saved benchmark results do not provide a Reuse source.
 
 ## Preflight and progressive budgets
 

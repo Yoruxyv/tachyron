@@ -21,6 +21,7 @@ from tachyron.benchmarking.models import (
     scheduled_counts,
 )
 from tachyron.benchmarking.runner import run_experiment
+from tachyron.execution.full_calibration import FULL_MAX_FILES
 from tachyron.execution.live import LiveSnapshot, LiveTelemetry, RetainedOperation
 from tachyron.imports.models import TERMINAL as IMPORT_TERMINAL
 from tachyron.imports.models import DatasetImportError, Operation
@@ -288,6 +289,11 @@ class Coordinator:
             if self._operation is not None or self._signals or self._import_reserved:
                 raise AdmissionError("workload_busy", 409)
             manifest = self.resolve_manifest(request.dataset_id)
+            if (
+                request.mode == "full-calibration"
+                and len(manifest.entries) > FULL_MAX_FILES
+            ):
+                raise AdmissionError("resource_limit", 422)
             if request.mode != "reuse":
                 manifest.limits.check_output(request.transform(), len(manifest.entries))
             identifier = str(uuid4())

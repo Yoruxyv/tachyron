@@ -13,6 +13,7 @@ from tachyron.execution.adaptive_storage import (
     verify_reuse_links,
 )
 from tachyron.execution.calibration import ADAPTIVE_MODE
+from tachyron.execution.full_calibration import FULL_MODE
 from tachyron.execution.live import LiveTelemetry
 from tachyron.execution.models import (
     LOCAL_LIMITS,
@@ -92,7 +93,7 @@ def _load_reusable_calibration(
         receipt = read_adaptive_receipt(source)
         if expected_id is not None and receipt.calibration_id != expected_id:
             raise ValueError("Calibration identity contradicts its namespace")
-        if receipt.mode != ADAPTIVE_MODE:
+        if receipt.mode not in {ADAPTIVE_MODE, FULL_MODE}:
             raise CalibrationReuseError(
                 "calibration_incompatible", "This calibration method is outdated"
             )
@@ -125,7 +126,7 @@ def _load_reusable_calibration(
             report_sha256=report_sha256,
             execution_id=execution_id,
             measured_at=measured_at,
-            method=ADAPTIVE_MODE,
+            method=receipt.mode,
             manifest_sha256=manifest.sha256,
             config=receipt.config,
             environment=resources.environment,

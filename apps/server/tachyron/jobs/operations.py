@@ -189,5 +189,6 @@ class OperationalJob:
             cancelled=live.cancelled,
             start=started,
             live=live,
+            full=self.request.mode == "full-calibration",
         )
         return adaptive.observed_terminal()
