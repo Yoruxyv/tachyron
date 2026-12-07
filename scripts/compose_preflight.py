@@ -415,10 +415,13 @@ def private_config(docker: Docker, plan: Selection, services: Model) -> None:
 
 def windows_memory() -> tuple[int | None, int | None]:
     """Read total and available bytes from the Windows memory status API."""
+    loader = getattr(ctypes, "windll", None)
+    if loader is None:
+        return None, None
     buffer = ctypes.create_string_buffer(64)
     struct.pack_into("=I", buffer, 0, len(buffer))
     try:
-        observed = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(buffer))
+        observed = loader.kernel32.GlobalMemoryStatusEx(ctypes.byref(buffer))
     except (AttributeError, OSError):
         return None, None
     return struct.unpack_from("=QQ", buffer, 8) if observed else (None, None)

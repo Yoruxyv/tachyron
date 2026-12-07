@@ -325,6 +325,14 @@ def test_windows_memory_keeps_an_observed_zero(monkeypatch: pytest.MonkeyPatch) 
     assert preflight.host_memory() == (preflight.GIB, 0)
 
 
+def test_windows_memory_without_ctypes_loader_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(preflight.platform, "system", Mock(return_value="Windows"))
+    monkeypatch.delattr(preflight.ctypes, "windll", raising=False)
+    assert preflight.host_memory() == (None, None)
+
+
 @pytest.mark.parametrize(
     ("memory", "diagnostic", "field"),
     [
