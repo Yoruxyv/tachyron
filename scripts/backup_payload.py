@@ -135,23 +135,8 @@ def validate_inventory(entries: list[Entry]) -> int:
     previous: list[str] = []
     for entry in entries:
         parts = entry.name.split("/")
-        kind = known_kind(entry.name)
-        if parts <= previous or (kind is not None and entry.kind != kind):
-            raise ValueError
+        validate_member(entry, parts, previous, names)
         previous = parts
-        parent = entry.name.rpartition("/")[0] or "."
-        if entry.name in names or (
-            entry.name != "." and (parent not in names or names[parent].kind != "d")
-        ):
-            raise ValueError
-        if entry.kind == "h":
-            target = names.get(entry.target)
-            if target is None or (target.kind, target.mode, target.mtime) != (
-                "f",
-                entry.mode,
-                entry.mtime,
-            ):
-                raise ValueError
         names[entry.name] = entry
         total += entry.size
     if (
@@ -168,6 +153,27 @@ def validate_inventory(entries: list[Entry]) -> int:
     ):
         raise ValueError
     return total
+
+
+def validate_member(
+    entry: Entry, parts: list[str], previous: list[str], names: dict[str, Entry]
+) -> None:
+    """Check order and require that referenced paths are already established."""
+    kind = known_kind(entry.name)
+    if parts <= previous or (kind is not None and entry.kind != kind):
+        raise ValueError
+    parent = names.get(entry.name.rpartition("/")[0] or ".")
+    if entry.name != "." and (parent is None or parent.kind != "d"):
+        raise ValueError
+    if entry.kind != "h":
+        return
+    target = names.get(entry.target)
+    if target is None or (target.kind, target.mode, target.mtime) != (
+        "f",
+        entry.mode,
+        entry.mtime,
+    ):
+        raise ValueError
 
 
 def read_inventory(stream: BinaryIO) -> tuple[bytes, list[Entry], int]:
@@ -298,23 +304,33 @@ def unpack(root: Path, stream: BinaryIO) -> None:
     _, entries, size = read_inventory(stream)
     prepare_empty_volume(root, size)
     for entry in entries:
-        path = root / entry.name
-        if entry.kind == "d":
-            path.mkdir(mode=0o700, exist_ok=entry.name in {".", "datasets", "results"})
-        elif entry.kind == "h":
-            path.hardlink_to(root / entry.target)
-        else:
-            with path.open("xb") as output:
-                file_bytes(stream, entry.size, output)
+        extract_member(root, entry, stream)
     if stream.read(1):
         raise ValueError
     for entry in reversed(entries):
         if entry.kind != "h":
-            path = root / entry.name
-            path.chmod(entry.mode)
-            os.utime(path, ns=(entry.mtime, entry.mtime))
-            descriptor = os.open(path, os.O_RDONLY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+            persist_member(root / entry.name, entry)
+
+
+def extract_member(root: Path, entry: Entry, stream: BinaryIO) -> None:
+    """Create one verified member, keeping existing files outside the write path."""
+    path = root / entry.name
+    if entry.kind == "d":
+        path.mkdir(mode=0o700, exist_ok=entry.name in {".", "datasets", "results"})
+        return
+    if entry.kind == "h":
+        path.hardlink_to(root / entry.target)
+        return
+    with path.open("xb") as output:
+        file_bytes(stream, entry.size, output)
+
+
+def persist_member(path: Path, entry: Entry) -> None:
+    """Restore inode metadata and flush it after all child entries are created."""
+    path.chmod(entry.mode)
+    os.utime(path, ns=(entry.mtime, entry.mtime))
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
