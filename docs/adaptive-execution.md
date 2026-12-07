@@ -84,8 +84,9 @@ measured worker count, decision, transform, and original runtime context.
 The standard execution receipt remains inspectable with `inspect`.
 Add `--telemetry` for the usual bounded fixed-worker observations.
 
-Reuse accepts completed, compatible v5 receipts with a measured selection.
-Older receipts remain inspectable. Switching backend builds, operating systems,
+Reuse accepts completed, compatible v6 receipts with a measured selection.
+Older receipts, including measured v5 selections, remain inspectable but are
+refused as `calibration_incompatible`. Switching backend builds, operating systems,
 or machines requires a compatible calibration from the new context. Reuse can
 avoid calibration cost. Changes in host load and data access can still affect
 performance even when the recorded context matches.
@@ -230,6 +231,11 @@ half/full sample durations. Durations include setup, provenance, pool lifecycle,
 image I/O, acknowledgements, final operational receipts and the resource sampler.
 The startup term is included once in projected full execution.
 
+v6 also records each trial's seconds until its first durably committed
+acknowledgement, as evidence for evaluating future methods. Selection ignores it.
+That interval is not a fixed startup cost: it can include work that grows with the
+batch, so treating it as constant can project a slower configuration as faster.
+
 Require complete repetitions, positive incremental slope and a nonnegative startup
 term. A within-size observed range greater than 25% of the median invalidates that
 candidate's model. Min/max repetitions produce conservative observed-range slope
@@ -277,7 +283,7 @@ or unlocked gap between calibration and final work.
 A new adaptive output directory contains the following files.
 
 - `adaptive-admission.json`: receipt schema version `1`, the current
-  `adaptive-calibration-v5` method, UUID, complete frozen manifest, transform,
+  `adaptive-calibration-v6` method, UUID, complete frozen manifest, transform,
   local limits and policy. The receipt schema and calibration method are
   independently versioned.
 - `trial-000/`, etc.: immutable local execution evidence for each sample run.
@@ -290,7 +296,7 @@ A new adaptive output directory contains the following files.
 publication of both final files. It includes discovery, hashing, admission, setup,
 profiling, trials, resource observation, selection, full execution and publication.
 `calibration.seconds` measures profile/trials/resource work immediately before
-selection; selection computation is included in the total. Methods v3–v5 also record
+selection; selection computation is included in the total. Methods v3–v6 also record
 `profile_seconds` and `trial_seconds` (including per-trial resource checks), the
 effective `trial_image_budget` and `stop_reason`. Their phase durations do not
 include every other calibration operation; the calibration total is authoritative. Persisted
@@ -318,15 +324,17 @@ worker readiness, assignment or task-start events.
 
 ## Compatibility and telemetry
 
-The producer writes `adaptive-calibration-v5`. It adds duplicate-aware profiling
-and the wider automatic sample while keeping the same trial and selection rules.
-Inspection also accepts historical
+The producer writes `adaptive-calibration-v6`. It keeps the v5 profiling, sample,
+schedule, budgets and selection rules and adds `first_acknowledgement_seconds` to
+each trial. Inspection reads `adaptive-calibration-v5` with its original trial
+fields; v5 added duplicate-aware profiling and the wider automatic sample while
+keeping the same trial and selection rules. Inspection also accepts historical
 `adaptive-calibration-v2` reports using the exact original method, five-field policy
 and exhaustive selection rule. It also reads the retained `adaptive-calibration-v3`
 prototype under its original method: that prototype activated its fractional cap
 after only the fallback and could pay calibration cost without measuring an
 alternative. Version 4 corrects that activation rule and remains inspectable with
-its original profiling method. Versions 3–5 have an explicit work budget,
+its original profiling method. Versions 3–6 have an explicit work budget,
 phase costs and stop evidence; their six-field policy includes `max_trial_images`.
 The timing footer format remains unchanged because its publication boundary is unchanged.
 

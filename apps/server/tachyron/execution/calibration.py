@@ -88,6 +88,9 @@ class Trial:
     resources: Telemetry
     feasible_workers: tuple[int, ...] = ()
     memory_budget_mib: float | None = None
+    #: Seconds from trial start to the first durably committed acknowledgement.
+    #: Recorded from adaptive-calibration-v6 as evidence only; selection ignores it.
+    first_acknowledgement_seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -361,7 +364,6 @@ METHOD_V4: dict[str, object] = {
 }
 
 
-ADAPTIVE_MODE = "adaptive-calibration-v5"
 METHOD_V5: dict[str, object] = {
     **METHOD_V4,
     "header_profiling": "per-path-with-distinct-identity-overflow-v1",
@@ -406,3 +408,11 @@ def select_supported_workers(
     return select_progressive_workers(
         evidence, count, eligible, policy, calibration_seconds, setup_seconds
     )
+
+
+ADAPTIVE_MODE = "adaptive-calibration-v6"
+#: v6 records first-output timing per trial; its selection rules equal v5.
+METHOD_V6: dict[str, object] = {
+    **METHOD_V5,
+    "trial_timing": "total-and-first-committed-acknowledgement-seconds-v1",
+}
