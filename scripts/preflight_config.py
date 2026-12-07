@@ -16,6 +16,8 @@ ACCOUNT = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 CONSUMER_MOUNT = "/run/consumer-password"
 PRODUCER_FILE = Path("password")
 CAPABILITY_MOUNT = "/run/operator-token"
+# Match the byte limit in tachyron.distributed.runtime.Preview.from_file.
+OBSERVER_CONFIG_MAX_BYTES = 16_384
 
 
 class ConfigError(ValueError):
@@ -53,10 +55,13 @@ def bind(service: Model, target: str) -> Path:
     raise ValueError
 
 
-def directory(path: Path) -> Path:
-    """Check the directory can be opened by this host user without enumerating it."""
-    with os.scandir(path):
-        return path
+def check_directory_mount(service: Model, target: str, variable: str) -> None:
+    """Check the selected bind opens as a host directory without enumerating it."""
+    try:
+        with os.scandir(bind(service, target)):
+            pass
+    except (OSError, ValueError, KeyError):
+        raise ConfigError(f"Check {variable} is a readable local directory.") from None
 
 
 def member(root: Path, relative: Path) -> Path:
@@ -78,14 +83,14 @@ def tls_context(folder: Path, *, server: bool) -> tuple[ssl.SSLContext, str, byt
     leaf = ssl.PEM_cert_to_DER_cert(
         file_bytes(cert).decode("ascii").partition(end)[0] + end
     )
-    key_digest = sha256(file_bytes(key)).digest()
+    key_file_digest = sha256(file_bytes(key)).digest()
     protocol = ssl.PROTOCOL_TLS_SERVER if server else ssl.PROTOCOL_TLS_CLIENT
     context = ssl.SSLContext(protocol)
     context.verify_mode = ssl.CERT_REQUIRED
     context.hostname_checks_common_name = False
     context.load_verify_locations(cadata=ca_pem)
     context.load_cert_chain(cert, key, password=lambda: b"")
-    return context, sha256(leaf).hexdigest(), key_digest
+    return context, sha256(leaf).hexdigest(), key_file_digest
 
 
 def verify_peer(server: ssl.SSLContext, client: ssl.SSLContext, hostname: str) -> None:
@@ -126,7 +131,7 @@ def check_tls(services: Model, role: str) -> None:
     """Check that the two Compose worker identities match the server allowlist."""
     try:
         folder = bind(services[role], "/tls")
-        server, server_pin, server_key = tls_context(folder, server=True)
+        server, server_pin, server_key_file = tls_context(folder, server=True)
         raw = json.loads(file_bytes(member(folder, Path("allow.json"))))
         if not isinstance(raw, dict):
             raise TypeError
@@ -141,14 +146,16 @@ def check_tls(services: Model, role: str) -> None:
             or not len(set(pins.values())) == len(pins) <= 8
         ):
             raise ValueError
-        leaves, keys = {server_pin}, {server_key}
+        leaves, key_files = {server_pin}, {server_key_file}
         for worker in ("worker1", "worker2"):
-            client, pin, key = tls_context(bind(services[worker], "/tls"), server=False)
-            if pins.get(worker) != pin or pin in leaves or key in keys:
+            client, pin, key_file = tls_context(
+                bind(services[worker], "/tls"), server=False
+            )
+            if pins.get(worker) != pin or pin in leaves or key_file in key_files:
                 raise ValueError
             verify_peer(server, client, role)
             leaves.add(pin)
-            keys.add(key)
+            key_files.add(key_file)
     except (OSError, ValueError, TypeError, KeyError):
         raise ConfigError(
             "Check TLS files, key pairs, trusted chains, target SAN and distinct worker pins."
@@ -301,7 +308,11 @@ def check_observer(
             "Check TACHYRON_OBSERVABILITY_TOKEN for a separate 32-128 character printable ASCII token."
         ) from None
     try:
-        raw = json.loads(file_bytes(bind(observer, "/run/distributed.json")))
+        raw = json.loads(
+            file_bytes(
+                bind(observer, "/run/distributed.json"), OBSERVER_CONFIG_MAX_BYTES
+            )
+        )
         if not isinstance(raw, dict):
             raise TypeError
         config = cast("Model", raw)

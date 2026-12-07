@@ -15,9 +15,49 @@ Use `--project` to match your intended Compose `-p` value. Standalone defaults
 to `tachyron`. Use separate project names for each deployment and mode.
 Supply the existing mode-specific shell variables or pass `--env-file` with a
 private Compose interpolation file. Shell values take precedence. The checkout's
-`.env` is used by default if present. Use the same variables, project, files and
-profiles for startup. Preflight takes project, file and profile selection from
-its own flags and ignores ambient `COMPOSE_*` controls.
+`.env` is used by preflight if present and `--env-file` is omitted.
+
+### Match the startup command to the preflight
+
+Use the same checkout, Docker context, project name, Compose files, enabled
+profiles and interpolation inputs for both commands. Preflight ignores ambient
+`COMPOSE_*` controls. A regular Compose command can pick up conflicting controls
+from the shell or an interpolation file and select a different deployment.
+
+In a fresh PowerShell session at the checkout root, clear those controls and
+disable implicit environment-file discovery. Keep `COMPOSE_*` assignments out of
+the selected interpolation file and provide that file explicitly to both
+commands. When using shell values alone, omit `--env-file` from both commands
+and ensure the checkout has no `.env` for preflight to pick up.
+
+```powershell
+Get-ChildItem Env: | Where-Object Name -like 'COMPOSE_*' | ForEach-Object {
+    Remove-Item -LiteralPath ('Env:' + $_.Name)
+}
+$env:COMPOSE_DISABLE_ENV_FILE = '1'
+```
+
+For example, preflight stream with both overlays and a private interpolation
+file. These commands select the same project and profiles for startup. For
+batch, pair `--storage-fourth` with a second Compose profile,
+`--profile storage-fourth`, when you intend to include the fourth Cassandra node.
+
+```powershell
+$project = 'tachyron-stream-a'
+$settings = 'C:/private/tachyron/stream.env'
+$env:COMPOSE_PROJECT_NAME = $project
+python -m scripts.compose_preflight --mode stream --project $project --observability --topology --env-file $settings
+```
+
+After a successful preflight and review of its warnings and unknown observations,
+use the matching Compose command. Run preflight again if the startup selection
+or configuration changes.
+
+```powershell
+docker compose --project-directory . -p $project --env-file $settings `
+    -f compose.stream.yaml -f compose.observability.stream.yaml -f compose.topology.stream.yaml `
+    --profile stream up -d --build
+```
 
 | Selection         | Compose files and profiles                                                                                                                                                                                                                             | Host listener    |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
@@ -55,8 +95,12 @@ perspectives require verification in the running deployment.
   port. Recheck the port and project immediately before a startup decision.
 - **Private configuration.** Check the stable batch UUID, referenced bind
   sources, TLS CA, leaf and key for each service, worker pins and target SAN.
-  The TLS check exchanges handshakes in memory. For observability, check the
-  configured mount paths, workload, operator token and scoped producer inputs.
+  In-memory handshakes verify mutual trust and that each leaf matches its
+  supplied key. Preflight checks distinct leaf pins and rejects byte-identical
+  private-key files. The same key can have different file encodings. Comparing
+  cryptographic key identities belongs to the provisioning phase. For
+  observability, check the mount paths, workload, operator token and scoped
+  producer inputs. The observer JSON is limited to 16,384 bytes, matching the API.
   For stream, verify the NATS authorization include and account grants through
   the documented broker checks. The host check reads the include and verifies
   separate password files. Keep private values out of shared output.

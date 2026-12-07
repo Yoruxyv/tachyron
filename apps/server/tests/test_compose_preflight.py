@@ -4,8 +4,10 @@
 import errno
 import json
 import os
+import struct
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, Mock
 from uuid import UUID
@@ -161,6 +163,7 @@ def test_interrupt_and_argv_boundary(
     [
         ("matching", "occupied", "project-existing"),
         ("foreign", "free", "project-ownership"),
+        ("foreign", "occupied", "dashboard-port"),
         ("volume-only", "free", "project-ownership"),
         ("clear", "occupied", "dashboard-port"),
         ("clear", "unknown", "dashboard-port"),
@@ -202,6 +205,10 @@ def test_namespace_and_port_refusals(
     assert f"BLOCKER {blocker}" in report
     if ownership == "matching":
         assert "matching project reports a dashboard publication" in report
+    if ownership == "foreign" and port == "occupied":
+        assert report.index("BLOCKER project-ownership") < report.index(
+            "BLOCKER dashboard-port"
+        )
     assert SENTINEL not in report
 
 
@@ -257,13 +264,107 @@ def test_capacity_does_not_invent_a_launch_threshold(
     assert level in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [
+        ("MemTotal: 1024 kB\n", (1_048_576, None)),
+        ("MemTotal: 1024 kB\nMemAvailable: 0 kB\n", (1_048_576, 0)),
+        ("MemTotal: broken\nMemAvailable: 1 kB\n", (None, 1024)),
+        ("MemTotal: 1024 kB\nMemAvailable:\n", (1_048_576, None)),
+        (None, (None, None)),
+    ],
+)
+def test_linux_memory_observes_each_field(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    contents: str | None,
+    expected: tuple[int | None, int | None],
+) -> None:
+    source = tmp_path / "meminfo"
+    if contents is not None:
+        source.write_text(contents, encoding="ascii")
+    monkeypatch.setattr(preflight.platform, "system", Mock(return_value="Linux"))
+    monkeypatch.setattr(preflight, "Path", Mock(return_value=source))
+    assert preflight.host_memory() == expected
+
+
+@pytest.mark.parametrize("failure", [False, OSError(SENTINEL)])
+def test_windows_memory_api_failure_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: bool | OSError,
+) -> None:
+    observe = (
+        Mock(return_value=False) if failure is False else Mock(side_effect=failure)
+    )
+    monkeypatch.setattr(preflight.platform, "system", Mock(return_value="Windows"))
+    monkeypatch.setattr(
+        preflight.ctypes,
+        "windll",
+        SimpleNamespace(kernel32=SimpleNamespace(GlobalMemoryStatusEx=observe)),
+        raising=False,
+    )
+    assert preflight.host_memory() == (None, None)
+    observe.assert_called_once()
+
+
+def test_windows_memory_keeps_an_observed_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    buffer = preflight.ctypes.create_string_buffer(64)
+    struct.pack_into("=QQ", buffer, 8, preflight.GIB, 0)
+    monkeypatch.setattr(preflight.platform, "system", Mock(return_value="Windows"))
+    monkeypatch.setattr(
+        preflight.ctypes, "create_string_buffer", Mock(return_value=buffer)
+    )
+    monkeypatch.setattr(
+        preflight.ctypes,
+        "windll",
+        SimpleNamespace(
+            kernel32=SimpleNamespace(GlobalMemoryStatusEx=Mock(return_value=True))
+        ),
+        raising=False,
+    )
+    assert preflight.host_memory() == (preflight.GIB, 0)
+
+
+@pytest.mark.parametrize(
+    ("memory", "diagnostic", "field"),
+    [
+        ((preflight.GIB, None), "UNKNOWN host-memory", "available RAM unavailable"),
+        ((None, preflight.GIB), "UNKNOWN host-memory", "1.00 GiB available"),
+        ((preflight.GIB, 0), "PASS host-memory", "0.00 GiB available"),
+    ],
+)
+def test_memory_reporting_preserves_zero_and_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    memory: tuple[int | None, int | None],
+    diagnostic: str,
+    field: str,
+) -> None:
+    monkeypatch.setattr(preflight, "host_memory", Mock(return_value=memory))
+    preflight.capacity(STANDALONE["services"], 16, 16 * preflight.GIB)
+    output = capsys.readouterr().out
+    assert diagnostic in output
+    assert field in output
+
+
 def mount(target: str, path: Path) -> config.Model:
     return {"target": target, "source": str(path), "type": "bind", "read_only": True}
 
 
 @pytest.mark.parametrize(
     "problem",
-    ["none", "missing", "token", "document", "id", "topology", "token-reused"],
+    [
+        "none",
+        "missing",
+        "token",
+        "document",
+        "id",
+        "topology",
+        "token-reused",
+        "limit",
+        "oversize",
+        "dataset",
+    ],
 )
 def test_batch_observer_private_inputs(
     tmp_path: Path,
@@ -291,9 +392,10 @@ def test_batch_observer_private_inputs(
     }
     if problem == "id":
         document["batch_id"] = str(UUID(int=2))
-    observer.write_text(
-        SENTINEL if problem == "document" else json.dumps(document), encoding="utf-8"
-    )
+    encoded = (SENTINEL if problem == "document" else json.dumps(document)).encode()
+    if problem in {"limit", "oversize"}:
+        encoded = encoded.ljust(16_384 if problem == "limit" else 16_385)
+    observer.write_bytes(encoded)
     if problem != "missing":
         token.write_text(
             SENTINEL if problem == "token" else SENTINEL * 2, encoding="ascii"
@@ -304,7 +406,10 @@ def test_batch_observer_private_inputs(
         (topology / "snapshot.json").write_text(SENTINEL, encoding="ascii")
     coordinator = {
         "volumes": [
-            mount("/inputs", private),
+            mount(
+                "/inputs",
+                private / "missing-inputs" if problem == "dataset" else private,
+            ),
             mount(config.CAPABILITY_MOUNT, token),
             mount("/run/distributed.json", observer),
             mount("/run/tachyron-topology", topology),
@@ -325,7 +430,8 @@ def test_batch_observer_private_inputs(
         "name": "test-batch",
         "services": {"coordinator": {"command": ["--batch-id", str(batch_id)]}},
     }
-    monkeypatch.setattr(preflight, "check_tls", Mock())
+    tls = Mock()
+    monkeypatch.setattr(preflight, "check_tls", tls)
     docker.side_effect = [*docker_results(plan), json.dumps(base)]
     if problem == "token-reused":
         with pytest.raises(config.ConfigError, match="TACHYRON_OBSERVABILITY_TOKEN"):
@@ -346,14 +452,16 @@ def test_batch_observer_private_inputs(
             "--storage-fourth",
         ]
     )
-    assert code == (0 if problem == "none" else 1)
+    valid = problem in {"none", "limit"}
+    assert code == (0 if valid else 1)
     output = capsys.readouterr().out
     assert SENTINEL not in output
     assert str(private) not in output
     assert str(env_file) in docker.call_args_list[4].args
     assert (
-        "UNKNOWN topology-freshness" if problem == "none" else "BLOCKER private-config"
+        "UNKNOWN topology-freshness" if valid else "BLOCKER private-config"
     ) in output
+    assert tls.call_count == (0 if problem == "dataset" else 1)
 
 
 def test_stream_scoped_passwords_and_producer_paths(tmp_path: Path) -> None:

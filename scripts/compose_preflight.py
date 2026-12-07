@@ -5,6 +5,7 @@ import argparse
 import ctypes
 import json
 import os
+import platform
 import re
 import shutil
 import struct
@@ -21,10 +22,9 @@ from scripts.preflight_config import (
     ConfigError,
     Model,
     batch_id,
-    bind,
+    check_directory_mount,
     check_observer,
     check_tls,
-    directory,
     local_path,
     stream_passwords,
 )
@@ -378,12 +378,7 @@ def private_config(docker: Docker, plan: Selection, services: Model) -> None:
             else services
         )
         stable_id = batch_id(base[role])
-        try:
-            directory(bind(observer, "/inputs"))
-        except (OSError, ValueError, KeyError) as exc:
-            raise ConfigError(
-                "Check TACHYRON_BATCH_INPUT is a readable local directory."
-            ) from exc
+        check_directory_mount(observer, "/inputs", "TACHYRON_BATCH_INPUT")
     else:
         producer = render(docker, plan, base=True, stream_tools=True)["services"][
             "producer"
@@ -398,12 +393,9 @@ def private_config(docker: Docker, plan: Selection, services: Model) -> None:
     if plan.observability:
         check_observer(observer, plan.mode, stable_id, plan.fourth, passwords, producer)
     if plan.topology:
-        try:
-            directory(bind(observer, "/run/tachyron-topology"))
-        except (OSError, ValueError, KeyError) as exc:
-            raise ConfigError(
-                "Check TACHYRON_TOPOLOGY_DIR is a readable local directory."
-            ) from exc
+        check_directory_mount(
+            observer, "/run/tachyron-topology", "TACHYRON_TOPOLOGY_DIR"
+        )
         report(
             "UNKNOWN",
             "topology-freshness",
@@ -421,25 +413,63 @@ def private_config(docker: Docker, plan: Selection, services: Model) -> None:
     )
 
 
-def host_memory() -> tuple[int, int]:
+def windows_memory() -> tuple[int | None, int | None]:
+    """Read total and available bytes from the Windows memory status API."""
+    buffer = ctypes.create_string_buffer(64)
+    struct.pack_into("=I", buffer, 0, len(buffer))
+    try:
+        observed = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(buffer))
+    except (AttributeError, OSError):
+        return None, None
+    return struct.unpack_from("=QQ", buffer, 8) if observed else (None, None)
+
+
+def linux_memory() -> tuple[int | None, int | None]:
+    """Read each Linux memory field independently, retaining partial observations."""
+    try:
+        content = Path("/proc/meminfo").read_text(encoding="ascii")
+    except (OSError, UnicodeError):
+        return None, None
+    info = {
+        field: int(value) * 1024
+        for field, value in re.findall(
+            r"^(MemTotal|MemAvailable):[ \t]+([0-9]{1,16})[ \t]+kB[ \t]*$",
+            content,
+            re.MULTILINE,
+        )
+    }
+    return info.get("MemTotal"), info.get("MemAvailable")
+
+
+def host_memory() -> tuple[int | None, int | None]:
     """Observe physical and available memory where the host exposes it."""
-    if os.name == "nt":
-        buffer = ctypes.create_string_buffer(64)
-        struct.pack_into("=I", buffer, 0, len(buffer))
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(buffer)):
-            return struct.unpack_from("=QQ", buffer, 8)
-    if sys.platform == "linux":
-        try:
-            with Path("/proc/meminfo").open(encoding="ascii") as stream:
-                info = {
-                    key: int(value.split()[0]) * 1024
-                    for key, _, value in (line.partition(":") for line in stream)
-                    if key in {"MemTotal", "MemAvailable"}
-                }
-            return info.get("MemTotal", 0), info.get("MemAvailable", 0)
-        except (OSError, ValueError, IndexError):
-            pass
-    return 0, 0
+    system = platform.system()
+    if system == "Windows":
+        return windows_memory()
+    if system == "Linux":
+        return linux_memory()
+    return None, None
+
+
+def report_host_memory() -> None:
+    """Report unknown fields explicitly while preserving observed zero values."""
+    total, free = host_memory()
+    if total is None and free is None:
+        report("UNKNOWN", "host-memory", "Host memory observation unavailable.")
+        return
+    total_text = (
+        "total RAM unavailable" if total is None else f"{total / GIB:.2f} GiB total RAM"
+    )
+    free_text = (
+        "available RAM unavailable"
+        if free is None
+        else f"{free / GIB:.2f} GiB available"
+    )
+    report(
+        "UNKNOWN" if total is None or free is None else "PASS",
+        "host-memory",
+        f"{total_text}, {free_text}. Host logical CPU count: {os.cpu_count() or 'unknown'}.",
+    )
 
 
 def capacity(services: Model, cores: int, memory: int) -> None:
@@ -472,16 +502,7 @@ def capacity(services: Model, cores: int, memory: int) -> None:
                 "capacity",
                 "Combined declared caps exceed a Docker total. Check engine headroom before launching.",
             )
-    total, free = host_memory()
-    if total > 0:
-        report(
-            "PASS",
-            "host-memory",
-            f"{total / GIB:.2f} GiB total RAM, {free / GIB:.2f} GiB available."
-            f" Host logical CPU count: {os.cpu_count() or 'unknown'}.",
-        )
-    else:
-        report("UNKNOWN", "host-memory", "Host memory observation unavailable.")
+    report_host_memory()
     try:
         free_disk = shutil.disk_usage(ROOT).free
     except OSError:
@@ -497,6 +518,33 @@ def capacity(services: Model, cores: int, memory: int) -> None:
         "engine-headroom",
         "Docker workload headroom and engine data disk free space require a local engine-host observation.",
     )
+
+
+def check_dashboard_port(
+    published: bool, project_problem: tuple[str, str] | None
+) -> None:
+    """Report what the host bind proves and preserve any concurrent ownership refusal."""
+    port = dashboard_port()
+    if port == "free":
+        report(
+            "PASS", "dashboard-port", "127.0.0.1:8000 was bindable at observation time."
+        )
+        return
+    if published:
+        report(
+            "WARNING",
+            "dashboard-port",
+            "Binding unavailable and the matching project reports a dashboard publication.",
+        )
+        return
+    if project_problem is not None:
+        report("BLOCKER", *project_problem)
+    reason = (
+        "Port occupied by a foreign or unknown listener."
+        if port == "occupied"
+        else "Port ownership or host binding could not be verified."
+    )
+    raise PreflightError("dashboard-port", f"Cannot bind 127.0.0.1:8000. {reason}")
 
 
 def check_namespace(docker: Docker, plan: Selection, model: Model) -> None:
@@ -535,30 +583,7 @@ def check_namespace(docker: Docker, plan: Selection, model: Model) -> None:
             "No existing resources matched the selected project namespace or labels.",
         )
     if plan.dashboard:
-        port = dashboard_port()
-        if port == "free":
-            report(
-                "PASS",
-                "dashboard-port",
-                "127.0.0.1:8000 was bindable at observation time.",
-            )
-        elif published:
-            report(
-                "WARNING",
-                "dashboard-port",
-                "Binding unavailable and the matching project reports a dashboard publication.",
-            )
-        else:
-            if problem is not None:
-                report("BLOCKER", *problem)
-            reason = (
-                "Port occupied by a foreign or unknown listener."
-                if port == "occupied"
-                else "Port ownership or host binding could not be verified."
-            )
-            raise PreflightError(
-                "dashboard-port", f"Cannot bind 127.0.0.1:8000. {reason}"
-            )
+        check_dashboard_port(published, problem)
     if problem is not None:
         raise PreflightError(*problem)
 

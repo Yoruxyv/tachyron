@@ -7,15 +7,22 @@ containers. On Windows and macOS, select the Linux engine in Docker Desktop.
 
 ## Start and use
 
-Before a fresh start, run `python -m scripts.compose_preflight` from the
-checkout. See [Deployment preflight](deployment-preflight.md) for distributed
-profiles, troubleshooting and the observations available before startup.
-
-From the repository root:
+From the repository root, follow the
+[preflight environment setup](deployment-preflight.md#match-the-startup-command-to-the-preflight)
+to clear conflicting Compose controls. Run the standalone preflight, then review
+its output before starting the exact Compose project it checked.
 
 ```sh
-docker compose up --build --detach --wait
+python -m scripts.compose_preflight
 ```
+
+```sh
+docker compose --project-directory . -p tachyron -f compose.yaml up --build --detach --wait
+```
+
+If you use the checkout's `.env`, pass `--env-file .env` to both commands.
+For another interpolation file or project name, pass the same file or matching
+project flags to both commands.
 
 Open [the dashboard](http://127.0.0.1:8000). This exact address is on the API’s
 existing browser Origin allowlist. Port 8000 must be free, so stop a native
