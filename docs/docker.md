@@ -7,6 +7,10 @@ containers. On Windows and macOS, select the Linux engine in Docker Desktop.
 
 ## Start and use
 
+Before a fresh start, run `python -m scripts.compose_preflight` from the
+checkout. See [Deployment preflight](deployment-preflight.md) for distributed
+profiles, troubleshooting and the observations available before startup.
+
 From the repository root:
 
 ```sh

@@ -1,0 +1,389 @@
+# Copyright (c) 2026 Hans Valerie
+"""Test the read-only operator contract without depending on a Docker daemon."""
+
+import errno
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock, Mock
+from uuid import UUID
+
+import pytest
+
+from scripts import compose_preflight as preflight
+from scripts import preflight_config as config
+from scripts import preflight_project as projects
+
+SENTINEL = "sentinel-private-value"
+ENDPOINT = (
+    "npipe:////./pipe/dockerDesktopLinuxEngine"
+    if os.name == "nt"
+    else "unix:///var/run/docker.sock"
+)
+INFO = json.dumps(["linux", "amd64", "29.6.2", 16, 16 * preflight.GIB, 3])
+PORTS: list[config.Model] = [
+    {"host_ip": "127.0.0.1", "published": "8000", "target": 8080, "protocol": "tcp"}
+]
+STANDALONE: config.Model = {
+    "name": "tachyron",
+    "services": {
+        "backend": {"mem_limit": 4 * preflight.GIB, "cpus": 4},
+        "dashboard": {"ports": PORTS},
+    },
+    "volumes": {"state": {}},
+    "networks": {"api": {}, "default": {}},
+}
+
+
+@pytest.fixture
+def docker(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Script fixed Docker metadata, leaving real reporting and parsing in place."""
+    for key in ("DOCKER_HOST", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(preflight.shutil, "which", Mock(return_value="docker.exe"))
+    monkeypatch.setattr(preflight, "dashboard_port", Mock(return_value="free"))
+    call = Mock()
+    monkeypatch.setattr(preflight.Docker, "call", call)
+    return call
+
+
+def docker_results(model: dict[str, Any] = STANDALONE) -> list[str]:
+    return ["local", ENDPOINT, INFO, "5.3.1", json.dumps(model), "", "", ""]
+
+
+def test_fresh_standalone(docker: Mock, capsys: pytest.CaptureFixture[str]) -> None:
+    docker.side_effect = docker_results()
+    assert preflight.main([]) == 0
+    output = capsys.readouterr().out
+    assert "PASS preflight" in output
+    assert "UNKNOWN readiness" in output
+    assert [call.args[:2] for call in docker.call_args_list] == [
+        ("context", "show"),
+        ("context", "inspect"),
+        ("info", "--format"),
+        ("compose", "version"),
+        ("compose", "--project-directory"),
+        ("container", "ls"),
+        ("volume", "ls"),
+        ("network", "ls"),
+    ]
+
+
+def test_missing_docker(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(preflight.shutil, "which", Mock(return_value=None))
+    assert preflight.main([]) == 1
+    assert "BLOCKER docker-cli" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--project", f"{SENTINEL}/"),
+        ("--mode", SENTINEL),
+        ("--mode", "batch"),
+        ("--topology",),
+        ("--storage-fourth",),
+        ("--observability",),
+        (SENTINEL,),
+        ("--env-file",),
+        ("--mode", "stream", "--project", "test", "--storage-fourth"),
+    ],
+)
+def test_invalid_selection_fails_before_docker(
+    docker: Mock,
+    capsys: pytest.CaptureFixture[str],
+    args: tuple[str, ...],
+) -> None:
+    assert preflight.main(args) == 2
+    assert SENTINEL not in capsys.readouterr().out
+    docker.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("outputs", "blocker"),
+    [
+        (["local", f"ssh://{SENTINEL}"], "docker-context"),
+        (["local", "tcp://127.0.0.1:2375"], "docker-context"),
+        (["local", ENDPOINT, OSError(SENTINEL)], "docker-engine"),
+        (
+            ["local", ENDPOINT, json.dumps(["windows", "amd64", "29.6.2", 16, 8, 0])],
+            "docker-engine",
+        ),
+        (
+            ["local", ENDPOINT, json.dumps(["linux", "amd64", "27.5.0", 16, 8, 0])],
+            "docker-engine",
+        ),
+        (["local", ENDPOINT, INFO, "1.29.0"], "compose-plugin"),
+        (["local", ENDPOINT, INFO, "2.24.0", OSError(SENTINEL)], "compose-config"),
+        (
+            ["local", ENDPOINT, INFO, "5.3.1", subprocess.TimeoutExpired(SENTINEL, 8)],
+            "compose-config",
+        ),
+    ],
+)
+def test_docker_failure_is_bounded_and_redacted(
+    docker: Mock,
+    capsys: pytest.CaptureFixture[str],
+    outputs: list[str | BaseException],
+    blocker: str,
+) -> None:
+    docker.side_effect = outputs
+    assert preflight.main([]) == 1
+    output = capsys.readouterr().out
+    assert f"BLOCKER {blocker}" in output
+    assert SENTINEL not in output
+    assert docker.call_count == len(outputs)
+
+
+def test_interrupt_and_argv_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(preflight.shutil, "which", Mock(return_value="docker.exe"))
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    run = Mock(side_effect=KeyboardInterrupt)
+    monkeypatch.setattr(preflight.subprocess, "run", run)
+    assert preflight.main([]) == 130
+    args, kwargs = run.call_args
+    assert args[0][1:] == ["context", "show"]
+    assert "shell" not in kwargs
+    assert 0 < kwargs["timeout"] <= 8
+    assert kwargs["stderr"] == subprocess.DEVNULL
+    assert "BLOCKER interrupted" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("ownership", "port", "blocker"),
+    [
+        ("matching", "occupied", "project-existing"),
+        ("foreign", "free", "project-ownership"),
+        ("volume-only", "free", "project-ownership"),
+        ("clear", "occupied", "dashboard-port"),
+        ("clear", "unknown", "dashboard-port"),
+    ],
+)
+def test_namespace_and_port_refusals(
+    docker: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    ownership: str,
+    port: str,
+    blocker: str,
+) -> None:
+    output = docker_results()
+    monkeypatch.setattr(preflight, "dashboard_port", Mock(return_value=port))
+    cid = "a" * 64
+    if ownership in {"matching", "foreign"}:
+        output[5] = json.dumps([cid, "tachyron-dashboard-1", "tachyron"])
+        root = str(preflight.ROOT) if ownership == "matching" else SENTINEL
+        output.append(
+            json.dumps(
+                [
+                    cid,
+                    "tachyron",
+                    root,
+                    str(preflight.ROOT / "compose.yaml"),
+                    "dashboard",
+                    "False",
+                    True,
+                    [{"HostIp": "127.0.0.1", "HostPort": "8000"}],
+                ]
+            )
+        )
+    if ownership == "volume-only":
+        output[6] = json.dumps(["tachyron_state", "tachyron", "state", "local"])
+    docker.side_effect = output
+    assert preflight.main([]) == 1
+    report = capsys.readouterr().out
+    assert f"BLOCKER {blocker}" in report
+    if ownership == "matching":
+        assert "matching project reports a dashboard publication" in report
+    assert SENTINEL not in report
+
+
+def test_unrelated_prefix_is_not_project_ownership(docker: Mock) -> None:
+    output = docker_results()
+    output[5] = json.dumps(["a" * 64, "tachyron-d6-backend-1", "tachyron-d6"])
+    output[6] = json.dumps(["tachyron_d6_state", "tachyron_d6", "state", "local"])
+    docker.side_effect = output
+    assert preflight.main([]) == 0
+
+
+@pytest.mark.parametrize(
+    ("failure", "state"),
+    [
+        (None, "free"),
+        (OSError(errno.EADDRINUSE, SENTINEL), "occupied"),
+        (PermissionError(SENTINEL), "unknown"),
+    ],
+)
+def test_bind_probe_closes_socket(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: OSError | None,
+    state: str,
+) -> None:
+    socket = MagicMock()
+    monkeypatch.setattr(projects.socket, "socket", Mock(return_value=socket))
+    probe = socket.__enter__.return_value
+    probe.bind.side_effect = failure
+    assert projects.dashboard_port() == state
+    probe.bind.assert_called_once_with(("127.0.0.1", 8000))
+    socket.__exit__.assert_called_once()
+    probe.listen.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("cpu", "ram", "level"),
+    [
+        (2, preflight.GIB, "WARNING capacity"),
+        (0, 0, "UNKNOWN engine-capacity"),
+    ],
+)
+def test_capacity_does_not_invent_a_launch_threshold(
+    docker: Mock,
+    capsys: pytest.CaptureFixture[str],
+    cpu: int,
+    ram: int,
+    level: str,
+) -> None:
+    outputs = docker_results()
+    outputs[2] = json.dumps(["linux", "amd64", "29.6.2", cpu, ram, 0])
+    docker.side_effect = outputs
+    assert preflight.main([]) == 0
+    assert level in capsys.readouterr().out
+
+
+def mount(target: str, path: Path) -> config.Model:
+    return {"target": target, "source": str(path), "type": "bind", "read_only": True}
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["none", "missing", "token", "document", "id", "topology", "token-reused"],
+)
+def test_batch_observer_private_inputs(
+    tmp_path: Path,
+    docker: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    problem: str,
+) -> None:
+    private = tmp_path / "space é fixture"
+    private.mkdir()
+    env_file = private / "compose.env"
+    env_file.touch()
+    token = private / "capability"
+    observer = private / "observer.json"
+    batch_id = UUID(int=1)
+    document: config.Model = {
+        "mode": "batch",
+        "state": "/state",
+        "tls": "/tls",
+        "operator_token_file": config.CAPABILITY_MOUNT,
+        "listen": "0.0.0.0:5443",
+        "cassandra": ["db1", "db2", "db3"],
+        "dataset": "/inputs",
+        "batch_id": str(batch_id),
+    }
+    if problem == "id":
+        document["batch_id"] = str(UUID(int=2))
+    observer.write_text(
+        SENTINEL if problem == "document" else json.dumps(document), encoding="utf-8"
+    )
+    if problem != "missing":
+        token.write_text(
+            SENTINEL if problem == "token" else SENTINEL * 2, encoding="ascii"
+        )
+    topology = private / "topology"
+    if problem != "topology":
+        topology.mkdir()
+        (topology / "snapshot.json").write_text(SENTINEL, encoding="ascii")
+    coordinator = {
+        "volumes": [
+            mount("/inputs", private),
+            mount(config.CAPABILITY_MOUNT, token),
+            mount("/run/distributed.json", observer),
+            mount("/run/tachyron-topology", topology),
+        ],
+    }
+    common_services: dict[str, config.Model] = {
+        role: {} for role in preflight.COMMON | {"db4"}
+    }
+    plan: config.Model = {
+        "name": "test-batch",
+        "services": {
+            **common_services,
+            "dashboard": {"ports": PORTS},
+            "coordinator": coordinator,
+        },
+    }
+    base: config.Model = {
+        "name": "test-batch",
+        "services": {"coordinator": {"command": ["--batch-id", str(batch_id)]}},
+    }
+    monkeypatch.setattr(preflight, "check_tls", Mock())
+    docker.side_effect = [*docker_results(plan), json.dumps(base)]
+    if problem == "token-reused":
+        with pytest.raises(config.ConfigError, match="TACHYRON_OBSERVABILITY_TOKEN"):
+            config.check_observer(
+                coordinator, "batch", batch_id, False, {(SENTINEL * 2).encode()}, {}
+            )
+        return
+    code = preflight.main(
+        [
+            "--mode",
+            "batch",
+            "--project",
+            "test-batch",
+            "--env-file",
+            str(env_file),
+            "--observability",
+            "--topology",
+            "--storage-fourth",
+        ]
+    )
+    assert code == (0 if problem == "none" else 1)
+    output = capsys.readouterr().out
+    assert SENTINEL not in output
+    assert str(private) not in output
+    assert str(env_file) in docker.call_args_list[4].args
+    assert (
+        "UNKNOWN topology-freshness" if problem == "none" else "BLOCKER private-config"
+    ) in output
+
+
+def test_stream_scoped_passwords_and_producer_paths(tmp_path: Path) -> None:
+    auth = tmp_path / "auth"
+    operator = tmp_path / "operator"
+    consumer = tmp_path / "consumer"
+    publisher = tmp_path / config.PRODUCER_FILE
+    for index, path in enumerate((auth, operator, consumer, publisher)):
+        path.write_text(f"{SENTINEL}{index}\n", encoding="ascii")
+    producer = {"volumes": [mount("/producer", tmp_path)]}
+    services = {
+        "broker": {"volumes": [mount("/etc/nats/authorization.conf", auth)]},
+        "stream-init": {"volumes": [mount("/run/operator-password", operator)]},
+        "consumer": {"volumes": [mount(config.CONSUMER_MOUNT, consumer)]},
+    }
+    assert len(config.stream_passwords(services, producer)) == 3
+    observer: config.Model = {
+        "consumer_password": config.CONSUMER_MOUNT,
+        "producer_password": f"/producer/{config.PRODUCER_FILE.name}",
+        "outbox": "/outbox",
+        "producer": "producer1",
+        "inputs": {"fixture": "/producer/fixture"},
+    }
+    (tmp_path / "fixture").touch()
+    config.observer_broker(observer, producer, producer)
+    observer["inputs"] = {"fixture": "/producer/../elsewhere"}
+    with pytest.raises(ValueError, match=r"^$"):
+        config.observer_broker(observer, producer, producer)
+    publisher.write_bytes(consumer.read_bytes())
+    with pytest.raises(
+        config.ConfigError, match="separate operator, consumer and producer"
+    ):
+        config.stream_passwords(services, producer)
