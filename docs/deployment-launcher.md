@@ -188,6 +188,11 @@ result bytes. Startup probes show process health and authenticated access.
 Dependency availability, worker participation and committed outcomes require
 their own checks.
 
+Resume uses Compose's existing-container start operation. The launcher checks
+the recorded resource identities and service readiness for up to 420 seconds
+after Compose returns. A failed service or changed resource stops that check.
+The stream initializer is ready when it has exited successfully.
+
 Expired or invalid TLS prevents resume and restart. Stop can still work if the
 original configuration bytes and resource identities match the receipt.
 Preserve volumes and the original private bundle. Safe renewal requires

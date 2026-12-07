@@ -341,6 +341,7 @@ class Observation:
     phase: Phase
     published: bool
     containers: frozenset[str]
+    startup_failed: bool = False
 
 
 def phase(rows_: list[Model]) -> Phase:
@@ -355,6 +356,17 @@ def phase(rows_: list[Model]) -> Phase:
     if all(row["State"] in {"exited", "created"} for row in rows_):
         return "stopped"
     return "partial"
+
+
+def startup_failed(service: Model) -> bool:
+    """Identify a service that cannot complete post-start readiness."""
+    state = service["State"]
+    if service["Service"] == "stream-init" and state == "exited":
+        return service["ExitCode"] != 0
+    return (
+        state in {"dead", "exited", "paused", "removing"}
+        or service["Health"] == "unhealthy"
+    )
 
 
 def observe(
@@ -401,6 +413,7 @@ def observe(
             phase(services),
             published,
             containers,
+            any(startup_failed(service) for service in services),
         )
     except PreflightError:
         raise

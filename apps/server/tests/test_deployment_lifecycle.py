@@ -4,6 +4,7 @@
 import json
 import subprocess
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 from unittest.mock import Mock, call
@@ -306,6 +307,12 @@ def test_stream_initializer_success_is_a_running_stack() -> None:
         "Health": "healthy",
     }
     assert owner.phase([init, consumer]) == "running"
+    assert not owner.startup_failed(init)
+    assert owner.startup_failed({**init, "ExitCode": 1})
+    assert not owner.startup_failed({**init, "State": "running"})
+    assert owner.startup_failed({**consumer, "State": "exited"})
+    assert owner.startup_failed({**consumer, "Health": "unhealthy"})
+    assert not owner.startup_failed({**consumer, "Health": "starting"})
     assert owner.phase([{**init, "ExitCode": 1}, consumer]) == "partial"
     assert owner.phase([init, {**consumer, "State": "exited"}]) == "stopped"
 
@@ -492,6 +499,95 @@ def test_restart_rechecks_volume_attachments_before_start(
     probes.assert_not_called()
 
 
+def test_resume_waits_for_the_same_services_to_become_ready(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observe, mutate, probes = controller
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    observe.side_effect = [STOPPED, PARTIAL, PARTIAL, RUNNING]
+    wait = Mock()
+    monkeypatch.setattr(launch, "sleep", wait)
+
+    assert launch.main(["resume"]) == 0
+    assert [invocation.args[3] for invocation in mutate.call_args_list] == ["start"]
+    assert observe.call_count == 4
+    assert wait.call_count == 2
+    probes.assert_called_once()
+
+
+def test_resume_uses_one_monotonic_readiness_budget(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    observe, mutate, probes = controller
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    observe.side_effect = [STOPPED, PARTIAL, PARTIAL, PARTIAL]
+    now = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(launch, "monotonic", lambda: now)
+    monkeypatch.setattr(launch, "sleep", advance)
+    monkeypatch.setattr(launch, "WAIT_TIMEOUT", 2.5)
+
+    assert launch.main(["resume"]) == 1
+    assert now == pytest.approx(2.5)
+    assert observe.call_count == 4
+    assert (
+        "BLOCKER deployment-partial: Owned services did not become ready before"
+        in capsys.readouterr().out
+    )
+    mutate.assert_called_once()
+    probes.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("last", "diagnostic"),
+    [
+        (
+            replace(PARTIAL, startup_failed=True),
+            "deployment-partial: An owned service failed",
+        ),
+        (
+            replace(RUNNING, resources="replaced"),
+            "deployment-conflict: A recorded container",
+        ),
+    ],
+    ids=["service-failure", "identity-change"],
+)
+def test_resume_refuses_a_failed_or_replaced_service_while_waiting(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    last: owner.Observation,
+    diagnostic: str,
+) -> None:
+    observe, mutate, probes = controller
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    observe.side_effect = [STOPPED, PARTIAL, last]
+    monkeypatch.setattr(launch, "sleep", Mock())
+
+    assert launch.main(["resume"]) == 1
+    assert f"BLOCKER {diagnostic}" in capsys.readouterr().out
+    assert [invocation.args[3] for invocation in mutate.call_args_list] == ["start"]
+    assert observe.call_count == 3
+    probes.assert_not_called()
+    assert owner.read_receipt(receipt) == {
+        "selection": "selection",
+        "resources": "original",
+    }
+
+
 def test_compose_steps_reuse_existing_containers_and_sanitize_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -505,7 +601,7 @@ def test_compose_steps_reuse_existing_containers_and_sanitize_timeout(
     prefix = ["docker", "--context", "desktop-linux", *args]
     assert [call(invocation.args[0]) for invocation in runner.call_args_list] == [
         call([*prefix, "stop"]),
-        call([*prefix, "start", "--wait", "--wait-timeout", str(launch.WAIT_TIMEOUT)]),
+        call([*prefix, "start"]),
     ]
     runner.side_effect = subprocess.TimeoutExpired("secret", 1)
     with pytest.raises(preflight.PreflightError, match="did not confirm") as error:

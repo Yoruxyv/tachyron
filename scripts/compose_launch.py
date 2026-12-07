@@ -393,10 +393,9 @@ def run_lifecycle_step(
         raise PreflightError(
             "docker-context", "A verified local Docker context is required."
         )
-    options = ["--wait", "--wait-timeout", str(WAIT_TIMEOUT)] if step == "start" else []
     try:
         result = subprocess.run(  # noqa: S603 -- Fixed operations on the verified Compose invocation.
-            [docker.executable, "--context", docker.context, *args, step, *options],
+            [docker.executable, "--context", docker.context, *args, step],
             cwd=ROOT,
             env=env,
             timeout=START_TIMEOUT,
@@ -489,10 +488,9 @@ class OwnedDeployment:
 
     def step(
         self, operation: Literal["stop", "start"], current: ownership.Observation
-    ) -> ownership.Observation:
+    ) -> None:
         ownership.require_exclusive_volumes(self.docker, self.model, current.containers)
         run_lifecycle_step(self.docker, self.args, self.env, operation)
-        return self.observe()
 
 
 def verify_selection(
@@ -520,13 +518,38 @@ def stop_owned(
     """Confirm the existing services stop without replacing their resources."""
     if current.phase == "stopped":
         return current
-    stopped = deployment.step("stop", current)
+    deployment.step("stop", current)
+    stopped = deployment.observe()
     if stopped.phase != "stopped":
         raise PreflightError(
             "deployment-partial",
             "Some owned services have not stopped. Run status before retrying.",
         )
     return stopped
+
+
+def ready_after_start(current: ownership.Observation) -> bool:
+    """Distinguish a service failure from a deployment still starting."""
+    if current.startup_failed:
+        raise PreflightError(
+            "deployment-partial",
+            "An owned service failed during startup. Run status before retrying.",
+        )
+    return current.phase == "running"
+
+
+def wait_for_owned_services(deployment: OwnedDeployment) -> None:
+    """Poll readiness and recheck receipt identities within one monotonic budget."""
+    deadline = monotonic() + WAIT_TIMEOUT
+    while (now := monotonic()) < deadline:
+        deployment.docker.deadline = min(now + 35, deadline)
+        if ready_after_start(deployment.observe()) and monotonic() < deadline:
+            return
+        sleep(max(0, min(1, deadline - monotonic())))
+    raise PreflightError(
+        "deployment-partial",
+        "Owned services did not become ready before the startup deadline. Run status before retrying.",
+    )
 
 
 def resume_owned(
@@ -544,11 +567,8 @@ def resume_owned(
         raise PreflightError(
             "compose-config", "Deployment inputs changed before resume."
         )
-    if deployment.step("start", current).phase != "running":
-        raise PreflightError(
-            "deployment-partial",
-            "Some owned services are not running or healthy. Run status before retrying.",
-        )
+    deployment.step("start", current)
+    wait_for_owned_services(deployment)
 
 
 def transition_owned(
