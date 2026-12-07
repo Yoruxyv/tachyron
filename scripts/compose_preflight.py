@@ -38,6 +38,7 @@ VERSION = re.compile(
 COMMON = {"db1", "db2", "db3", "worker1", "worker2"}
 MIB = 1024**2
 GIB = 1024**3
+ComposeSettings = tuple[list[str], dict[str, str]]
 
 
 class PreflightError(ValueError):
@@ -110,22 +111,38 @@ def selection(argv: Sequence[str] | None) -> Selection:
         "--env-file", type=Path, help="Private Compose interpolation file."
     )
     args, extra = parser.parse_known_args(argv)
-    if (
-        extra
-        or (args.project is not None and not PROJECT.fullmatch(args.project))
-        or (args.mode == "standalone" and args.observability)
-        or (args.mode != "standalone" and args.project is None)
-        or (args.topology and not args.observability)
-        or (args.storage_fourth and args.mode != "batch")
-    ):
+    if extra:
         raise UsageError
-    return Selection(
+    return deployment_selection(
         args.mode,
-        args.project or "tachyron",
+        args.project,
         args.observability,
         args.topology,
         args.storage_fourth,
         args.env_file,
+    )
+
+
+def deployment_selection(
+    mode: str,
+    project: str | None,
+    observability: bool,
+    topology: bool,
+    fourth: bool,
+    env_file: Path | None,
+) -> Selection:
+    """Validate the same deployment selectors for preflight and startup."""
+    if (
+        mode not in {"standalone", "batch", "stream"}
+        or (project is not None and not PROJECT.fullmatch(project))
+        or (mode == "standalone" and observability)
+        or (mode != "standalone" and project is None)
+        or (topology and not observability)
+        or (fourth and mode != "batch")
+    ):
+        raise UsageError
+    return Selection(
+        mode, project or "tachyron", observability, topology, fourth, env_file
     )
 
 
@@ -256,7 +273,7 @@ def engine_info(docker: Docker, mode: str) -> tuple[int, int]:
     return cores if type(cores) is int else 0, memory if type(memory) is int else 0
 
 
-def compose_env(plan: Selection) -> tuple[list[str], dict[str, str]]:
+def compose_env(plan: Selection) -> ComposeSettings:
     """Use Compose's interpolation precedence with explicitly selected controls."""
     chosen = (plan.env_file or ROOT / ".env").absolute()
     flags: list[str] = []
@@ -284,24 +301,40 @@ def compose_env(plan: Selection) -> tuple[list[str], dict[str, str]]:
     return flags, env
 
 
-def render(
-    docker: Docker, plan: Selection, *, base: bool = False, stream_tools: bool = False
-) -> Model:
-    """Parse the model privately. Only release allowlisted observations from it."""
-    args, env = compose_env(plan)
+def compose_command(
+    plan: Selection,
+    settings: ComposeSettings,
+    *,
+    base: bool = False,
+    stream_tools: bool = False,
+) -> ComposeSettings:
+    """Construct the fixed Compose selection from a single interpolation snapshot."""
+    flags, stored_env = settings
+    args = ["compose", "--project-directory", str(ROOT), "-p", plan.project, *flags]
+    env = stored_env.copy()
     profiles = plan.profiles + (("stream-tools",) if stream_tools else ())
     env["COMPOSE_PROFILES"] = ",".join(profiles)
     for file in plan.files[:1] if base else plan.files:
         args.extend(("-f", str(file)))
     for profile in profiles:
         args.extend(("--profile", profile))
+    return args, env
+
+
+def render(
+    docker: Docker,
+    plan: Selection,
+    *,
+    base: bool = False,
+    stream_tools: bool = False,
+    settings: ComposeSettings | None = None,
+) -> Model:
+    """Parse the model privately. Only release allowlisted observations from it."""
+    args, env = compose_command(
+        plan, settings or compose_env(plan), base=base, stream_tools=stream_tools
+    )
     try:
         output = docker.call(
-            "compose",
-            "--project-directory",
-            str(ROOT),
-            "-p",
-            plan.project,
             *args,
             "config",
             "--format",
@@ -362,7 +395,12 @@ def model_services(model: Model, plan: Selection) -> Model:
     return services
 
 
-def private_config(docker: Docker, plan: Selection, services: Model) -> None:
+def private_config(
+    docker: Docker,
+    plan: Selection,
+    services: Model,
+    settings: ComposeSettings | None = None,
+) -> None:
     """Check only private inputs applicable to the selected deployment."""
     if plan.mode == "standalone":
         return
@@ -373,16 +411,16 @@ def private_config(docker: Docker, plan: Selection, services: Model) -> None:
     producer: Model = {}
     if plan.mode == "batch":
         base = (
-            render(docker, plan, base=True)["services"]
+            render(docker, plan, base=True, settings=settings)["services"]
             if plan.observability
             else services
         )
         stable_id = batch_id(base[role])
         check_directory_mount(observer, "/inputs", "TACHYRON_BATCH_INPUT")
     else:
-        producer = render(docker, plan, base=True, stream_tools=True)["services"][
-            "producer"
-        ]
+        producer = render(
+            docker, plan, base=True, stream_tools=True, settings=settings
+        )["services"]["producer"]
         passwords = stream_passwords(services, producer)
         report(
             "UNKNOWN",
@@ -591,23 +629,36 @@ def check_namespace(docker: Docker, plan: Selection, model: Model) -> None:
         raise PreflightError(*problem)
 
 
+def docker_client() -> Docker:
+    """Resolve and verify a local Docker client without changing engine state."""
+    executable = shutil.which("docker")
+    if executable is None or (
+        os.name == "nt" and Path(executable).suffix.lower() != ".exe"
+    ):
+        raise PreflightError("docker-cli", "Docker executable unavailable on PATH.")
+    docker = Docker(str(Path(executable).absolute()))
+    verify_context(docker)
+    return docker
+
+
+def check_startup(
+    docker: Docker, plan: Selection, settings: ComposeSettings | None = None
+) -> Model:
+    """Check fresh-start prerequisites using an already verified Docker context."""
+    cores, memory = engine_info(docker, plan.mode)
+    model = render(docker, plan, settings=settings)
+    services = model_services(model, plan)
+    capacity(services, cores, memory)
+    check_namespace(docker, plan, model)
+    private_config(docker, plan, services, settings)
+    return model
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run preflight and emit only fixed diagnostics and validated measurements."""
     try:
         plan = selection(argv)
-        executable = shutil.which("docker")
-        if executable is None or (
-            os.name == "nt" and Path(executable).suffix.lower() != ".exe"
-        ):
-            raise PreflightError("docker-cli", "Docker executable unavailable on PATH.")
-        docker = Docker(str(Path(executable).absolute()))
-        verify_context(docker)
-        cores, memory = engine_info(docker, plan.mode)
-        model = render(docker, plan)
-        services = model_services(model, plan)
-        capacity(services, cores, memory)
-        check_namespace(docker, plan, model)
-        private_config(docker, plan, services)
+        check_startup(docker_client(), plan)
     except (UsageError, argparse.ArgumentError):
         report(
             "BLOCKER", "usage", "Unsupported arguments or mode selection. See --help."

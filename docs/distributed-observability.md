@@ -58,6 +58,9 @@ state and APIs.
 
 ## Enable the workspace
 
+For a fresh local project, the [deployment launcher](deployment-launcher.md)
+can prepare the private configuration and start the dashboard profile.
+
 Use the existing private [batch](distributed-batch.md) or
 [stream](distributed-stream.md) configuration first. The dashboard listens on
 `127.0.0.1:8000`. Stop another local dashboard using that port before starting

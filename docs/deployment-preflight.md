@@ -1,5 +1,8 @@
 # Deployment preflight
 
+For a command that prepares private settings and explicitly starts a fresh
+project, see the [deployment launcher](deployment-launcher.md).
+
 Run with Python 3.11 or newer from the Tachyron checkout. Use a local Docker
 context, Docker Engine 28 or newer in Linux mode, and the Docker Compose v2 or
 newer plugin. Batch and stream require a Linux x86-64 engine. Compose parses the
