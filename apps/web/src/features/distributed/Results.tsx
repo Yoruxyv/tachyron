@@ -74,7 +74,7 @@ export function Results({
                       )
                     }
                   >
-                    Verify &amp; download
+                    Verify and download
                   </button>
                 )}
               </li>
@@ -128,7 +128,7 @@ export function Results({
                             )
                           }
                         >
-                          Verify &amp; download
+                          Verify and download
                         </button>
                       )}
                     </td>

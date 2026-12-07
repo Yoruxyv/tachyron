@@ -38,8 +38,7 @@ export default function WorkspaceStatus({
         onClick={health.check}
         aria-disabled={health.checking}
         aria-busy={health.checking}
-        aria-label="Recheck API connection"
-        aria-describedby="workspace-api-status"
+        aria-label={`${connection}. Recheck API connection`}
         title="Last connection check. Availability does not establish benchmark readiness. Activate to recheck."
       >
         <span
@@ -47,7 +46,7 @@ export default function WorkspaceStatus({
           data-live={health.status === 'API online' && !health.checking}
           aria-hidden="true"
         />
-        <span id="workspace-api-status">{connection}</span>
+        <span>{connection}</span>
       </button>
       {(connection === 'API offline' || troubleshooting) && (
         <button

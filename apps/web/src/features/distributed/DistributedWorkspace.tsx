@@ -28,6 +28,12 @@ import './distributed.css';
 
 type OnCredential = (token: string, replaced?: boolean) => void;
 
+/** Hand focus to the persistent route heading before its active controls unmount. */
+function preserveOperatorFocus() {
+  if (document.getElementById('main-content')?.contains(document.activeElement))
+    document.getElementById('workspace-heading')?.focus();
+}
+
 function useCluster(token: string, changeCredential: OnCredential) {
   const [snapshot, setSnapshot] = useState<Snapshot | null | 'locked'>();
   const [lost, setLost] = useState(false);
@@ -44,6 +50,8 @@ function useCluster(token: string, changeCredential: OnCredential) {
         const sample = await getDistributed(token, controller.signal);
         if (controller.signal.aborted) return;
         if (sample === 'locked') keepPolling = false;
+        if (profile && (sample === 'locked' || sample === null))
+          preserveOperatorFocus();
         if (sample && sample !== 'locked') {
           const identity = sample.deployment ?? sample.streamDeployment;
           if (
@@ -305,6 +313,7 @@ export default function DistributedWorkspace({
   });
   const changeCredential = useCallback<OnCredential>(
     (token, replaced = false) => {
+      preserveOperatorFocus();
       setCredential((prior) => ({
         token,
         replaced,

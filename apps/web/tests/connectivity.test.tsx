@@ -58,7 +58,9 @@ it('can dismiss a toast during a slow retry without losing focus or clearing the
     'true',
   );
   await user.click(screen.getByRole('button', { name: 'Dismiss' }));
-  const status = screen.getByRole('button', { name: 'Recheck API connection' });
+  const status = screen.getByRole('button', {
+    name: /^API .*\. Recheck API connection$/u,
+  });
   expect(status).toHaveFocus();
   expect(status).toHaveAttribute('aria-busy', 'true');
   await user.keyboard('{Enter}');
@@ -95,7 +97,7 @@ it('consolidates offline startup, preserves independent error details and stays 
   expect(screen.getByText('Dataset request unavailable')).toBeVisible();
   expect(screen.getByText('History request unavailable')).toBeVisible();
   await user.click(
-    screen.getByRole('button', { name: 'Recheck API connection' }),
+    screen.getByRole('button', { name: /^API .*\. Recheck API connection$/u }),
   );
   await within(sidebar).findByText('API offline');
   await act(async () => {
@@ -151,7 +153,7 @@ it('keeps a retained accepted job unverified through reconnection until that job
   expect(screen.getByLabelText('Active experiment')).toBeVisible();
   vi.mocked(healthApi.getHealth).mockRejectedValue(new Error('offline again'));
   await user.click(
-    screen.getByRole('button', { name: 'Recheck API connection' }),
+    screen.getByRole('button', { name: /^API .*\. Recheck API connection$/u }),
   );
   await within(sidebar).findByText('API offline');
   expect(
@@ -186,7 +188,7 @@ it('preserves an unconfirmed submission key when a toast is dismissed and submis
   await user.click(screen.getByRole('button', { name: 'Dismiss' }));
   reconnect();
   await user.click(
-    screen.getByRole('button', { name: 'Recheck API connection' }),
+    screen.getByRole('button', { name: /^API .*\. Recheck API connection$/u }),
   );
   await screen.findByText('API online', { exact: true });
   await user.click(
@@ -245,14 +247,14 @@ it('keeps the footer minimal through offline and online transitions without stal
   ).not.toBeInTheDocument();
   vi.mocked(healthApi.getHealth).mockRejectedValueOnce(new Error('offline'));
   await user.click(
-    screen.getByRole('button', { name: 'Recheck API connection' }),
+    screen.getByRole('button', { name: /^API .*\. Recheck API connection$/u }),
   );
   await within(sidebar).findByText('API offline');
   expect(
     within(sidebar).queryByText(/registered dataset/),
   ).not.toBeInTheDocument();
   await user.click(
-    screen.getByRole('button', { name: 'Recheck API connection' }),
+    screen.getByRole('button', { name: /^API .*\. Recheck API connection$/u }),
   );
   await within(sidebar).findByText('API online');
   expect(
@@ -296,7 +298,9 @@ it('opens troubleshooting over the current view, retries with the shared health 
   );
   await waitFor(() =>
     expect(
-      screen.getByRole('button', { name: 'Recheck API connection' }),
+      screen.getByRole('button', {
+        name: /^API .*\. Recheck API connection$/u,
+      }),
     ).toHaveTextContent('API online'),
   );
   expect(within(dialog).getByText('API online')).toBeVisible();
@@ -306,7 +310,7 @@ it('opens troubleshooting over the current view, retries with the shared health 
     screen.queryByRole('button', { name: 'Troubleshoot' }),
   ).not.toBeInTheDocument();
   expect(
-    screen.getByRole('button', { name: 'Recheck API connection' }),
+    screen.getByRole('button', { name: /^API .*\. Recheck API connection$/u }),
   ).toHaveFocus();
   expect(window.location.hash).toBe('#experiments');
 });
@@ -380,7 +384,7 @@ it('keeps failed and in-flight modal retries owned when closing, with no automat
     within(dialog).getByRole('button', { name: 'Close troubleshooting' }),
   );
   expect(
-    screen.getByRole('button', { name: 'Recheck API connection' }),
+    screen.getByRole('button', { name: /^API .*\. Recheck API connection$/u }),
   ).toHaveFocus();
   expect(document.documentElement.style.overflow).toBe('');
   await act(async () => {

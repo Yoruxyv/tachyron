@@ -1,5 +1,7 @@
 import type { DistributedSummary } from '@/api/distributed';
 
+import { EvidenceTable } from './EvidenceTable';
+
 const measure = (value: number | null, unit: string) =>
   value === null
     ? 'Unavailable'
@@ -29,10 +31,7 @@ export function NodeResources({
         cache.
         {!lifetimeBound && ' Current container lifetime is unverified.'}
       </p>
-      <section
-        className="distributed-table"
-        aria-label="Storage and broker resources"
-      >
+      <EvidenceTable label="Storage and broker resources">
         <table>
           <thead>
             <tr>
@@ -71,7 +70,7 @@ export function NodeResources({
             ))}
           </tbody>
         </table>
-      </section>
+      </EvidenceTable>
     </section>
   );
 }
@@ -90,10 +89,7 @@ export function LatencyTable({
         Server clock, in seconds. p95 requires 20 measured samples and p99
         requires 100. Incomplete pairs are censored.
       </p>
-      <section
-        className="distributed-table"
-        aria-label="Observed latency distributions"
-      >
+      <EvidenceTable label="Observed latency distributions">
         <table>
           <thead>
             <tr>
@@ -118,7 +114,7 @@ export function LatencyTable({
             ))}
           </tbody>
         </table>
-      </section>
+      </EvidenceTable>
     </section>
   );
 }

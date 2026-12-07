@@ -79,7 +79,9 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
     .getByRole('searchbox', { name: 'Search runs' })
     .fill(dataset.dataset_id);
   online = false;
-  await page.getByRole('button', { name: 'Recheck API connection' }).click();
+  await page
+    .getByRole('button', { name: /^API .*\. Recheck API connection$/u })
+    .click();
   const trigger = page.getByRole('button', {
     name: 'Troubleshoot',
     exact: true,
@@ -208,7 +210,7 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
   await page.screenshot({ path: testInfo.outputPath('modal-connected.png') });
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(
-    page.getByRole('button', { name: 'Recheck API connection' }),
+    page.getByRole('button', { name: /^API .*\. Recheck API connection$/u }),
   ).toBeFocused();
   expect(await snapshot()).toEqual(before);
   for (const canvas of canvases)
@@ -219,7 +221,9 @@ test('troubleshoots in a native modal without changing the dashboard, scroll, ch
       .locator('#workspace-scroll')
       .evaluate((pane) => pane.scrollTo(0, 0));
     online = false;
-    await page.getByRole('button', { name: 'Recheck API connection' }).click();
+    await page
+      .getByRole('button', { name: /^API .*\. Recheck API connection$/u })
+      .click();
     await trigger.click();
     const bounds = await dialog.boundingBox();
     expect(bounds?.x).toBeGreaterThanOrEqual(15);

@@ -801,12 +801,16 @@ describe('dashboard behavior', () => {
     vi.stubGlobal('fetch', fetchMock);
     const { unmount } = render(<WorkspaceStatusHarness />);
     await user.click(
-      screen.getByRole('button', { name: 'Recheck API connection' }),
+      screen.getByRole('button', {
+        name: /^API .*\. Recheck API connection$/u,
+      }),
     );
     expect(await screen.findByText('API offline')).toBeVisible();
     expect(screen.queryByText(/secret traceback/)).not.toBeInTheDocument();
     await user.click(
-      screen.getByRole('button', { name: 'Recheck API connection' }),
+      screen.getByRole('button', {
+        name: /^API .*\. Recheck API connection$/u,
+      }),
     );
     expect(await screen.findByText('API online')).toBeVisible();
     let signal: AbortSignal | null | undefined;
@@ -815,7 +819,9 @@ describe('dashboard behavior', () => {
       return new Promise(() => {});
     });
     await user.click(
-      screen.getByRole('button', { name: 'Recheck API connection' }),
+      screen.getByRole('button', {
+        name: /^API .*\. Recheck API connection$/u,
+      }),
     );
     unmount();
     expect(signal?.aborted).toBe(true);

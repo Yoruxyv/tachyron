@@ -333,9 +333,11 @@ test('keeps outage notifications quiet and verifies retained jobs separately fro
   await page.getByRole('button', { name: 'Dismiss' }).focus();
   await page.keyboard.press('Enter');
   await expect(
-    page.getByRole('button', { name: 'Recheck API connection' }),
+    page.getByRole('button', { name: /^API .*\. Recheck API connection$/u }),
   ).toBeFocused();
-  await page.getByRole('button', { name: 'Recheck API connection' }).click();
+  await page
+    .getByRole('button', { name: /^API .*\. Recheck API connection$/u })
+    .click();
   await expect(footer).toContainText('API offline');
   const attempts = jobRequests;
   await expect.poll(() => jobRequests).toBeGreaterThan(attempts);
@@ -350,7 +352,9 @@ test('keeps outage notifications quiet and verifies retained jobs separately fro
     fullPage: true,
   });
   online = true;
-  await page.getByRole('button', { name: 'Recheck API connection' }).click();
+  await page
+    .getByRole('button', { name: /^API .*\. Recheck API connection$/u })
+    .click();
   await expect(footer).toContainText('API online');
   await expect(
     page.getByRole('heading', { name: 'Connection restored' }),
@@ -366,7 +370,9 @@ test('keeps outage notifications quiet and verifies retained jobs separately fro
   await expect(page.getByText('RUNNING', { exact: true })).toBeVisible();
   await expect(page.locator('.activity-dot')).toHaveCount(1);
   online = false;
-  await page.getByRole('button', { name: 'Recheck API connection' }).click();
+  await page
+    .getByRole('button', { name: /^API .*\. Recheck API connection$/u })
+    .click();
   await expect(footer).toContainText('API offline');
   await expect(
     page.getByText(/Status unverified · last confirmed RUNNING/),
@@ -437,7 +443,9 @@ test('retries slowly and repeatedly without moving, remounting or clearing the d
   });
   await page.getByRole('button', { name: '8 workers', exact: true }).click();
   online = false;
-  await page.getByRole('button', { name: 'Recheck API connection' }).click();
+  await page
+    .getByRole('button', { name: /^API .*\. Recheck API connection$/u })
+    .click();
   const failure = page.getByRole('heading', {
     name: 'Unable to reach the local API',
   });

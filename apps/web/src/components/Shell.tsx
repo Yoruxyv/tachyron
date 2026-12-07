@@ -126,7 +126,7 @@ export default function Shell({
         <a
           className="brand-block"
           href="#overview"
-          aria-label="Tachyron overview"
+          aria-label="Tachyron. Performance Lab overview"
         >
           <img
             className="brand-emblem"
