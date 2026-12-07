@@ -8,6 +8,7 @@ import re
 import socket
 from collections.abc import Callable
 from ipaddress import IPv4Network, IPv6Network, ip_network
+from itertools import chain
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -67,6 +68,16 @@ def reported_ipv4_candidates(value: str) -> list[IPv4Network]:
     return candidates
 
 
+def reported_ipam_subnets(configs: object) -> list[IPv4Network | IPv6Network]:
+    """Validate and decode the IPAM configuration for one inspected network."""
+    if not isinstance(configs, list):
+        raise TypeError
+    entries = cast(list[dict[str, Any]], configs)
+    if not 1 <= len(entries) <= 8:
+        raise ValueError
+    return [reported_subnet(entry["Subnet"]) for entry in entries]
+
+
 def bridge_allocations(call: Callable[..., str]) -> list[IPv4Network]:
     """Observe local bridge allocations by full network ID without printing them."""
     ids = call(
@@ -92,18 +103,10 @@ def bridge_allocations(call: Callable[..., str]) -> list[IPv4Network]:
     observations = rows(call("network", "inspect", "--format", _BRIDGE_IPAM, *ids))
     if sorted(row[0] for row in observations) != sorted(ids):
         raise ValueError
-    allocations: list[IPv4Network] = []
-    for _, configs in observations:
-        if not isinstance(configs, list):
-            raise TypeError
-        entries = cast(list[dict[str, Any]], configs)
-        if not 1 <= len(entries) <= 8:
-            raise ValueError
-        for config in entries:
-            subnet = reported_subnet(config["Subnet"])
-            if isinstance(subnet, IPv4Network):
-                allocations.append(subnet)
-    return allocations
+    subnets = chain.from_iterable(
+        reported_ipam_subnets(configs) for _, configs in observations
+    )
+    return [subnet for subnet in subnets if isinstance(subnet, IPv4Network)]
 
 
 def bridge_candidate_upper_bound(call: Callable[..., str]) -> int:

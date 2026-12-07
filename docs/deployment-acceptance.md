@@ -30,6 +30,15 @@ through Compose rendering and read-only checks. [Preflight validation](https://g
 - Stream base, stream with observability, and stream with observability and
   topology. The stock live lifecycle row above covers the topology selection.
 
+Earlier application experiments ran `compose.distributed.yaml` with the
+`distributed` profile and `compose.stream.yaml` with the `stream` profile and
+`stream-tools` for producer and operator commands. Those results cover raw
+batch output and stream replay on earlier source and their lab fixtures. The
+four-node Cassandra trial covers replica placement and quorum behavior. The
+managed startup, private bind, and lifecycle coverage is recorded separately
+in the table above. [Durable batch validation](https://github.com/Yoruxyv/tachyron/pull/56)
+and [stream validation](https://github.com/Yoruxyv/tachyron/pull/57).
+
 ## Hosts and filesystems
 
 - The stock live runs used GitHub-hosted Ubuntu 24.04 x86-64, Docker Engine
