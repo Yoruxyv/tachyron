@@ -6,6 +6,7 @@ import json
 import subprocess
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
@@ -414,16 +415,6 @@ def run_lifecycle_step(
     docker.deadline = monotonic() + 35
 
 
-def confirm_resources(
-    current: ownership.Observation, record: ownership.Ownership
-) -> None:
-    if current.resources != record["resources"]:
-        raise PreflightError(
-            "deployment-conflict",
-            "A recorded container, network or volume was replaced. Preserve remaining resources for inspection.",
-        )
-
-
 def check_resume(
     docker: Docker, plan: Selection, settings: ComposeSettings, model: Model
 ) -> None:
@@ -472,65 +463,109 @@ def describe_unverified(
         )
 
 
-def lifecycle(action: str, plan: Selection) -> None:
-    """Verify the retained project before each project-scoped process transition."""
-    docker = docker_client()
-    path = ownership.receipt_path(plan.project)
-    record = ownership.read_receipt(path)
-    if (
-        record is None
-        or record["resources"] is None
-        or (plan.mode != "standalone" and plan.env_file is None)
-    ):
-        if action == "status":
-            describe_unverified(docker, plan, record)
-            return
-        raise PreflightError(
-            "deployment-owner",
-            "No completed matching launcher ownership receipt. Run status to inspect the project.",
+@dataclass(frozen=True)
+class OwnedDeployment:
+    """Hold one verified selection and recheck its resources across a transition."""
+
+    docker: Docker
+    plan: Selection
+    settings: ComposeSettings
+    model: Model
+    inputs: tuple[bytes, ...]
+    receipt: ownership.Ownership
+    args: list[str]
+    env: dict[str, str]
+
+    def observe(self) -> ownership.Observation:
+        current = ownership.observe(
+            self.docker, self.plan, self.model, self.args, self.env
         )
+        if current.resources != self.receipt["resources"]:
+            raise PreflightError(
+                "deployment-conflict",
+                "A recorded container, network or volume was replaced. Preserve remaining resources for inspection.",
+            )
+        return current
+
+    def step(
+        self, operation: Literal["stop", "start"], current: ownership.Observation
+    ) -> ownership.Observation:
+        ownership.require_exclusive_volumes(self.docker, self.model, current.containers)
+        run_lifecycle_step(self.docker, self.args, self.env, operation)
+        return self.observe()
+
+
+def verify_selection(
+    docker: Docker, plan: Selection, receipt: ownership.Ownership
+) -> OwnedDeployment:
+    """Reconstruct the checked Compose invocation from the retained selection."""
     settings = interpolation(plan)
     inputs = fingerprint(plan, settings)
     model = render(docker, plan, settings=settings)
     model_services(model, plan)
     args, env = compose_command(plan, settings)
-    if record["selection"] != ownership.selection_key(
+    if receipt["selection"] != ownership.selection_key(
         docker, plan, args, model, inputs
     ):
         raise PreflightError(
             "deployment-selection",
             "The engine, checkout, Compose selection or private configuration changed. Use the original deployment settings.",
         )
-    current = ownership.observe(docker, plan, model, args, env)
-    confirm_resources(current, record)
-    if action == "status":
-        report(
-            "PASS",
-            "deployment-status",
-            f"Owned project process state is {current.phase}.",
+    return OwnedDeployment(docker, plan, settings, model, inputs, receipt, args, env)
+
+
+def stop_owned(
+    deployment: OwnedDeployment, current: ownership.Observation
+) -> ownership.Observation:
+    """Confirm the existing services stop without replacing their resources."""
+    if current.phase == "stopped":
+        return current
+    stopped = deployment.step("stop", current)
+    if stopped.phase != "stopped":
+        raise PreflightError(
+            "deployment-partial",
+            "Some owned services have not stopped. Run status before retrying.",
         )
-        report(
-            "UNKNOWN",
-            "workload-readiness",
-            "Use the dashboard and retained receipts to verify workload state.",
-        )
+    return stopped
+
+
+def resume_owned(
+    deployment: OwnedDeployment, current: ownership.Observation, *, restarting: bool
+) -> None:
+    """Revalidate after a stop, then start the recorded services if needed."""
+    if current.phase == "running":
         return
-    if action != "stop":
-        check_resume(docker, plan, settings, model)
+    if restarting:
         check_resume_port(current)
-    if fingerprint(plan, settings) != inputs:
+    inputs = fingerprint(deployment.plan, deployment.settings)
+    if deployment.receipt["selection"] != ownership.selection_key(
+        deployment.docker, deployment.plan, deployment.args, deployment.model, inputs
+    ):
+        raise PreflightError(
+            "compose-config", "Deployment inputs changed before resume."
+        )
+    if deployment.step("start", current).phase != "running":
+        raise PreflightError(
+            "deployment-partial",
+            "Some owned services are not running or healthy. Run status before retrying.",
+        )
+
+
+def transition_owned(
+    action: str, deployment: OwnedDeployment, current: ownership.Observation
+) -> None:
+    """Run prerequisites before stopping, then check process startup separately."""
+    if action != "stop":
+        check_resume(
+            deployment.docker, deployment.plan, deployment.settings, deployment.model
+        )
+        check_resume_port(current)
+    if fingerprint(deployment.plan, deployment.settings) != deployment.inputs:
         raise PreflightError(
             "compose-config", "Compose inputs changed during lifecycle checks."
         )
-    if action in {"stop", "restart"} and current.phase != "stopped":
-        run_lifecycle_step(docker, args, env, "stop")
-        current = ownership.observe(docker, plan, model, args, env)
-        confirm_resources(current, record)
-        if current.phase != "stopped":
-            raise PreflightError(
-                "deployment-partial",
-                "Some owned services have not stopped. Run status before retrying.",
-            )
+    if action in {"stop", "restart"}:
+        current = stop_owned(deployment, current)
     if action == "stop":
         report(
             "PASS",
@@ -538,24 +573,43 @@ def lifecycle(action: str, plan: Selection) -> None:
             "Owned services are stopped. Containers, volumes and networks were retained.",
         )
         return
-    if current.phase != "running":
-        if action == "restart":
-            check_resume_port(current)
-        if record["selection"] != ownership.selection_key(
-            docker, plan, args, model, fingerprint(plan, settings)
-        ):
+    resume_owned(deployment, current, restarting=action == "restart")
+    check_running(deployment.docker, deployment.plan, deployment.args, deployment.env)
+
+
+def describe_owned(current: ownership.Observation) -> None:
+    report(
+        "PASS", "deployment-status", f"Owned project process state is {current.phase}."
+    )
+    report(
+        "UNKNOWN",
+        "workload-readiness",
+        "Use the dashboard and retained receipts to verify workload state.",
+    )
+
+
+def lifecycle(action: str, plan: Selection) -> None:
+    """Dispatch read-only status and owned lifecycle requests."""
+    docker = docker_client()
+    record = ownership.read_receipt(ownership.receipt_path(plan.project))
+    if (
+        record is None
+        or record["resources"] is None
+        or (plan.mode != "standalone" and plan.env_file is None)
+    ):
+        if action != "status":
             raise PreflightError(
-                "compose-config", "Deployment inputs changed before resume."
+                "deployment-owner",
+                "No completed matching launcher ownership receipt. Run status to inspect the project.",
             )
-        run_lifecycle_step(docker, args, env, "start")
-        current = ownership.observe(docker, plan, model, args, env)
-        confirm_resources(current, record)
-        if current.phase != "running":
-            raise PreflightError(
-                "deployment-partial",
-                "Some owned services are not running or healthy. Run status before retrying.",
-            )
-    check_running(docker, plan, args, env)
+        describe_unverified(docker, plan, record)
+        return
+    deployment = verify_selection(docker, plan, record)
+    current = deployment.observe()
+    if action == "status":
+        describe_owned(current)
+        return
+    transition_owned(action, deployment, current)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

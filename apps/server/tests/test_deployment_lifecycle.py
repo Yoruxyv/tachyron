@@ -5,6 +5,7 @@ import json
 import subprocess
 from contextlib import nullcontext
 from pathlib import Path
+from typing import cast
 from unittest.mock import Mock, call
 
 import pytest
@@ -15,9 +16,12 @@ from scripts import deployment_config as config
 from scripts import deployment_ownership as owner
 
 PLAN = preflight.Selection("standalone", "tachyron", False, False, False, None)
-RUNNING = owner.Observation("original", "running", True)
-STOPPED = owner.Observation("original", "stopped", False)
-PARTIAL = owner.Observation("original", "partial", False)
+OWNED_ID = "a" * 64
+FOREIGN_ID = "b" * 64
+CONTAINERS = frozenset({OWNED_ID})
+RUNNING = owner.Observation("original", "running", True, CONTAINERS)
+STOPPED = owner.Observation("original", "stopped", False, CONTAINERS)
+PARTIAL = owner.Observation("original", "partial", False, CONTAINERS)
 
 
 @pytest.fixture
@@ -219,7 +223,9 @@ def test_restart_refuses_before_mutation(
     if failure == "selection":
         monkeypatch.setattr(owner, "selection_key", Mock(return_value="changed"))
     elif failure == "resource":
-        observe.return_value = owner.Observation("replaced", "stopped", False)
+        observe.return_value = owner.Observation(
+            "replaced", "stopped", False, CONTAINERS
+        )
     elif failure == "missing":
         observe.side_effect = preflight.PreflightError(
             "deployment-missing", "Project is missing."
@@ -259,6 +265,31 @@ def test_interrupted_stop_preserves_ownership_for_an_explicit_retry(
         "stop",
         "stop",
     ]
+
+
+def test_restart_checks_port_again_after_stop_before_revalidating_selection(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    observe, mutate, probes = controller
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    observe.side_effect = [RUNNING, STOPPED]
+    selection_key = Mock(side_effect=["selection", "changed after stop"])
+    monkeypatch.setattr(owner, "selection_key", selection_key)
+    monkeypatch.setattr(launch, "dashboard_port", Mock(return_value="occupied"))
+
+    assert launch.main(["restart"]) == 1
+    assert "BLOCKER dashboard-port:" in capsys.readouterr().out
+    assert [invocation.args[3] for invocation in mutate.call_args_list] == ["stop"]
+    selection_key.assert_called_once()
+    probes.assert_not_called()
+    assert owner.read_receipt(receipt) == {
+        "selection": "selection",
+        "resources": "original",
+    }
 
 
 def test_stream_initializer_success_is_a_running_stack() -> None:
@@ -303,25 +334,162 @@ def test_required_volume_and_network_fingerprints_detect_replacement(
     network: list[object] = ["tachyron_api", "network-id", {"owned-container": {}}]
     list_resources = Mock(side_effect=[json.dumps(volume), json.dumps(network)])
     monkeypatch.setattr(docker, "call", list_resources)
-    original = owner.resource_ids(docker, model, {"owned-container"})
-    assert original == [[volume], [network[:2]]]
+    volumes = owner.expected_names(model, "volumes")
+    networks = owner.expected_names(model, "networks")
+    original = owner.volume_fingerprints(docker, volumes)
+    assert original == [volume]
+    assert owner.network_identifiers(
+        docker, networks, frozenset({"owned-container"})
+    ) == [network[:2]]
     assert [invocation.args[-1] for invocation in list_resources.call_args_list] == [
         "tachyron_state",
         "tachyron_api",
     ]
     list_resources.side_effect = [
         json.dumps([volume[0], "later", *volume[2:]]),
-        json.dumps(network),
     ]
-    assert owner.resource_ids(docker, model, {"owned-container"}) != original
-    list_resources.side_effect = [json.dumps(volume), json.dumps(network)]
+    assert owner.volume_fingerprints(docker, volumes) != original
+    list_resources.side_effect = [json.dumps(network)]
     with pytest.raises(
         preflight.PreflightError, match="unverified container attachments"
     ):
-        owner.resource_ids(docker, model, {"other-container"})
+        owner.network_identifiers(docker, networks, frozenset({"other-container"}))
     list_resources.side_effect = OSError("missing")
     with pytest.raises(OSError, match="missing"):
-        owner.resource_ids(docker, model, {"owned-container"})
+        owner.volume_fingerprints(docker, volumes)
+
+
+def test_observation_keeps_the_existing_receipt_fingerprint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    docker = preflight.Docker("docker")
+    model: preflight.Model = {
+        "services": {
+            "backend": {
+                "volumes": [{"type": "volume", "source": "state"}],
+                "networks": {"api": None},
+            },
+        },
+        "volumes": {"state": {"name": "tachyron_state"}},
+        "networks": {"api": {"name": "tachyron_api"}},
+    }
+    volume: list[object] = ["tachyron_state", "initial", "/volume", {}, None]
+    network: list[object] = ["tachyron_api", "network-id", {OWNED_ID: {}}]
+    service = {
+        "Service": "backend",
+        "ID": OWNED_ID,
+        "Project": PLAN.project,
+        "State": "running",
+        "Health": "",
+    }
+    monkeypatch.setattr(owner, "inventory", Mock(return_value=("matching", True)))
+    monkeypatch.setattr(owner, "listed_services", Mock(return_value=[service]))
+    monkeypatch.setattr(
+        docker, "call", Mock(side_effect=[json.dumps(volume), json.dumps(network)])
+    )
+
+    current = owner.observe(docker, PLAN, model, [], {})
+
+    assert current.resources == owner.digest(
+        [{"backend": OWNED_ID}, [[volume], [network[:2]]]]
+    )
+    assert current.containers == CONTAINERS
+
+
+@pytest.mark.parametrize(
+    ("scenario", "diagnostic"),
+    [
+        ("owned", ""),
+        ("foreign", "deployment-conflict"),
+        ("missing-container", "deployment-inventory"),
+        ("missing-inspection", "deployment-inventory"),
+        ("missing-volume", "deployment-inventory"),
+        ("malformed-mounts", "deployment-inventory"),
+        ("engine-error", "deployment-inventory"),
+    ],
+)
+def test_stop_requires_exclusive_persistent_volume_attachments(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scenario: str,
+    diagnostic: str,
+) -> None:
+    observe, mutate, _ = controller
+    observe.side_effect = [RUNNING, STOPPED]
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    model: preflight.Model = cast("Mock", launch.render).return_value
+    volume = "private-volume-sentinel"
+    model["services"]["backend"]["volumes"] = [{"type": "volume", "source": "state"}]
+    model["volumes"] = {"state": {"name": volume}}
+    mount = {"Type": "volume", "Name": volume}
+    owned: list[object] = [OWNED_ID, [mount]]
+    foreign: list[object] = [FOREIGN_ID, [{"Type": "bind", "Source": "/unrelated"}]]
+    if scenario == "foreign":
+        foreign[1] = [mount]
+    if scenario == "missing-volume":
+        owned[1] = []
+    if scenario == "malformed-mounts":
+        foreign[1] = None
+    listed = (
+        FOREIGN_ID if scenario == "missing-container" else f"{OWNED_ID}\n{FOREIGN_ID}"
+    )
+    inspected = json.dumps(owned)
+    if scenario != "missing-inspection":
+        inspected += "\n" + json.dumps(foreign)
+    report: str | OSError = OSError(volume) if scenario == "engine-error" else inspected
+    docker: preflight.Docker = cast("Mock", launch.docker_client).return_value
+    query = Mock(side_effect=[listed, report])
+    monkeypatch.setattr(docker, "call", query)
+
+    result = launch.main(["stop"])
+
+    assert query.call_args_list[0] == call(
+        "container", "ls", "--all", "--no-trunc", "--quiet"
+    )
+    if diagnostic:
+        assert result == 1
+        mutate.assert_not_called()
+        output = capsys.readouterr()
+        assert f"BLOCKER {diagnostic}:" in output.out
+        assert volume not in output.out + output.err
+        assert FOREIGN_ID not in output.out + output.err
+    else:
+        assert result == 0
+        mutate.assert_called_once()
+    assert owner.read_receipt(receipt) == {
+        "selection": "selection",
+        "resources": "original",
+    }
+
+
+def test_restart_rechecks_volume_attachments_before_start(
+    controller: tuple[Mock, Mock, Mock],
+    receipt: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    observe, mutate, probes = controller
+    observe.side_effect = [RUNNING, STOPPED]
+    owner.reserve(receipt, "selection")
+    owner.complete(receipt, "selection", "original")
+    guard = Mock(
+        side_effect=[
+            None,
+            preflight.PreflightError(
+                "deployment-conflict", "Unverified volume attachment."
+            ),
+        ]
+    )
+    monkeypatch.setattr(owner, "require_exclusive_volumes", guard)
+
+    assert launch.main(["restart"]) == 1
+    assert "BLOCKER deployment-conflict:" in capsys.readouterr().out
+    assert [invocation.args[3] for invocation in mutate.call_args_list] == ["stop"]
+    assert guard.call_count == 2
+    probes.assert_not_called()
 
 
 def test_compose_steps_reuse_existing_containers_and_sanitize_timeout(

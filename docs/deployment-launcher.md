@@ -163,6 +163,9 @@ bundle is unavailable. Projects started by older launchers or direct Compose
 commands remain inspectable. A missing or incomplete receipt, mismatched
 configuration, missing services or a replaced resource blocks launcher
 transitions. Preserve the receipt and Docker resources for investigation.
+Before changing process state, the launcher checks actual named-volume mounts
+across running and stopped containers. An unexpected attachment or an
+incomplete inspection blocks the transition.
 When an owned stop or resume is interrupted, run `status` before repeating the
 desired command. For a failed initial startup without a completed receipt,
 review the scoped resources with the engine operator before any manual action.
@@ -174,6 +177,8 @@ The dashboard's batch cancel action writes a cancellation intent. Stream
 deployment stop releases its consumer and preserves unacknowledged work for
 broker redelivery. Dashboard pause applies to the consumer while its deployment
 keeps running. Standalone shutdown drains or cancels its local API jobs.
+An exited container establishes process state. Use application records to
+verify clean shutdown and reconcile data before taking a backup.
 
 Resume and restart launch processes. For batch recovery, explicitly select
 start or resume in the Distributed dashboard and check the original batch

@@ -38,7 +38,11 @@ def simulated_receipt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         launch.ownership,
         "observe",
-        Mock(return_value=launch.ownership.Observation("resources", "running", True)),
+        Mock(
+            return_value=launch.ownership.Observation(
+                "resources", "running", True, frozenset()
+            )
+        ),
     )
 
 

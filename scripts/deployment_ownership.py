@@ -19,6 +19,7 @@ from scripts.preflight_project import inventory, rows
 Ownership = dict[str, str | None]
 Phase = Literal["running", "stopped", "partial"]
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
+MOUNT_INSPECT_BATCH = 32
 
 
 def digest(value: object) -> str:
@@ -204,46 +205,134 @@ def expected_names(model: Model, kind: str) -> set[str]:
     return {model[kind][key]["name"] for key in keys}
 
 
-def resource_ids(
-    docker: Docker, model: Model, containers: set[str]
-) -> list[list[list[object]]]:
-    """Observe stable volume fingerprints and immutable network identifiers."""
-    result: list[list[list[object]]] = []
-    for kind, columns in (
-        (
-            "volume",
-            "{{json .CreatedAt}},{{json .Mountpoint}},{{json .Labels}},{{json .Options}}",
-        ),
-        ("network", "{{json .Id}},{{json .Containers}}"),
-    ):
-        names = expected_names(model, kind + "s")
-        if not names:
-            result.append([])
-            continue
-        items = rows(
-            docker.call(
-                kind,
-                "inspect",
-                "--format",
-                "[{{json .Name}}," + columns + "]",
-                *sorted(names),
-            )
+def inspect_resources(
+    docker: Docker, kind: str, names: set[str], columns: str
+) -> list[list[object]]:
+    """Require an inspection row for each expected resource, in receipt order."""
+    if not names:
+        return []
+    ordered = sorted(names)
+    items = rows(
+        docker.call(
+            kind, "inspect", "--format", "[{{json .Name}}," + columns + "]", *ordered
         )
-        if [row[0] for row in items] != sorted(names):
-            raise ValueError
-        if kind == "volume" and any(
-            not created or not mountpoint for _, created, mountpoint, _, _ in items
+    )
+    if [row[0] for row in items] != ordered:
+        raise ValueError
+    return items
+
+
+def volume_fingerprints(docker: Docker, names: set[str]) -> list[list[object]]:
+    """Identify retained local volumes by their creation and mount metadata."""
+    volumes = inspect_resources(
+        docker,
+        "volume",
+        names,
+        "{{json .CreatedAt}},{{json .Mountpoint}},{{json .Labels}},{{json .Options}}",
+    )
+    if any(not created or not mountpoint for _, created, mountpoint, _, _ in volumes):
+        raise ValueError
+    return volumes
+
+
+def network_identifiers(
+    docker: Docker, names: set[str], containers: frozenset[str]
+) -> list[list[object]]:
+    """Check network attachments and record IDs independently of endpoint state."""
+    networks = inspect_resources(
+        docker, "network", names, "{{json .Id}},{{json .Containers}}"
+    )
+    if any(
+        set(cast("dict[str, object] | None", endpoints) or {}) - containers
+        for _, _, endpoints in networks
+    ):
+        raise PreflightError(
+            "deployment-conflict",
+            "A project network has unverified container attachments.",
+        )
+    return [[name, identifier] for name, identifier, _ in networks]
+
+
+def named_mounts(mounts: object) -> set[str]:
+    """Read actual named-volume attachments from one container inspection."""
+    if not isinstance(mounts, list):
+        raise TypeError
+    entries = cast("list[Model]", mounts)
+    if any(
+        not isinstance(mount["Type"], str) or not mount["Type"] for mount in entries
+    ):
+        raise ValueError
+    names = {mount["Name"] for mount in entries if mount["Type"] == "volume"}
+    if any(not isinstance(name, str) or not name for name in names):
+        raise ValueError
+    return names
+
+
+def inspect_volume_attachments(
+    docker: Docker, batch: list[str], names: set[str], owned: frozenset[str]
+) -> set[str]:
+    """Verify a bounded batch of container mount observations."""
+    mounts = rows(
+        docker.call(
+            "container",
+            "inspect",
+            "--format",
+            "[{{json .Id}},{{json .Mounts}}]",
+            *batch,
+        )
+    )
+    if sorted(row[0] for row in mounts) != sorted(batch):
+        raise ValueError
+    observed: set[str] = set()
+    for identifier, entries in mounts:
+        attached = named_mounts(entries) & names
+        if attached and identifier not in owned:
+            raise PreflightError(
+                "deployment-conflict",
+                "A persistent project volume has an unverified container attachment.",
+            )
+        observed.update(attached)
+    return observed
+
+
+def require_exclusive_volumes(
+    docker: Docker, model: Model, owned: frozenset[str]
+) -> None:
+    """Refuse mutations without complete attachment evidence across the engine."""
+    names = expected_names(model, "volumes")
+    if not names:
+        return
+    try:
+        identifiers = docker.call(
+            "container", "ls", "--all", "--no-trunc", "--quiet"
+        ).splitlines()
+        listed = set(identifiers)
+        if (
+            not owned.issubset(listed)
+            or len(listed) != len(identifiers)
+            or not all(CONTAINER_ID.fullmatch(item) for item in listed)
         ):
             raise ValueError
-        if kind == "network":
-            if any(set(endpoints or {}) - containers for _, _, endpoints in items):
-                raise PreflightError(
-                    "deployment-conflict",
-                    "A project network has unverified container attachments.",
-                )
-            items = [[name, identifier] for name, identifier, _ in items]
-        result.append(items)
-    return result
+        observed: set[str] = set()
+        for offset in range(0, len(identifiers), MOUNT_INSPECT_BATCH):
+            batch = identifiers[offset : offset + MOUNT_INSPECT_BATCH]
+            observed.update(inspect_volume_attachments(docker, batch, names, owned))
+        if observed != names:
+            raise ValueError
+    except PreflightError:
+        raise
+    except (
+        OSError,
+        ValueError,
+        IndexError,
+        KeyError,
+        TypeError,
+        subprocess.TimeoutExpired,
+    ):
+        raise PreflightError(
+            "deployment-inventory",
+            "Could not verify all attachments to the project's persistent volumes.",
+        ) from None
 
 
 @dataclass(frozen=True)
@@ -251,6 +340,7 @@ class Observation:
     resources: str
     phase: Phase
     published: bool
+    containers: frozenset[str]
 
 
 def phase(rows_: list[Model]) -> Phase:
@@ -301,9 +391,16 @@ def observe(
                 "deployment-conflict",
                 "Could not verify the selected service identities.",
             )
-        volumes_and_networks = resource_ids(docker, model, set(identifiers.values()))
+        containers = frozenset(identifiers.values())
+        volumes = volume_fingerprints(docker, expected_names(model, "volumes"))
+        networks = network_identifiers(
+            docker, expected_names(model, "networks"), containers
+        )
         return Observation(
-            digest([identifiers, volumes_and_networks]), phase(services), published
+            digest([identifiers, [volumes, networks]]),
+            phase(services),
+            published,
+            containers,
         )
     except PreflightError:
         raise
