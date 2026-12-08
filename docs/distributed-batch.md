@@ -5,6 +5,78 @@ authenticated workers and Cassandra task storage. The supported preview runtime 
 Linux x86-64 with Python 3.13 in the supplied images. The
 [standalone Compose deployment](docker.md) has its own services and data.
 
+## First run with the deployment launcher
+
+Use a local Linux x86-64 Docker engine with Docker Engine 28 or newer and the
+Compose v2 plugin. Run these commands from the checkout with Python 3.11 or
+newer and `uv` available. On a Linux host, install `setfacl` if your user differs
+from container UID 10001. Ensure UID 10001 can read the original dataset and
+traverse its directories. The launcher uses that dataset in place. Use a
+separate, owner-controlled parent for private settings outside the checkout
+and dataset. Free loopback port 8000 before starting.
+[Host and permission requirements](deployment-launcher.md#credentials-and-permissions)
+
+1. Create the two example images or use your own small PNG/JPEG dataset.
+   Keep the files available and unchanged for recovery.
+   [Create the two-image example](processing.md#reproducible-example)
+2. In a fresh shell, select the local Docker context. The example uses the three-node batch profile with
+   observability. Adjust `private` to a fresh child of your private directory.
+   Set `project` to a fresh name if `batch-first` is already in use.
+   [Preflight requirements](deployment-preflight.md)
+
+   ```sh
+   project=batch-first
+   private="$HOME/.local/share/tachyron/$project"
+   dataset="$PWD/datasets/example"
+   uv run --locked --project apps/server --extra dev python -m scripts.compose_launch prepare \
+     --mode batch --project "$project" --config-dir "$private" --input "$dataset"
+   python -m scripts.compose_preflight --mode batch --project "$project" \
+     --observability --env-file "$private/compose.env"
+   ```
+
+3. Review the preflight warnings and resolve any blockers. Start the same
+   selection. Startup repeats preflight and verifies dashboard access.
+
+   ```sh
+   uv run --locked --project apps/server --extra dev python -m scripts.compose_launch start \
+     --mode batch --project "$project" --config-dir "$private"
+   ```
+
+4. Open [the dashboard](http://127.0.0.1:8000), choose **Distributed**, and
+   unlock it with the value from `operator.token` in the private directory.
+   In **Overview**, select **Start or resume batch** to admit the configured
+   dataset. Check the workload and ledger state after the request is accepted.
+5. In **Workers & RPC**, open **Worker readings and RPC measurements**. The
+   stock pair is `worker1` and `worker2`. During the run, look for current
+   **Registered** or **Busy** sessions. For a batch that finishes between
+   polls, use the worker recorded on each task row as evidence of participation.
+6. Return to **Overview** and wait for `completed`. In **Workload outcomes**,
+   the example should show two committed successes, zero queued and active
+   tasks, and zero failures, exhaustions or cancellations. In **Observed task
+   outcomes**, choose **Verify and download** for a `succeeded` row. The API
+   checks the committed bytes. Open the result and confirm a 256 × 256
+   grayscale PNG from `resize-grayscale-v1`.
+   [Authenticated result endpoint](distributed-observability.md#version-1-http-contract)
+
+Stop the owned deployment after checking the result. Reuse the same flags for
+status and same-volume resume.
+
+```sh
+uv run --locked --project apps/server --extra dev python -m scripts.compose_launch stop \
+  --mode batch --project "$project" --config-dir "$private"
+uv run --locked --project apps/server --extra dev python -m scripts.compose_launch status \
+  --mode batch --project "$project" --config-dir "$private"
+uv run --locked --project apps/server --extra dev python -m scripts.compose_launch resume \
+  --mode batch --project "$project" --config-dir "$private"
+```
+
+Keep the same checkout, Docker engine, project, private directory, and named
+volumes. After resuming a batch interrupted by deployment stop, use **Start or
+resume batch** again in the dashboard to recover the sealed workload. **Cancel
+batch** records a cancellation intent. Use launcher `stop` to stop the owned
+services while retaining state.
+[Lifecycle and recovery](deployment-launcher.md#inspect-stop-resume-and-restart)
+
 ## Start a batch
 
 Prepare a dataset directory and a TLS directory outside the checkout. Keep the

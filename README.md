@@ -83,7 +83,28 @@ root with `uv tool install --reinstall ./apps/server`.
 
 ### Dashboard users
 
-After launching either setup, choose **Experiments → Import folder**. Confirm a
+Choose a startup path before running any commands.
+
+| Startup path                                                 | Use it for                                                                                                                                                                                                                                 | Launcher lifecycle and backup                                                                                                                         |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Native standalone](#native-setup)                           | Local experiments with Python, uv, Node.js and npm.                                                                                                                                                                                        | Start and stop the local processes yourself.                                                                                                          |
+| [Raw standalone Compose](#docker-compose)                    | The standalone dashboard on a local Linux Docker engine.                                                                                                                                                                                   | Use Compose lifecycle commands.                                                                                                                       |
+| [Managed standalone](docs/deployment-launcher.md#standalone) | The same standalone dashboard with launcher-owned lifecycle.                                                                                                                                                                               | Ownership receipt, managed stop/resume/restart, and [standalone backup and restore](docs/deployment-launcher.md#back-up-and-restore-standalone-data). |
+| Distributed batch                                            | A finite grayscale dataset on a Linux x86-64 engine with Cassandra and authenticated workers. [Managed setup](docs/deployment-launcher.md#batch-and-stream) · [Raw Compose](docs/distributed-batch.md#start-a-batch)                       | Managed startup records ownership for lifecycle commands.                                                                                             |
+| Distributed stream                                           | Continuous grayscale ingress and replay on a Linux x86-64 engine with JetStream, Cassandra and authenticated workers. [Managed setup](docs/deployment-launcher.md#batch-and-stream) · [Raw Compose](docs/distributed-stream.md#deployment) | Managed startup records ownership for lifecycle commands.                                                                                             |
+
+Only launcher-started projects with a completed ownership receipt support managed
+lifecycle. The launcher backup and restore workflow is for managed standalone
+data. [Ownership and lifecycle](docs/deployment-launcher.md#inspect-stop-resume-and-restart)
+
+Compose users can run the read-only [preflight](docs/deployment-preflight.md)
+for their exact startup selection. The launcher runs it before fresh startup.
+Preflight reports observed prerequisites. A dashboard or `/health` response
+confirms reachability and liveness. For distributed workloads, check
+authenticated access, dependency availability and worker participation after
+explicit workload admission. [Readiness checks](docs/deployment-preflight.md#readiness-after-startup)
+
+For standalone, choose **Experiments → Import folder** after startup. Confirm a
 folder containing only PNG and JPEG images, then start a **Manual** run to see
 worker observations. To check the **Benchmark** workflow, enable **Quick test**
 and set measured repetitions to 1.
@@ -114,26 +135,11 @@ Use Docker Engine 28 or newer with the Compose plugin and Linux containers.
 On Windows and macOS, start Docker Desktop with its Linux engine.
 Stop the native Tachyron API before starting Compose because both use port 8000.
 
-From the repository root, build and start the dashboard and API.
-
-```sh
-docker compose up --build --detach --wait
-```
-
+Follow the [raw Compose startup guide](docs/docker.md#start-and-use) to prepare
+your shell, run preflight, then start the matching project.
 Open the dashboard at [http://127.0.0.1:8000](http://127.0.0.1:8000).
-Stop both services while retaining your data with this command.
-
-```sh
-docker compose stop
-```
-
-Read the [Docker Compose guide](docs/docker.md) for configuration, persistence,
-resource limits, and troubleshooting.
-
-The optional [durable distributed batch guide](docs/distributed-batch.md)
-covers Cassandra task storage and authenticated grayscale workers.
-The optional [continuous stream guide](docs/distributed-stream.md) covers
-JetStream ingress, replay, and retention for those workers.
+Use the same project and interpolation settings when stopping the services.
+[Stop and retain data](docs/docker.md#data-and-shutdown)
 
 ### Contribute
 

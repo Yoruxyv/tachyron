@@ -6,6 +6,84 @@ replicas for task ownership and terminal outcomes, and two mTLS workers. The
 standalone install and the [finite batch deployment](distributed-batch.md) each
 have their own entry points and data.
 
+## First run with the deployment launcher
+
+Use a local Linux x86-64 Docker engine with Docker Engine 28 or newer, the
+Compose v2 plugin, Python 3.11 or newer, and `uv`. Free loopback port 8000.
+On Linux, install `setfacl` if your user differs from container UID 10001.
+Choose a fresh project name and a new child of an owner-controlled directory
+outside the checkout. Use one PNG or JPEG up to 1 MiB, such as `red.png` from
+the [two-image example](processing.md#reproducible-example).
+[Private configuration and permissions](deployment-launcher.md#credentials-and-permissions)
+
+From the checkout, prepare the bundle, check preflight, then start the same
+selection after reviewing any warnings or blockers. Set `private` to the
+intended new directory.
+
+```sh
+project=stream-first
+private="$HOME/.local/share/tachyron/$project"
+uv run --locked --project apps/server --extra dev python -m scripts.compose_launch prepare \
+  --mode stream --project "$project" --config-dir "$private" --input "$PWD/datasets/example/red.png"
+python -m scripts.compose_preflight --mode stream --project "$project" \
+  --observability --env-file "$private/compose.env"
+uv run --locked --project apps/server --extra dev python -m scripts.compose_launch start \
+  --mode stream --project "$project" --config-dir "$private"
+```
+
+Preparation copies the approved image into the private producer mount. It
+provisions separate broker credentials for the producer, consumer and broker
+operator. Use the dashboard's `operator.token` for browser access. The dashboard
+offers events through the configured producer account. Keep broker credentials
+in their private files. [Preflight and readiness](deployment-preflight.md#readiness-after-startup)
+
+### Offer an event and verify its result
+
+1. Open [the dashboard](http://127.0.0.1:8000), choose **Distributed**, and
+   unlock it with the private `operator.token`. Open **Stream**. Select `input`
+   under **Approved stream input**, leave **Event generation** at `0`, and
+   select **Offer event**. When it reports `accepted`, record the event UUID
+   shown in the form, its generation and the broker sequence. If it reports
+   `indeterminate`, follow the retry guidance below.
+2. Select **Start consumer** explicitly. In **Stream**, use **Load stream
+   activity** to find the delivery for the broker sequence and note its
+   logical event ID. In **Overview → Observed task outcomes**, use that ID
+   to locate the `succeeded` row for task 0 and choose **Verify and download**.
+   The result is a digest-verified 256 × 256 grayscale PNG.
+3. To observe a repeat on this example, return to **Stream**, keep the same
+   event UUID and generation, and select **Replay staged event**. Use
+   **Load stream activity** to compare broker sequence and delivery count
+   against the logical event and its terminal outcome.
+
+| Observation                | What it establishes                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accepted` with a sequence | JetStream confirmed a retained offer. Processing still needs an admitted consumer and a committed task result.                                                         |
+| `indeterminate`            | The broker may already hold the event. Retry with **Use staged bytes** and **Offer event** using the same UUID and generation. The existing outbox supplies the bytes. |
+| Repeated logical ID        | One broker record may have been redelivered, or distinct broker sequences may name the same logical event. Compare the sequence and delivery count.                    |
+| Committed logical outcome  | Cassandra records the task's terminal state. For a success, the verified download checks the corresponding bytes.                                                      |
+
+### Audit the retained range before pruning
+
+Choose **Pause consumer** and wait for the workload to stop. Pause other
+producer offers so the retained range can stay stable. Select **Audit retained
+backlog** and read the captured horizon, retained records, distinct logical
+IDs and their dispositions. A deliberate replay can leave repeated retained
+records for one logical ID. Inspect any unknown, conflicting or malformed
+record before considering a prune. A partial or changing horizon leaves the
+exact backlog unconfirmed.
+
+An offer rejected with **Broker capacity refusal** has hit a broker limit.
+**Coordinator capacity deferred** describes an accepted delivery that remains
+unresolved. Check **Load stream activity** and the audit for the affected
+sequence or logical ID. An ACK floor or a zero pending count alone gives
+insufficient evidence for pruning. Leave unresolved records retained and use
+the [retention checks](#retention-and-limits) before any prune.
+[Read the stream diagnostics](jetstream-diagnostics.md#audit-and-independent-replay-of-the-evidence)
+
+Use launcher `stop` with the same mode, project and private directory when
+finished. Keep the original volumes and bundle for recovery.
+[Managed lifecycle](deployment-launcher.md#inspect-stop-resume-and-restart)
+
 ## Deployment
 
 Use a new Compose project and prepare private configuration outside the checkout.
