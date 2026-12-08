@@ -34,7 +34,7 @@ stream = ["tachyron[distributed]", "nats-py==2.16.0"]
 dev = [
     "tachyron[api,remote]",
     "nats-py==2.16.0",
-    "cryptography>=46,<50",
+    "cryptography>=50,<51",
     "pyright>=1.1.400,<2",
     "pytest>=8,<10",
     "ruff>=0.16.3,<0.17",
