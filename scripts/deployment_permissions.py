@@ -98,12 +98,16 @@ def verify_renewal_access(paths: list[Path], *, service: bool | None) -> None:
             "-NonInteractive",
             "-Command",
             "$ErrorActionPreference = 'Stop'; "
-            "$owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; "
+            "$identity = [Security.Principal.WindowsIdentity]::GetCurrent(); "
+            "$owner = $identity.User.Value; "
+            # Elevated tokens may default new objects to the built-in Administrators owner.
+            "$adminOwner = $identity.Owner.Value -eq 'S-1-5-32-544'; "
             "foreach ($path in (ConvertFrom-Json $env:TACHYRON_RENEWAL_PATHS)) { "
             "$acl = if ([IO.Directory]::Exists($path)) { [IO.Directory]::GetAccessControl($path) } "
             "else { [IO.File]::GetAccessControl($path) }; "
             "$rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]); "
-            "if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $owner "
+            "$fileOwner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; "
+            "if (($fileOwner -ne $owner -and !($adminOwner -and $fileOwner -eq 'S-1-5-32-544')) "
             "-or $rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $owner "
             "-or $rules[0].AccessControlType -ne 'Allow') { exit 1 } }; exit 0",
             env={

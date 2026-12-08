@@ -470,3 +470,8 @@ def test_renewal_checks_native_windows_acl(tmp_path: Path) -> None:
     key = tls / "disposable-key"
     key.write_bytes(b"synthetic")
     permissions.verify_renewal_access([tls, key], service=True)
+    permissions.permission_command(
+        permissions.windows_system() / "icacls.exe", str(key), "/grant", "*S-1-1-0:(R)"
+    )
+    with pytest.raises(ConfigError, match="private filesystem permissions"):
+        permissions.verify_renewal_access([tls, key], service=True)
