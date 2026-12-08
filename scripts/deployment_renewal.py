@@ -1,0 +1,560 @@
+# Copyright (c) 2026 Hans Valerie
+"""Renew the TLS generation of an already owned, stopped Compose deployment."""
+
+from __future__ import annotations
+
+import json
+import platform
+import re
+import ssl
+import stat
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from time import monotonic, sleep
+from typing import TYPE_CHECKING, Literal, TypedDict, cast
+from uuid import uuid4
+
+from scripts import deployment_ownership as ownership
+from scripts.compose_preflight import PreflightError, report
+from scripts.deployment_config import (
+    WORKERS,
+    grant_service_reads,
+    private_root,
+    private_subdirectory,
+    tls_payloads,
+    verify_key_identities,
+    write_tls,
+)
+from scripts.deployment_permissions import verify_private_root, verify_renewal_access
+from scripts.preflight_config import Model, bind, check_tls, file_bytes
+from scripts.preflight_project import rows
+
+if TYPE_CHECKING:
+    from scripts.compose_launch import OwnedDeployment
+
+ROLES = ("coordinator", *WORKERS)
+HEX = re.compile(r"[0-9a-f]{64}")
+Generation = dict[str, str]
+
+
+class Intent(TypedDict):
+    """Protected evidence authorizing only one TLS replacement."""
+
+    version: int
+    operation: str
+    resources: str
+    before: str
+    after: str
+    fixed: str
+    old: Generation
+    new: Generation
+    compromised: bool
+    rollback: bool
+
+
+def blocked() -> PreflightError:
+    return PreflightError(
+        "renewal-conflict",
+        "Could not verify the certificate transition. Preserve the receipt and private files for recovery.",
+    )
+
+
+def read_intent(path: Path) -> Intent | None:
+    if not present(path):
+        return None
+    direct(path, directory=False)
+    verify_renewal_access([path], service=False)
+    raw: object = json.loads(file_bytes(path, 8192))
+    if not isinstance(raw, dict):
+        raise blocked()
+    value = cast("dict[str, object]", raw)
+    operation = value.get("operation")
+    if (
+        set(value) != set(Intent.__required_keys__)
+        or value["version"] != 1
+        or not isinstance(operation, str)
+        or not re.fullmatch(r"[0-9a-f]{32}", operation)
+        or any(not isinstance(value[k], bool) for k in ("compromised", "rollback"))
+    ):
+        raise blocked()
+    for field in ("resources", "before", "after", "fixed"):
+        fingerprint = value[field]
+        if not isinstance(fingerprint, str) or not HEX.fullmatch(fingerprint):
+            raise blocked()
+    for field in ("old", "new"):
+        item = value[field]
+        if not isinstance(item, dict):
+            raise blocked()
+        generation = cast("dict[str, object]", item)
+        if set(generation) != set(ownership.TLS_INPUTS) or any(
+            not isinstance(h, str) or not HEX.fullmatch(h) for h in generation.values()
+        ):
+            raise blocked()
+    if value["before"] == value["after"] or (
+        value["compromised"] and value["rollback"]
+    ):
+        raise blocked()
+    return cast("Intent", value)
+
+
+def present(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def direct(path: Path, *, directory: bool, device: int | None = None) -> None:
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    if (
+        not kind(info.st_mode)
+        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        or path.resolve(strict=True) != path
+        or (not directory and info.st_nlink != 1)
+        or (device is not None and info.st_dev != device)
+    ):
+        raise blocked()
+
+
+def tree(path: Path, device: int, *, service: bool | None = None) -> Generation | None:
+    """Read an exact managed layout or a subset left by staging or cleanup."""
+    if not present(path):
+        return None
+    direct(path, directory=True, device=device)
+    children = list(path.iterdir())
+    if any(child.name not in ROLES for child in children):
+        raise blocked()
+    found: dict[str, Path] = {}
+    for child in children:
+        direct(child, directory=True, device=device)
+        for item in child.iterdir():
+            key = f"{child.name}/{item.name}"
+            if key not in ownership.TLS_INPUTS:
+                raise blocked()
+            direct(item, directory=False, device=device)
+            found[key] = item
+    verify_renewal_access([path, *children, *found.values()], service=service)
+    result: Generation = {}
+    for name, item in found.items():
+        with item.open("rb") as stream:
+            payload = stream.read((2**20) + 1)
+        if len(payload) > 2**20:
+            raise blocked()
+        result[name] = sha256(payload).hexdigest()
+    return result
+
+
+def remove_tree(path: Path, device: int) -> None:
+    """Remove only the known files of a verified disposable generation."""
+    files = tree(path, device)
+    if files is None:
+        return
+    for name in files:
+        (path / name).unlink()
+    for child in path.iterdir():
+        child.rmdir()
+    path.rmdir()
+
+
+@dataclass(frozen=True)
+class Paths:
+    """Canonical sibling paths for one generation change."""
+
+    active: Path
+    work: Path
+    record: Path
+    device: int
+
+    @property
+    def stage(self) -> Path:
+        return self.work / "stage"
+
+    @property
+    def previous(self) -> Path:
+        return self.work / "previous"
+
+    def verify_workspace(self) -> None:
+        if present(self.work):
+            direct(self.work, directory=True, device=self.device)
+            verify_renewal_access([self.work], service=False)
+            if any(
+                child.name not in {"stage", "previous"} for child in self.work.iterdir()
+            ):
+                raise blocked()
+
+
+def selection(deployment: OwnedDeployment, generation: Generation) -> tuple[str, str]:
+    """Calculate the legacy fingerprint and separately bind every fixed input."""
+    names = ownership.private_input_paths(deployment.plan)
+    fixed = ownership.selection_bytes(
+        deployment.plan, [name for name in names if not name.startswith("tls/")]
+    )
+    context = ownership.selection_context(
+        deployment.docker,
+        deployment.args,
+        deployment.model,
+        deployment.inputs,
+    )
+    private = [
+        generation[name[4:]] if name.startswith("tls/") else fixed[name]
+        for name in names
+    ]
+    return ownership.digest([*context, list(fixed.values())]), ownership.digest(
+        [*context, private]
+    )
+
+
+def mount_source(source: object, path: Path) -> bool:
+    if not isinstance(source, str):
+        return False
+    if Path(source) == path:
+        return True
+    if platform.system() == "Windows":
+        desktop = "/run/desktop/mnt/host/" + path.drive[0].lower() + path.as_posix()[2:]
+        return source == desktop
+    return False
+
+
+def verify_stopped(deployment: OwnedDeployment, active: Path) -> None:
+    """Verify stopped ownership and actual read-only binds of the managed services."""
+    deployment.docker.deadline = monotonic() + 35
+    current = deployment.observe()
+    if current.phase != "stopped":
+        raise PreflightError(
+            "renewal-running", "Stop the owned project before certificate renewal."
+        )
+    ownership.require_exclusive_volumes(
+        deployment.docker, deployment.model, current.containers
+    )
+    server = "consumer" if deployment.plan.mode == "stream" else "coordinator"
+    required = {
+        server: active / "coordinator",
+        **{worker: active / worker for worker in WORKERS},
+    }
+    for name, path in required.items():
+        if bind(deployment.model["services"][name], "/tls") != path:
+            raise blocked()
+    observations = rows(
+        deployment.docker.call(
+            "container",
+            "inspect",
+            "--format",
+            '[{{json .Id}},{{json (index .Config.Labels "com.docker.compose.service")}},{{json .Mounts}}]',
+            *sorted(current.containers),
+        )
+    )
+    if {row[0] for row in observations} != current.containers:
+        raise blocked()
+    seen: set[str] = set()
+    for _, service, mounts in observations:
+        if service in required:
+            matches = [mount for mount in mounts if mount["Destination"] == "/tls"]
+            if len(matches) != 1 or service in seen:
+                raise blocked()
+            mount = matches[0]
+            if (
+                mount["Type"] != "bind"
+                or mount["RW"] is not False
+                or not mount_source(mount["Source"], required[service])
+            ):
+                raise blocked()
+            seen.add(service)
+    if seen != required.keys():
+        raise blocked()
+
+
+def verify_generation(path: Path, device: int, mode: str, expected: Generation) -> None:
+    """Check directory access, distinct keys, exact worker pins and real mTLS."""
+    if tree(path, device, service=True) != expected:
+        raise blocked()
+    pins: object = json.loads(file_bytes(path / "coordinator" / "allow.json"))
+    if not isinstance(pins, dict) or set(cast("dict[str, object]", pins)) != set(
+        WORKERS
+    ):
+        raise blocked()
+    verify_key_identities(tuple(path / role for role in ROLES))
+    server = "consumer" if mode == "stream" else "coordinator"
+    services: Model = {
+        (server if role == "coordinator" else role): {
+            "volumes": [
+                {
+                    "source": str(path / role),
+                    "target": "/tls",
+                    "type": "bind",
+                    "read_only": True,
+                }
+            ]
+        }
+        for role in ROLES
+    }
+    check_tls(services, server)
+
+
+def generation(payloads: dict[str, bytes]) -> Generation:
+    return {name: sha256(payload).hexdigest() for name, payload in payloads.items()}
+
+
+def finish(paths: Paths, *, previous: Generation | None) -> None:
+    """Delete verified transaction files, leaving the journal until the end."""
+    paths.verify_workspace()
+    prior = tree(paths.previous, paths.device)
+    if prior is not None and (
+        previous is None
+        or any(previous.get(name) != key for name, key in prior.items())
+    ):
+        raise blocked()
+    remove_tree(paths.previous, paths.device)
+    remove_tree(paths.stage, paths.device)
+    if present(paths.work):
+        paths.work.rmdir()
+    paths.record.unlink()
+
+
+def move(source: Path, destination: Path) -> None:
+    """Refuse a conflicting rename destination, including a dangling link."""
+    for delay in (0.05, 0.1, 0.2, 0.4, 0.8, 0.0):
+        if present(destination):
+            raise blocked()
+        try:
+            source.rename(destination)
+        except PermissionError as error:
+            if not delay or getattr(error, "winerror", None) not in {5, 32, 33}:
+                raise
+            sleep(delay)
+        else:
+            return
+
+
+def rollback(deployment: OwnedDeployment, paths: Paths, intent: Intent) -> None:
+    if intent["compromised"]:
+        raise PreflightError(
+            "renewal-rollback", "Compromised credentials cannot be restored."
+        )
+    active, previous = (
+        tree(paths.active, paths.device),
+        tree(paths.previous, paths.device),
+    )
+    if active == intent["old"] and previous is None:
+        verify_generation(
+            paths.active, paths.device, deployment.plan.mode, intent["old"]
+        )
+    elif previous == intent["old"] and active in (None, intent["new"]):
+        verify_generation(
+            paths.previous, paths.device, deployment.plan.mode, intent["old"]
+        )
+    else:
+        raise blocked()
+    if not intent["rollback"]:
+        intent = {**intent, "rollback": True}
+        ownership.write_record(paths.record, intent)
+    if previous is not None:
+        if active is not None:
+            move(paths.active, paths.stage)
+        move(paths.previous, paths.active)
+    confirm_selection(deployment, paths, intent["before"])
+    if (
+        ownership.read_receipt(ownership.receipt_path(deployment.plan.project))
+        != deployment.receipt
+    ):
+        raise blocked()
+    finish(paths, previous=None)
+    report(
+        "PASS",
+        "renewal-rollback",
+        "Original valid certificates were restored. The project remains stopped.",
+    )
+
+
+def confirm_selection(deployment: OwnedDeployment, paths: Paths, expected: str) -> None:
+    verify_stopped(deployment, paths.active)
+    ordinary = ownership.selection_key(
+        deployment.docker,
+        deployment.plan,
+        deployment.args,
+        deployment.model,
+        deployment.current_inputs(),
+    )
+    if ordinary != expected:
+        raise blocked()
+
+
+def stage(
+    deployment: OwnedDeployment,
+    paths: Paths,
+    intent: Intent,
+    payloads: dict[str, bytes],
+) -> None:
+    if not present(paths.work):
+        private_subdirectory(paths.work)
+    paths.verify_workspace()
+    write_tls(paths.stage, payloads)
+    grant_service_reads([paths.stage])
+    verify_generation(paths.stage, paths.device, deployment.plan.mode, intent["new"])
+
+
+def advance(
+    deployment: OwnedDeployment,
+    paths: Paths,
+    intent: Intent,
+    payloads: dict[str, bytes] | None,
+) -> Intent:
+    active = tree(paths.active, paths.device)
+    previous = tree(paths.previous, paths.device)
+    staged = tree(paths.stage, paths.device)
+    if active == intent["old"] and previous is None:
+        if staged != intent["new"]:
+            if payloads is None:
+                payloads = tls_payloads(deployment.plan.mode)
+                fixed, key = selection(deployment, generation(payloads))
+                if fixed != intent["fixed"]:
+                    raise blocked()
+                remove_tree(paths.stage, paths.device)
+                intent = {**intent, "new": generation(payloads), "after": key}
+                ownership.write_record(paths.record, intent)
+            stage(deployment, paths, intent, payloads)
+        verify_generation(
+            paths.stage, paths.device, deployment.plan.mode, intent["new"]
+        )
+        confirm_selection(deployment, paths, intent["before"])
+        move(paths.active, paths.previous)
+        active, previous, staged = None, intent["old"], intent["new"]
+    if active is None and previous == intent["old"] and staged == intent["new"]:
+        verify_generation(
+            paths.stage, paths.device, deployment.plan.mode, intent["new"]
+        )
+        move(paths.stage, paths.active)
+        active, staged = intent["new"], None
+    if active != intent["new"] or previous != intent["old"] or staged is not None:
+        raise blocked()
+    return intent
+
+
+def start_intent(
+    deployment: OwnedDeployment, receipt: Path, root: Path, *, compromised: bool
+) -> tuple[Intent, dict[str, bytes]]:
+    old = tree(root / "tls", root.stat().st_dev, service=True)
+    if old is None or old.keys() != set(ownership.TLS_INPUTS):
+        raise blocked()
+    pins = json.loads(file_bytes(root / "tls" / "coordinator" / "allow.json"))
+    expected_pins = {
+        role: sha256(
+            ssl.PEM_cert_to_DER_cert(
+                file_bytes(root / "tls" / role / "cert.pem").decode("ascii")
+            )
+        ).hexdigest()
+        for role in WORKERS
+    }
+    if pins != expected_pins or len(set(expected_pins.values())) != len(WORKERS):
+        raise blocked()
+    resources = deployment.receipt["resources"]
+    old_fixed, before = selection(deployment, old)
+    if resources is None or deployment.receipt["selection"] != before:
+        raise blocked()
+    payloads = tls_payloads(deployment.plan.mode)
+    new = generation(payloads)
+    fixed, after = selection(deployment, new)
+    if fixed != old_fixed:
+        raise blocked()
+    intent: Intent = {
+        "version": 1,
+        "operation": uuid4().hex,
+        "resources": resources,
+        "before": before,
+        "after": after,
+        "fixed": fixed,
+        "old": old,
+        "new": new,
+        "compromised": compromised,
+        "rollback": False,
+    }
+    if present(root / f".tls-renewal-{intent['operation']}"):
+        raise blocked()
+    ownership.write_record(ownership.renewal_path(receipt), intent, exclusive=True)
+    return intent, payloads
+
+
+def renew(
+    deployment: OwnedDeployment,
+    receipt: Path,
+    action: Literal[
+        "renew-certificates",
+        "renew-compromised",
+        "recover-certificates",
+        "rollback-certificates",
+        "recover-compromised",
+    ],
+) -> None:
+    """Activate or recover only a journal-authorized TLS generation."""
+    if deployment.plan.env_file is None:
+        raise blocked()
+    root = private_root(deployment.plan.env_file.parent)
+    verify_private_root(root)
+    direct(root, directory=True)
+    record = ownership.renewal_path(receipt)
+    verify_stopped(deployment, root / "tls")
+    intent = read_intent(record)
+    payloads = None
+    if action in {"renew-certificates", "renew-compromised"}:
+        if intent is not None:
+            ownership.require_no_renewal(receipt)
+        intent, payloads = start_intent(
+            deployment, receipt, root, compromised=action == "renew-compromised"
+        )
+    if intent is None:
+        raise PreflightError(
+            "renewal-missing", "No pending certificate renewal was found."
+        )
+    paths = Paths(
+        root / "tls",
+        root / f".tls-renewal-{intent['operation']}",
+        record,
+        root.stat().st_dev,
+    )
+    paths.verify_workspace()
+    fixed, before = selection(deployment, intent["old"])
+    _, after = selection(deployment, intent["new"])
+    if (
+        (fixed, before, after) != (intent["fixed"], intent["before"], intent["after"])
+        or deployment.receipt["resources"] != intent["resources"]
+        or deployment.receipt["selection"] not in {before, after}
+    ):
+        raise blocked()
+    if action == "recover-compromised" and deployment.receipt["selection"] == before:
+        intent["compromised"] = True
+        intent["rollback"] = False
+        ownership.write_record(paths.record, intent)
+    if deployment.receipt["selection"] == after:
+        if (
+            action == "rollback-certificates"
+            or intent["rollback"]
+            or present(paths.stage)
+        ):
+            raise blocked()
+        verify_generation(
+            paths.active, paths.device, deployment.plan.mode, intent["new"]
+        )
+        confirm_selection(deployment, paths, after)
+    elif action == "rollback-certificates" or intent["rollback"]:
+        rollback(deployment, paths, intent)
+        return
+    else:
+        intent = advance(deployment, paths, intent, payloads)
+        verify_generation(
+            paths.active, paths.device, deployment.plan.mode, intent["new"]
+        )
+        confirm_selection(deployment, paths, intent["after"])
+        if ownership.read_receipt(receipt) != deployment.receipt:
+            raise blocked()
+        ownership.complete(receipt, intent["after"], intent["resources"])
+    expected_receipt = {"selection": intent["after"], "resources": intent["resources"]}
+    if ownership.read_receipt(receipt) != expected_receipt:
+        raise blocked()
+    finish(paths, previous=intent["old"])
+    report(
+        "PASS",
+        "renewal-complete",
+        "Certificates were renewed. The owned project remains stopped.",
+    )
