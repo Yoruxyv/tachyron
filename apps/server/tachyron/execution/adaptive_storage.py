@@ -764,52 +764,12 @@ def _full_decision(
     return CalibrationEvidence(resources, selection, trials)
 
 
-def _read_adaptive_report(
-    directory: Path,
-    admission: dict[str, object],
+def _validate_report_accounting(
+    data: dict[str, object],
     manifest: DatasetManifest,
-    policy: CalibrationPolicy,
-    config: TransformConfig,
-) -> tuple[dict[str, object], CalibrationEvidence, str | None]:
-    """Read the primary report and verify its owner, calibration, and full-run
-    evidence.
-
-    Args:
-        directory: Run or receipt directory associated with this operation.
-        admission: Admission evidence identifying the owned workload.
-        manifest: Frozen ordered input entries and their resource limits.
-        policy: Calibration settings and resource budget for this selection.
-
-    Raises:
-        ValueError: Invalid adaptive receipt owner/version. Invalid adaptive state.
-            Invalid calibration failure. Failed calibration cannot claim full
-            execution. Invalid adaptive accounting.
-    """
-    mode = _string(admission["mode"])
-    data = _exact(
-        _read(directory, ADAPTIVE_REPORT_FILENAME),
-        {
-            "schema_version",
-            "mode",
-            "calibration_id",
-            "manifest_sha256",
-            "state",
-            "calibration",
-            "resources_before_execution",
-            "setup_seconds",
-            "execution_seconds",
-            "execution_resources",
-            "elapsed_before_publication_seconds",
-            "execution_id",
-        },
-    )
-    if (
-        _integer(data["schema_version"]) != 1
-        or data["mode"] != mode
-        or data["calibration_id"] != admission["calibration_id"]
-        or data["manifest_sha256"] != manifest.sha256
-    ):
-        raise ValueError("Invalid adaptive receipt owner/version")
+    mode: str,
+) -> tuple[dict[str, object], float, float]:
+    """Validate report state, profiling and timing before replaying the decision."""
     state = data["state"]
     if state not in {"COMPLETED", "FAILED", "CANCELLED", "UNCONFIRMED"}:
         raise ValueError("Invalid adaptive state")
@@ -844,6 +804,66 @@ def _read_adaptive_report(
         or elapsed + 1e-6 < setup + seconds + execution_seconds
     ):
         raise ValueError("Invalid adaptive accounting")
+    return calibration, setup, seconds
+
+
+def _verify_full_workload_link(
+    directory: Path,
+    data: dict[str, object],
+    evidence: CalibrationEvidence,
+    config: TransformConfig,
+    execution_id: str,
+) -> None:
+    """Verify distinct final ownership and committed evidence for a selected source."""
+    if execution_id in {trial.execution_id for trial in evidence.trials}:
+        raise ValueError("Final execution must be distinct from calibration trials")
+    if data["state"] != "COMPLETED" or evidence.selection.status != "SELECTED":
+        return
+    final = directory / "execution"
+    context = _read_execution_context(
+        final, execution_id, config, evidence.resources.environment
+    )
+    if context.get("pipeline") != config.pipeline or calibration_context(
+        _resources(data["resources_before_execution"])
+    ) != calibration_context(evidence.resources):
+        raise ValueError("Final execution context contradicts calibration")
+    _verify_committed_records(final, inspect_execution(final))
+
+
+def _read_adaptive_report(
+    directory: Path,
+    admission: dict[str, object],
+    manifest: DatasetManifest,
+    policy: CalibrationPolicy,
+    config: TransformConfig,
+) -> tuple[dict[str, object], CalibrationEvidence, str | None]:
+    """Read the primary report and validate its identity and linked evidence."""
+    mode = _string(admission["mode"])
+    data = _exact(
+        _read(directory, ADAPTIVE_REPORT_FILENAME),
+        {
+            "schema_version",
+            "mode",
+            "calibration_id",
+            "manifest_sha256",
+            "state",
+            "calibration",
+            "resources_before_execution",
+            "setup_seconds",
+            "execution_seconds",
+            "execution_resources",
+            "elapsed_before_publication_seconds",
+            "execution_id",
+        },
+    )
+    if (
+        _integer(data["schema_version"]) != 1
+        or data["mode"] != mode
+        or data["calibration_id"] != admission["calibration_id"]
+        or data["manifest_sha256"] != manifest.sha256
+    ):
+        raise ValueError("Invalid adaptive receipt owner/version")
+    calibration, setup, seconds = _validate_report_accounting(data, manifest, mode)
     evidence = (
         _full_decision(
             directory,
@@ -859,18 +879,7 @@ def _read_adaptive_report(
     )
     execution_id = _verify_full_execution(directory, data, manifest, evidence.selection)
     if mode == FULL_MODE and execution_id is not None:
-        if execution_id in {trial.execution_id for trial in evidence.trials}:
-            raise ValueError("Final execution must be distinct from calibration trials")
-        if state == "COMPLETED" and evidence.selection.status == "SELECTED":
-            final = directory / "execution"
-            context = _read_execution_context(
-                final, execution_id, config, evidence.resources.environment
-            )
-            if context.get("pipeline") != config.pipeline or calibration_context(
-                _resources(data["resources_before_execution"])
-            ) != calibration_context(evidence.resources):
-                raise ValueError("Final execution context contradicts calibration")
-            _verify_committed_records(final, inspect_execution(final))
+        _verify_full_workload_link(directory, data, evidence, config, execution_id)
     return data, evidence, execution_id
 
 
