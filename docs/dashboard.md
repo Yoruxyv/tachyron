@@ -109,6 +109,7 @@ and delivery observations have distinct sources from saved benchmarks.
    - **Adaptive** profiles and evaluates bounded samples before processing the full
      dataset once. It can abstain and fall back to one worker. Compare total time,
      including calibration, against a fixed run. [Adaptive policy](adaptive-execution.md)
+     [Why Adaptive can fall back when a sample misses part of the dataset](adaptive-execution.md#when-adaptive-cannot-cover-the-dataset)
    - **Calibrate full workload** compares one and four workers on every image
      in a recurring dataset of up to 40 images. It can run up to 12 measured
      executions before producing final outputs. The live monitor shows how
