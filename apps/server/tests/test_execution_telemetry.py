@@ -4,6 +4,7 @@
 import json
 import multiprocessing
 import os
+from collections.abc import Iterable
 from pathlib import Path
 from threading import Thread
 from time import monotonic, sleep
@@ -49,6 +50,16 @@ def _kinds(snapshot: dict[str, object]) -> list[object]:
         snapshot: Point-in-time observation or retained snapshot being checked.
     """
     return [event["type"] for event in _events(snapshot)]
+
+
+def _assert_child_observations(
+    snapshot: dict[str, object], expected: set[str], observed: Iterable[object]
+) -> None:
+    """Allow missing child observations only when the collector reports a gap."""
+    missing = expected.difference(observed)
+    assert not missing or snapshot["coverage"] == "best_effort_with_gaps", (
+        f"Missing child observations without a reported coverage gap: {sorted(missing)}"
+    )
 
 
 def coordinated_image(
@@ -155,19 +166,20 @@ def test_busy_transport_skips_observation_and_recovers_after_unlock() -> None:
     collector = WorkerTelemetry("run", "digest", 1)
     channel = collector.channel
     worker = _Worker(bytes(16), 1234, None)
-    sender = Thread(
-        target=channel.send,
-        args=("task_started", worker, 10),
-        kwargs={"index": 0},
-        daemon=True,
-    )
+
+    def send_during_contention() -> None:
+        channel.send("worker_started", worker, 10)
+        channel.send("task_started", worker, 11, index=0)
+
+    sender = Thread(target=send_during_contention, daemon=True)
     with channel.lock:
         sender.start()
         sender.join(timeout=5)
         returned_while_locked = not sender.is_alive()
     sender.join(timeout=5)
     assert returned_while_locked
-    channel.send("task_started", worker, 11, index=1)
+    channel.send("worker_ready", worker, 12)
+    channel.send("task_started", worker, 13, index=1)
     collector.drain()
     counts = {"succeeded": 2, "failed": 0, "unknown": 0, "not_started": 0}
     snapshot = collector.terminal_snapshot(
@@ -178,9 +190,40 @@ def test_busy_transport_skips_observation_and_recovers_after_unlock() -> None:
     assert snapshot["transport_loss_count_unquantified"] is True
     assert snapshot["transport_dropped_lower_bound"] == 0
     assert snapshot["event_window_evictions"] == 0
+    assert _kinds(snapshot) == [
+        "execution_started",
+        "worker_ready",
+        "task_started",
+        "execution_terminal",
+    ]
+    _assert_child_observations(
+        snapshot, {"worker_started", "worker_ready"}, _kinds(snapshot)
+    )
     assert [
         event["index"] for event in _events(snapshot) if event["type"] == "task_started"
     ] == [1]
+
+
+@pytest.mark.parametrize("missing", worker_telemetry.CHILD_EVENTS)
+def test_missing_child_observation_without_reported_gap_is_detected(
+    missing: str,
+) -> None:
+    """Simulate one unexplained omission with an otherwise healthy channel."""
+    collector = WorkerTelemetry("run", "digest", 1)
+    worker = _Worker(bytes(16), 1234, None)
+    for observed_at, kind in enumerate(worker_telemetry.CHILD_EVENTS, start=1):
+        if kind != missing:
+            collector.channel.send(kind, worker, observed_at, index=0)
+    collector.drain()
+    snapshot = collector.terminal_snapshot(
+        "COMPLETED", {"succeeded": 1}, cancel_requested=False, error_code=None
+    )
+    assert snapshot["coverage"] == "best_effort_unverified_delivery"
+
+    with pytest.raises(AssertionError, match=missing):
+        _assert_child_observations(
+            snapshot, set(worker_telemetry.CHILD_EVENTS), _kinds(snapshot)
+        )
 
 
 def test_child_signal_does_not_assume_submission_or_success() -> None:
@@ -246,14 +289,17 @@ def test_real_worker_attempts_and_telemetry_off_compatibility(tmp_path: Path) ->
     manifest = make_manifest(tmp_path / "inputs")
     before = {p.pid for p in multiprocessing.active_children()}
     output = tmp_path / "output"
+    off_output = tmp_path / "off"
     result = run_local(manifest.root, output, _CONFIG, 1, telemetry=True)
-    off = run_local(manifest.root, tmp_path / "off", _CONFIG, 1)
+    off = run_local(manifest.root, off_output, _CONFIG, 1)
     assert result.state == off.state == "COMPLETED"
     assert result.items == off.items
+    assert len(result.items) == result.counts["succeeded"] == len(manifest.entries)
     assert inspect_execution(output) == result
-    assert not (tmp_path / "off" / "telemetry.json").exists()
+    assert inspect_execution(off_output) == off
+    assert not (off_output / "telemetry.json").exists()
     with pytest.raises(ProcessingError, match="Operational telemetry unavailable"):
-        inspect_telemetry(tmp_path / "off")
+        inspect_telemetry(off_output)
     snapshot = inspect_telemetry(output)
     assert snapshot["run_id"] == result.execution_id
     assert snapshot["manifest_sha256"] == result.manifest_sha256
@@ -262,25 +308,37 @@ def test_real_worker_attempts_and_telemetry_off_compatibility(tmp_path: Path) ->
     assert worker["state"] == "EXITED"
     assert worker["exit_code"] == 0
     assert worker["pid"] != os.getpid()
-    kinds = _kinds(snapshot)
-    assert {"worker_started", "worker_ready", "task_started", "worker_exited"} <= set(
-        kinds
+    observations = _events(snapshot)
+    (exited,) = [event for event in observations if event["type"] == "worker_exited"]
+    assert exited["origin"] == "parent"
+    assert exited["instance_id"] == worker["instance_id"]
+    assert exited["pid"] == worker["pid"]
+    assert exited["exit_code"] == worker["exit_code"]
+    _assert_child_observations(
+        snapshot,
+        {"worker_started", "worker_ready"},
+        (event["type"] for event in observations),
     )
-    for index in range(len(manifest.entries)):
-        events = [event for event in _events(snapshot) if event.get("index") == index]
+    for event in observations:
+        if event["type"] in worker_telemetry.CHILD_EVENTS:
+            assert event["origin"] == "child"
+            assert event["instance_id"] == worker["instance_id"]
+            assert event["pid"] == worker["pid"]
+    for index, item in enumerate(result.items):
+        assert item.outcome is not None
+        name = item.outcome.output_name
+        assert name is not None
+        assert (output / name).read_bytes() == (off_output / name).read_bytes()
+        events = [event for event in observations if event.get("index") == index]
         assert {event["attempt_id"] for event in events} == {
             f"{result.execution_id}:{index}"
         }
         assert events[0]["type"] == "task_submitted"
         end = next(event for event in events if event["type"] == "task_succeeded")
-        start = next(
-            (event for event in events if event["type"] == "task_started"), None
+        assert end["instance_id"] == worker["instance_id"]
+        _assert_child_observations(
+            snapshot, {"task_started"}, (event["type"] for event in events)
         )
-        if start is None:
-            assert snapshot["coverage"] == "best_effort_with_gaps"
-        else:
-            assert start["origin"] == "child"
-            assert start["instance_id"] == end["instance_id"] == worker["instance_id"]
     assert {p.pid for p in multiprocessing.active_children()} <= before
 
 
