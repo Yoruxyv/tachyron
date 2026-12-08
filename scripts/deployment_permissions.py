@@ -149,19 +149,22 @@ def inspect_linux_acls(
     if len(blocks) != len(paths):
         raise ValueError
     for path, block in zip(paths, blocks, strict=True):
-        if path.stat().st_uid != owner:
-            raise ValueError
-        rules = [line.split("#", 1)[0].strip() for line in block.splitlines()]
-        expected = {"group::---", "other::---"}
-        expected.add("user::rwx" if path.is_dir() else "user::rw-")
-        if (
-            service
-            or (
-                service is None
-                and any(rule.startswith("user:10001:") for rule in rules)
-            )
-        ) and owner != 10001:
-            access = "r-x" if path.is_dir() else "r--"
-            expected.update((f"user:10001:{access}", f"mask::{access}"))
-        if set(rules) != expected:
-            raise ValueError
+        verify_linux_acl(path, block, owner=owner, service=service)
+
+
+def verify_linux_acl(
+    path: Path, block: str, *, owner: int, service: bool | None
+) -> None:
+    """Require the owner ACL and at most the managed service grant."""
+    if path.stat().st_uid != owner:
+        raise ValueError
+    rules = {line.split("#", 1)[0].strip() for line in block.splitlines()}
+    expected = {"group::---", "other::---"}
+    expected.add("user::rwx" if path.is_dir() else "user::rw-")
+    if service is None:
+        service = any(rule.startswith("user:10001:") for rule in rules)
+    if service and owner != 10001:
+        access = "r-x" if path.is_dir() else "r--"
+        expected.update((f"user:10001:{access}", f"mask::{access}"))
+    if rules != expected:
+        raise ValueError
