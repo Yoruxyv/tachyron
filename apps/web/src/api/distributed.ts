@@ -237,15 +237,15 @@ export async function getQuickStartMode(signal: AbortSignal) {
     '',
     AbortSignal.any([signal, AbortSignal.timeout(5000)]),
   );
-  if (response.status === 401) {
-    const mode = response.headers.get('X-Tachyron-Deployment-Mode');
-    if (mode === 'batch' || mode === 'stream') return mode;
-  }
-  if (response.status === 404) {
-    const body: unknown = await response.json();
-    if (object(body).detail === 'distributed_disabled') return 'standalone';
-  }
-  return 'unavailable';
+  const mode = response.headers.get('X-Tachyron-Deployment-Mode');
+  if (response.status === 401 && (mode === 'batch' || mode === 'stream'))
+    return mode;
+  if (response.status !== 404) return 'unavailable';
+
+  const body: unknown = await response.json();
+  return object(body).detail === 'distributed_disabled'
+    ? 'standalone'
+    : 'unavailable';
 }
 
 export async function getRecovery(token: string, signal: AbortSignal) {
