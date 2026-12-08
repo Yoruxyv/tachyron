@@ -121,9 +121,7 @@ def _list(value: object) -> list[object]:
     return cast("list[object]", value)  # JSON array elements remain untrusted.
 
 
-def parse_environment(
-    value: object,
-) -> Environment:  # Review LATER : confusing function name, consider renaming to _parse_environment or similar
+def parse_environment(value: object) -> Environment:
     """Decode the exact recorded environment fields without observing the current host.
 
     Args:

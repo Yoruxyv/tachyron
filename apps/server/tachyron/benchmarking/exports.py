@@ -184,9 +184,7 @@ def _summary_row(experiment: Experiment, summary: WorkerSummary) -> dict[str, ob
     }
 
 
-def publish_exports(
-    experiment: Experiment, directory: Path
-) -> None:  # Review LATER : Function doing too much, consider splitting into smaller/helper functions
+def publish_exports(experiment: Experiment, directory: Path) -> None:
     """Exclusively publish raw/summary JSON/CSV, then the final completion manifest.
 
     Args:
@@ -197,7 +195,6 @@ def publish_exports(
         BenchmarkError: Evidence is incompatible or dishonest.
         OSError: Publication failed or an existing pathname would be overwritten.
     """
-    validate(experiment)
     summaries = summarize(experiment, require_complete=False)
     exports = {
         "runs.json": encode_document(experiment_document(experiment)),

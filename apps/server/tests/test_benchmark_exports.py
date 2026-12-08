@@ -4,6 +4,7 @@
 import csv
 import json
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,8 @@ from tachyron.benchmarking import exports
 from tachyron.benchmarking.exports import publish_exports, read_experiment
 from tachyron.benchmarking.models import BenchmarkError
 from tests.benchmark_helpers import example_experiment
+
+EXPORTS = ("runs.json", "runs.csv", "workers.json", "workers.csv")
 
 
 def test_json_roundtrip_csv_units_and_exclusive_publication(tmp_path: Path) -> None:
@@ -25,6 +28,9 @@ def test_json_roundtrip_csv_units_and_exclusive_publication(tmp_path: Path) -> N
     assert read_experiment(tmp_path / "runs.json") == experiment
     manifest = json.loads((tmp_path / "experiment.json").read_text())
     assert manifest["status"] == "success"
+    assert manifest["exports_sha256"] == {
+        name: sha256((tmp_path / name).read_bytes()).hexdigest() for name in EXPORTS
+    }
     with (tmp_path / "runs.csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == 12
@@ -71,36 +77,54 @@ def test_import_rejects_incompatible_or_dishonest_evidence(
         read_experiment(path)
 
 
-def test_failed_export_never_publishes_a_completion_marker(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("failure_name", "error_type", "written"),
+    [("workers.csv", OSError, 3), ("experiment.json", KeyboardInterrupt, 4)],
+)
+def test_failed_or_interrupted_export_never_publishes_a_completion_marker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_name: str,
+    error_type: type[BaseException],
+    written: int,
 ) -> None:
-    """Check failed export never publishes a completion marker.
-
-    Args:
-        tmp_path: Pytest-managed temporary workspace for the case.
-        monkeypatch: Scoped fixture that restores changes after the test.
-    """
+    """Retain earlier artifacts without marking an incomplete export published."""
     publish = exports.publish_bytes
+    attempted: list[str] = []
 
     def fail(directory: Path, name: str, data: bytes) -> None:
-        """Inject the fail scenario at this boundary.
-
-        Args:
-            directory: Run or receipt directory associated with this operation.
-            name: Filename or key used at this boundary.
-            data: Bytes or decoded fields being consumed at this boundary.
-
-        Raises:
-            OSError: private write failure.
-        """
-        if name == "workers.csv":
-            raise OSError("private write failure")
+        attempted.append(name)
+        if name == failure_name:
+            raise error_type("test publication fault")
         publish(directory, name, data)
 
     monkeypatch.setattr(exports, "publish_bytes", fail)
-    with pytest.raises(OSError, match="private write failure"):
+    with pytest.raises(error_type, match="test publication fault"):
         publish_exports(example_experiment(), tmp_path)
-    assert not (tmp_path / "experiment.json").exists()
+    assert attempted == [*EXPORTS[:written], failure_name]
+    assert {path.name for path in tmp_path.iterdir()} == set(EXPORTS[:written])
+
+
+@pytest.mark.parametrize(
+    ("problem", "message"),
+    [
+        ("foreign_context", "Mixed context"),
+        ("incomplete_success", "Experiment completion status"),
+    ],
+)
+def test_publish_refuses_invalid_evidence_before_writing(
+    tmp_path: Path, problem: str, message: str
+) -> None:
+    """Reject individually valid records that contradict the experiment."""
+    experiment = example_experiment()
+    records = experiment.records[:-1]
+    if problem == "foreign_context":
+        records = (*records, replace(experiment.records[-1], context_id="f" * 64))
+
+    with pytest.raises(BenchmarkError, match=message):
+        publish_exports(replace(experiment, records=records), tmp_path)
+
+    assert not list(tmp_path.iterdir())
 
 
 def test_empty_failed_evidence_produces_headers_without_a_fake_raw_run(
