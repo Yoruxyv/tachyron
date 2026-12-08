@@ -21,6 +21,56 @@ const batchSummary = {
   stream_inputs: [],
 };
 
+test('redeems a launcher grant once and locks again on refresh', async ({
+  page,
+}) => {
+  const grant = 'a'.repeat(43);
+  const token = 'synthetic-browser-fixture-token'.repeat(2);
+  let exchanges = 0;
+  await page.route(
+    '**/api/distributed/v1/dashboard-grant/redeem',
+    async (route) => {
+      exchanges += 1;
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().headers().authorization).toBe(`Bearer ${grant}`);
+      expect(route.request().headers()['x-tachyron-request']).toBe('1');
+      await expect(page).toHaveURL(/#distributed$/u);
+      await route.fulfill({ json: { token } });
+    },
+  );
+  await page.route('**/api/distributed/v1/summary', async (route) => {
+    if (route.request().headers().authorization === `Bearer ${token}`) {
+      await route.fulfill({ json: batchSummary });
+    } else {
+      await route.fulfill({ status: 401, json: {} });
+    }
+  });
+
+  await page.goto(`/open-dashboard#distributed?grant=${grant}`);
+  await expect(
+    page.getByRole('button', { name: 'Lock distributed workspace' }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('Operator token')).toBeVisible();
+  await expect(page.getByText('open-dashboard', { exact: true })).toBeVisible();
+  expect(exchanges).toBe(1);
+});
+
+test('removes a refused grant from the address bar and shows how to reopen', async ({
+  page,
+}) => {
+  await page.route('**/api/distributed/v1/dashboard-grant/redeem', (route) =>
+    route.fulfill({ status: 401, json: {} }),
+  );
+  await page.route('**/api/distributed/v1/summary', (route) =>
+    route.fulfill({ status: 401, json: {} }),
+  );
+
+  await page.goto(`/open-dashboard#distributed?grant=${'a'.repeat(43)}`);
+  await expect(page).toHaveURL('/#distributed');
+  await expect(page.getByText('open-dashboard', { exact: true })).toBeVisible();
+});
+
 test('keeps keyboard focus in the current route across operator access changes', async ({
   page,
 }) => {

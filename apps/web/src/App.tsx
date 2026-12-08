@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 
 import StandaloneWorkspace from '@/app/StandaloneWorkspace';
 import { useWorkspace } from '@/app/useWorkspace';
@@ -12,7 +12,12 @@ const DistributedWorkspace = lazy(
 );
 
 /** Compose the dashboard shell, quick start, and active workspace. */
-export default function App() {
+export default function App({
+  initialOperatorToken = '',
+}: {
+  readonly initialOperatorToken?: string;
+}) {
+  const [operatorToken, setOperatorToken] = useState(initialOperatorToken);
   const workspace = useWorkspace();
   const {
     view,
@@ -47,7 +52,11 @@ export default function App() {
     >
       {activeView === 'distributed' ? (
         <Suspense fallback={<output>Loading distributed workspace…</output>}>
-          <DistributedWorkspace view={diagnostic ?? 'overview'} />
+          <DistributedWorkspace
+            view={diagnostic ?? 'overview'}
+            initialOperatorToken={operatorToken}
+            rememberOperatorToken={setOperatorToken}
+          />
         </Suspense>
       ) : (
         <StandaloneWorkspace workspace={workspace} tourView={tourView} />

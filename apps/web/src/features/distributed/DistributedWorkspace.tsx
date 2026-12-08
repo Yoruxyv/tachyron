@@ -303,24 +303,29 @@ function OperatorWorkspace({
 /** Keep one authenticated observer across all diagnostic destinations. */
 export default function DistributedWorkspace({
   view = 'overview',
+  initialOperatorToken = '',
+  rememberOperatorToken,
 }: {
   readonly view?: DiagnosticView;
+  readonly initialOperatorToken?: string;
+  readonly rememberOperatorToken?: (token: string) => void;
 }) {
   const [credential, setCredential] = useState({
-    token: '',
+    token: initialOperatorToken,
     revision: 0,
     replaced: false,
   });
   const changeCredential = useCallback<OnCredential>(
     (token, replaced = false) => {
       preserveOperatorFocus();
+      rememberOperatorToken?.(token);
       setCredential((prior) => ({
         token,
         replaced,
         revision: prior.revision + 1,
       }));
     },
-    [],
+    [rememberOperatorToken],
   );
   return (
     <OperatorWorkspace

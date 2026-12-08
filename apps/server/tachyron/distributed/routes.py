@@ -1,8 +1,10 @@
 # Copyright (c) 2026 Hans Valerie
 """Local versioned HTTP boundary for the opt-in distributed preview."""
 
+from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
+from secrets import compare_digest
 from time import monotonic
 from typing import TYPE_CHECKING, Protocol, cast
 from uuid import UUID
@@ -14,6 +16,7 @@ from pydantic import ValidationError
 
 from tachyron.distributed.cassandra_diagnostics import cassandra_view
 from tachyron.distributed.contracts import PublishRequest
+from tachyron.distributed.dashboard_grant import read_operator_token
 from tachyron.distributed.matched_performance import performance_view, read_study
 from tachyron.distributed.resources import node_resources
 from tachyron.distributed.topology import topology_view
@@ -37,10 +40,15 @@ def load_preview(path: Path) -> "Preview":
     return cast("_PreviewType", runtime.Preview).from_file(path)
 
 
-def _preview(request: Request) -> "Preview":
+def _running_preview(request: Request) -> "Preview":
     preview = cast("Preview | None", getattr(request.state, "distributed", None))
     if preview is None:
         raise HTTPException(404, "distributed_disabled")
+    return preview
+
+
+def _preview(request: Request) -> "Preview":
+    preview = _running_preview(request)
     supplied = request.headers.getlist("authorization")
     if len(supplied) != 1 or not preview.authorized(supplied[0]):
         raise HTTPException(
@@ -49,6 +57,52 @@ def _preview(request: Request) -> "Preview":
             headers={**_HEADERS, "WWW-Authenticate": "Bearer"},
         )
     return preview
+
+
+def _dashboard_target(preview: "Preview") -> str:
+    identity = preview.obs.deployment_id
+    if identity is None:
+        raise HTTPException(409, "deployment_identity_unavailable", headers=_HEADERS)
+    return sha256(
+        f"{preview.config.mode}:{identity}:{preview.obs.boot}".encode()
+    ).hexdigest()
+
+
+@router.get("/dashboard-grant")
+def dashboard_target(request: Request) -> JSONResponse:
+    """Expose only the current target challenge for the launcher's gateway check."""
+    return JSONResponse(
+        {"target": _dashboard_target(_running_preview(request))}, headers=_HEADERS
+    )
+
+
+@router.post("/dashboard-grant")
+def issue_dashboard_grant(request: Request) -> JSONResponse:
+    """Issue a single-use handoff only for the authenticated, verified target."""
+    preview = _preview(request)
+    if request.headers.getlist("x-tachyron-dashboard-target") != [
+        _dashboard_target(preview)
+    ]:
+        raise HTTPException(409, "dashboard_target_changed", headers=_HEADERS)
+    return JSONResponse({"grant": preview.dashboard_grant.issue()}, headers=_HEADERS)
+
+
+@router.post("/dashboard-grant/redeem")
+def redeem_dashboard_grant(request: Request) -> JSONResponse:
+    """Exchange a live grant for the current operator token in page memory."""
+    preview = _running_preview(request)
+    if request.headers.get("origin") != "http://" + request.headers["host"]:
+        raise HTTPException(403, "request_forbidden", headers=_HEADERS)
+    supplied = request.headers.getlist("authorization")
+    if len(supplied) != 1 or not preview.dashboard_grant.consume(supplied[0]):
+        raise HTTPException(401, "dashboard_grant_refused", headers=_HEADERS)
+    try:
+        token = read_operator_token(preview.config.operator_token_file)
+    except (OSError, ValueError):
+        raise HTTPException(401, "dashboard_grant_refused", headers=_HEADERS) from None
+    if not compare_digest(sha256(token).digest(), preview.operator_key):
+        raise HTTPException(401, "dashboard_grant_refused", headers=_HEADERS)
+    return JSONResponse({"token": token.decode("ascii")}, headers=_HEADERS)
 
 
 def _node_resources(preview: "Preview") -> list[dict[str, object]]:

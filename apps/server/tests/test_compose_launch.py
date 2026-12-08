@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives import serialization
 
 from scripts import compose_launch as launch
 from scripts import compose_preflight as preflight
+from scripts import dashboard_open
 from scripts import deployment_config as config
 from scripts.preflight_config import ConfigError, check_tls
 
@@ -53,6 +54,8 @@ def simulated_receipt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         ["start", "--mode", "batch"],
         ["start", "--project", SENTINEL + "/"],
         ["prepare"],
+        ["open-dashboard"],
+        ["open-dashboard", "--mode", "stream"],
         ["start", "--input", SENTINEL],
         ["start", "--config-dir", SENTINEL],
         ["start", "--topology"],
@@ -82,6 +85,67 @@ def test_standalone_needs_no_private_bundle(monkeypatch: pytest.MonkeyPatch) -> 
         preflight.Selection("standalone", "tachyron", False, False, False, None)
     )
     verification.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("mode", "role"), [("batch", "coordinator"), ("stream", "consumer")]
+)
+@pytest.mark.parametrize("failure", [None, "binding", "frontend", "target", "changed"])
+def test_open_dashboard_checks_binding_and_target_before_open(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    role: str,
+    failure: str | None,
+) -> None:
+    gateway = "1" * 64
+    backend = "2" * 64
+    target = "a" * 64
+    grant = "b" * 43
+    calls = Mock()
+    deployment = Mock()
+    deployment.plan.mode = mode
+    deployment.docker.call = calls.docker
+    deployment.env = {}
+    rows = Mock(
+        return_value=[
+            {"Service": "dashboard", "ID": gateway},
+            {"Service": role, "ID": backend},
+        ]
+    )
+    monkeypatch.setattr(launch.ownership, "listed_services", rows)
+    monkeypatch.setattr(dashboard_open, "_gateway_target", calls.target)
+    monkeypatch.setattr(dashboard_open.webbrowser, "open", calls.browser)
+    binding = [{"HostIp": "127.0.0.1", "HostPort": "8000"}]
+    if failure == "binding":
+        binding.append({"HostIp": "::", "HostPort": "8000"})
+    bound = json.dumps({"8080/tcp": binding})
+    calls.docker.side_effect = [bound, OSError if failure == "target" else grant, bound]
+    calls.target.side_effect = [
+        preflight.PreflightError("dashboard-version", "old")
+        if failure == "frontend"
+        else target,
+        "c" * 64 if failure == "changed" else target,
+    ]
+    current = launch.ownership.Observation(
+        "resources", "running", True, frozenset((gateway, backend))
+    )
+    if failure is None:
+        dashboard_open.open_dashboard(deployment, current)
+        calls.browser.assert_called_once_with(
+            f"http://127.0.0.1:8000/open-dashboard#distributed?grant={grant}",
+            new=2,
+        )
+    else:
+        with pytest.raises(preflight.PreflightError):
+            dashboard_open.open_dashboard(deployment, current)
+        calls.browser.assert_not_called()
+    issues = [call for call in calls.docker.call_args_list if call.args[0] == "exec"]
+    if failure in {"binding", "frontend"}:
+        assert not issues
+    else:
+        (issued,) = issues
+        assert issued.args[1] == backend
+        assert issued.args[-1] == target
 
 
 def test_preflight_shares_interpolation_with_start(

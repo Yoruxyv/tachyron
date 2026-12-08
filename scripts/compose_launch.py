@@ -35,6 +35,7 @@ from scripts.compose_preflight import (
     render,
     report,
 )
+from scripts.dashboard_open import open_dashboard
 from scripts.preflight_config import ConfigError, Model, bind, disjoint_batch_dataset
 from scripts.preflight_project import dashboard_port
 
@@ -96,6 +97,7 @@ def parse(
             "stop",
             "resume",
             "restart",
+            "open-dashboard",
             "renew-certificates",
             "recover-certificates",
             "rotate-operator-token",
@@ -143,7 +145,10 @@ def parse(
     if (
         extra
         or args.action is None
-        or ((renewing or rotating) and not distributed)
+        or (
+            (renewing or rotating or args.action == "open-dashboard")
+            and not distributed
+        )
         or (args.action == "rotate-broker-secrets" and args.mode != "stream")
         or (args.compromised and not renewing)
         or (args.compromised and args.rollback)
@@ -730,6 +735,14 @@ def lifecycle(action: str, plan: Selection) -> None:
     current = deployment.observe()
     if action == "status":
         describe_owned(current)
+        return
+    if action == "open-dashboard":
+        open_dashboard(deployment, current)
+        report(
+            "PASS",
+            "dashboard-browser",
+            "Opened the owned dashboard in the local browser.",
+        )
         return
     transition_owned(action, deployment, current)
 

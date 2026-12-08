@@ -13,6 +13,11 @@ export function OperatorAccess({
   return (
     <section className="card distributed-panel">
       <h2>Distributed operator access</h2>
+      <p>
+        Run the launcher’s <code>open-dashboard</code> command with your
+        original deployment options to open an unlocked tab. Run it again after
+        refreshing the page, or enter the operator token below.
+      </p>
       {rejected && <output>The server refused the operator token.</output>}
       {replaced && (
         <output>
