@@ -52,6 +52,41 @@ cooperative `cancelled` callback. Spawn requires the entry-point guard. Exit cod
 match local execution: 0 for completed full work (including an inconclusive
 fallback), 1 for failed/unconfirmed, 2 for setup/publication errors, 130 for cancellation.
 
+## When Adaptive cannot cover the dataset
+
+Both the full sample and its nested half-size sample must contain at least one
+image from every observed combination of file format and decoded pixel-count
+band. If either sample misses a combination, Adaptive skips timing trials and
+reports an `INCONCLUSIVE` decision with `sample_coverage_inadequate`. This can
+happen with valid images. The full dataset runs once with the configured
+fallback worker count (one by default) if the normal admission checks pass and
+the run has not been cancelled.
+
+For example, consider 288 valid images with `--sample-files 16` and the default
+trial budgets and repetitions.
+
+| Format | Dimensions | Files |
+| ------ | ---------- | ----: |
+| JPEG   | 16 × 16    |   144 |
+| PNG    | 16 × 16    |   142 |
+| PNG    | 32 × 32    |     1 |
+| PNG    | 64 × 64    |     1 |
+
+After sorting by format and decoded pixel count, the two larger PNGs are in
+the last group of 18 images. Adaptive picks only one image per group, so even
+the full sample must miss at least one PNG size band. With the default
+32-file sample, this dataset would reach the work-budget bypass before sampling.
+
+In the dashboard, look for **Fallback** and the reason in the **Adaptive
+calibration** panel of the [Live Worker Monitor](operational-telemetry.md#live-worker-monitor).
+For a saved run, use `tachyron-execute inspect-adaptive <run-directory>` and
+check `calibration.stop_reason` in the validated report.
+[Inspect persisted receipts](operational-telemetry.md#inspect-persisted-receipts)
+
+To skip calibration, choose **Manual** in **Experiments** or use
+`tachyron-execute run` with a fixed worker count and a fresh output directory.
+[Run and inspect a Manual execution](local-execution.md#run-and-inspect)
+
 ## Reuse a measured selection
 
 To try Reuse, calibrate your own representative dataset and inspect the decision.
@@ -205,8 +240,9 @@ For a complete profile, sort inputs by actual PNG/JPEG format, decoded pixels,
 compressed size and path. Split that order into equal-population strata and select
 one image per stratum by a deterministic hash of seed, path and content digest.
 Seeded swaps within adjacent pairs create a nested half-size sample without always
-choosing the lower-size stratum. Both samples must cover every observed format and
-power-of-two pixel-size category. Missing rare categories cause abstention.
+choosing the lower-size stratum. Both samples must cover every observed pairing
+of format and power-of-two pixel-size band.
+[What happens when coverage is inadequate](#when-adaptive-cannot-cover-the-dataset)
 
 The full sample has at most 64 Mi decoded pixels in aggregate. Workloads with fewer
 than twice the requested sample count skip calibration. Selection is deterministic
