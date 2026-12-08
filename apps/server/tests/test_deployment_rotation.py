@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -11,8 +14,10 @@ import pytest
 
 from scripts import compose_launch as launch
 from scripts import deployment_ownership as owner
+from scripts import deployment_permissions as permissions
 from scripts import deployment_rotation as rotation
 from scripts.compose_preflight import PreflightError
+from scripts.deployment_config import grant_service_reads
 from tests.test_deployment_renewal import Deployment
 from tests.test_deployment_renewal import deployment as renewal_fixture
 
@@ -37,7 +42,9 @@ def rotating(deployment: Deployment, monkeypatch: pytest.MonkeyPatch) -> Deploym
             ).append(
                 {
                     "target": target,
-                    "source": str(path),
+                    "source": "./nats.stream.conf"
+                    if target == "/etc/nats/stream.conf"
+                    else str(path),
                     "type": "bind",
                     "read_only": True,
                 }
@@ -138,6 +145,8 @@ def inject(
             if path == owner.rotation_path(fixture.receipt):
                 raise KeyboardInterrupt
             unlink(path, missing_ok=missing_ok)
+            if boundary == "cleanup" and path.parent.name == "candidate":
+                raise KeyboardInterrupt
 
         fault.setattr(Path, "unlink", stop_final)
 
@@ -153,12 +162,20 @@ def inject(
                 "acl",
                 "replacement",
                 "receipt",
+                "cleanup",
                 "finalization",
             )
         ],
         *[
             ("broker", boundary, 1)
-            for boundary in ("journal", "stage", "acl", "receipt", "finalization")
+            for boundary in (
+                "journal",
+                "stage",
+                "acl",
+                "receipt",
+                "cleanup",
+                "finalization",
+            )
         ],
         *[("broker", "replacement", count) for count in range(1, 5)],
     ],
@@ -281,3 +298,44 @@ def test_rotation_cli_constrains_scope() -> None:
         ]
     )
     assert action == "recover-secrets"
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux"
+    or not (shutil.which("getfacl") and shutil.which("setfacl"))
+    or getattr(os, "getuid", lambda: -1)() in {10001, 65534},
+    reason="requires native Linux ACLs and a distinct fixture owner",
+)
+def test_native_rotation_preserves_credential_specific_access(
+    rotating: Deployment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream = rotating.owned.plan.mode == "stream"
+    root = rotating.root
+    readable = [root / rotation.CAPABILITY_FILE]
+    if stream:
+        readable.extend(
+            (root / "consumer.password", root / "operator.password", root / "producer")
+        )
+    grant_service_reads(readable)
+    monkeypatch.setattr(
+        rotation, "verify_renewal_access", permissions.verify_renewal_access
+    )
+    with monkeypatch.context() as fault:
+        inject(fault, rotating, "acl", 1)
+        with pytest.raises(KeyboardInterrupt):
+            start(rotating, "broker" if stream else "operator")
+    monkeypatch.setattr(rotation, "grant_service_reads", grant_service_reads)
+    paths = next(root.glob(".secret-rotation-*"))
+    setfacl = shutil.which("setfacl")
+    assert setfacl is not None
+    permissions.permission_command(
+        Path(setfacl), "-m", "u:65534:r--", str(paths / "swap")
+    )
+    with pytest.raises(permissions.ConfigError, match="private permissions"):
+        rotation.rotate(rotating.current(), rotating.receipt, "recover-secrets")
+    permissions.permission_command(Path(setfacl), "-b", str(paths / "swap"))
+    rotation.rotate(rotating.current(), rotating.receipt, "recover-secrets")
+    permissions.verify_renewal_access(readable, service=True)
+    if stream:
+        permissions.verify_renewal_access([root / "authorization.conf"], service=False)

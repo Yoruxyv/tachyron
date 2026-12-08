@@ -6,16 +6,17 @@ from __future__ import annotations
 import json
 import platform
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
 from time import monotonic
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from uuid import uuid4
 
 from scripts import deployment_ownership as ownership
-from scripts.compose_preflight import ROOT, PreflightError, render, report
+from scripts.compose_preflight import ROOT, Docker, PreflightError, render, report
 from scripts.deployment_config import (
     broker_users,
     grant_service_reads,
@@ -182,22 +183,26 @@ def remove_swap(paths: Workspace) -> None:
         paths.swap.unlink()
 
 
+def producer_files(paths: Workspace) -> list[Path]:
+    producer = paths.root / "producer"
+    direct(producer, directory=True, device=paths.device, error=conflict)
+    if {entry.name for entry in producer.iterdir()} != {"password", "input"}:
+        raise conflict()
+    direct(producer / "input", directory=False, device=paths.device, error=conflict)
+    return [producer, producer / "input"]
+
+
 def active_files(paths: Workspace, names: tuple[str, ...]) -> FINGERPRINT:
-    groups: dict[bool, list[Path]] = {True: [], False: []}
-    if "producer/password" in names:
-        producer = paths.root / "producer"
-        direct(producer, directory=True, device=paths.device, error=conflict)
-        if {entry.name for entry in producer.iterdir()} != {"password", "input"}:
-            raise conflict()
-        direct(producer / "input", directory=False, device=paths.device, error=conflict)
-        groups[True].extend((producer, producer / "input"))
+    service_files = producer_files(paths) if "producer/password" in names else []
     for name in names:
         path = paths.root / name
         direct(path, directory=False, device=paths.device, error=conflict)
-        groups[name != AUTH].append(path)
-    for service, files in groups.items():
-        if files:
-            verify_renewal_access(files, service=service)
+        if name != AUTH:
+            service_files.append(path)
+    if service_files:
+        verify_renewal_access(service_files, service=True)
+    if AUTH in names:
+        verify_renewal_access([paths.root / AUTH], service=False)
     return {name: credential_hash(paths.root / name) for name in names}
 
 
@@ -310,6 +315,17 @@ def inspect_binds(
     ):
         raise conflict()
     inspected: dict[str, list[Model]] = {}
+    for identifier, service, phase, mounts in mount_observations(
+        deployment.docker, identifiers
+    ):
+        inspect_container(root, owned, inspected, identifier, service, phase, mounts)
+    for service, target, expected in required:
+        matching = [m for m in inspected[service] if m["Destination"] == target]
+        if len(matching) != 1 or not correct_bind(matching[0], expected):
+            raise conflict()
+
+
+def mount_observations(docker: Docker, identifiers: list[str]) -> Iterator[list[Any]]:
     for offset in range(0, len(identifiers), ownership.MOUNT_INSPECT_BATCH):
         batch = identifiers[offset : offset + ownership.MOUNT_INSPECT_BATCH]
         entries = rows(
@@ -323,14 +339,7 @@ def inspect_binds(
         )
         if sorted(row[0] for row in entries) != sorted(batch):
             raise conflict()
-        for identifier, service, phase, mounts in entries:
-            inspect_container(
-                root, owned, inspected, identifier, service, phase, mounts
-            )
-    for service, target, expected in required:
-        matching = [m for m in inspected[service] if m["Destination"] == target]
-        if len(matching) != 1 or not correct_bind(matching[0], expected):
-            raise conflict()
+        yield from entries
 
 
 def inspect_container(
@@ -361,6 +370,19 @@ def correct_bind(mount: Model, expected: Path) -> bool:
     )
 
 
+def rendered_bind_matches(service: Model, target: str, expected: Path) -> bool:
+    if expected != ROOT / "nats.stream.conf":
+        return bind(service, target) == expected
+    direct(expected, directory=False, error=conflict)
+    matches = [mount for mount in service["volumes"] if mount["target"] == target]
+    return (
+        len(matches) == 1
+        and matches[0]["type"] == "bind"
+        and matches[0].get("read_only") is True
+        and ROOT / Path(matches[0]["source"]) == expected
+    )
+
+
 def stopped(deployment: OwnedDeployment, root: Path, scope: str) -> None:
     deployment.docker.deadline = monotonic() + 35
     current = deployment.observe()
@@ -373,7 +395,10 @@ def stopped(deployment: OwnedDeployment, root: Path, scope: str) -> None:
     )
     required = required_binds(deployment, root, scope)
     services = deployment.model["services"]
-    if any(bind(services[role], target) != path for role, target, path in required):
+    if any(
+        not rendered_bind_matches(services[role], target, path)
+        for role, target, path in required
+    ):
         raise conflict()
     if scope == "broker":
         tools = render(
@@ -482,6 +507,19 @@ def verify_intent(deployment: OwnedDeployment, intent: Intent) -> bool:
     return deployment.receipt["selection"] == after
 
 
+def restage_intent(
+    deployment: OwnedDeployment, paths: Workspace, intent: Intent
+) -> tuple[Intent, dict[str, bytes]]:
+    payloads = fresh(paths, intent["scope"], deployment.plan.mode)
+    new = hashes(payloads)
+    fixed, after = fingerprints(deployment, new)
+    if fixed != intent["fixed"]:
+        raise conflict()
+    intent = {**intent, "new": new, "after": after}
+    ownership.write_record(paths.record, intent)
+    return intent, payloads
+
+
 def prepare_candidate(
     deployment: OwnedDeployment,
     paths: Workspace,
@@ -492,9 +530,9 @@ def prepare_candidate(
     scope = intent["scope"]
     names = SCOPES[scope]
     current = stored(paths.candidate, names, paths.device)
+    if current is not None and (current != intent["new"] or present(paths.writing)):
+        raise conflict()
     if current is not None:
-        if current != intent["new"] or present(paths.writing):
-            raise conflict()
         return intent
     if active != intent["old"] or present(paths.swap):
         raise conflict()
@@ -503,13 +541,7 @@ def prepare_candidate(
     paths.verify()
     remove_generation(paths.writing, names, paths.device)
     if payloads is None:
-        payloads = fresh(paths, scope, deployment.plan.mode)
-        new = hashes(payloads)
-        fixed, after = fingerprints(deployment, new)
-        if fixed != intent["fixed"]:
-            raise conflict()
-        intent = {**intent, "new": new, "after": after}
-        ownership.write_record(paths.record, intent)
+        intent, payloads = restage_intent(deployment, paths, intent)
     private_subdirectory(paths.writing)
     for name, value in payloads.items():
         write_private(paths.writing / authorized_name(name), value)
