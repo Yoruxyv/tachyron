@@ -288,7 +288,7 @@ export default function Select({
   }, [open, highlight, listId]);
   return (
     <div className={header ? 'select select--header' : 'select'} ref={wrapper}>
-      {/* eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- APG select-only combobox keeps keyboard focus on this button; a native popup cannot match the approved reference. */}
+      {/* eslint-disable-next-line jsx-a11y-x/prefer-tag-over-role -- APG select-only combobox keeps keyboard focus on this button; a native popup cannot match the approved reference. */}
       <button
         ref={trigger}
         id={triggerId}
@@ -326,7 +326,7 @@ export default function Select({
         </svg>
       </button>
       {open && (
-        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The combobox owns this custom listbox through aria-controls and aria-activedescendant.
+        // eslint-disable-next-line jsx-a11y-x/prefer-tag-over-role -- The combobox owns this custom listbox through aria-controls and aria-activedescendant.
         <ul
           ref={popup}
           id={listId}
@@ -342,7 +342,7 @@ export default function Select({
           }}
         >
           {options.map((option, index) => (
-            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- Options belong to the custom listbox, with selection and highlight exposed separately.
+            // eslint-disable-next-line jsx-a11y-x/prefer-tag-over-role -- Options belong to the custom listbox, with selection and highlight exposed separately.
             <li
               id={listId + '-option-' + index}
               key={option.value}

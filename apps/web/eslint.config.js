@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 import js from '@eslint/js';
 import typescriptEslint from '@typescript-eslint/eslint-plugin';
 import typescriptParser from '@typescript-eslint/parser';
+import react from '@ysknsid25/eslint-plugin-react';
 import betterTailwindcss from 'eslint-plugin-better-tailwindcss';
-import jsxA11y from 'eslint-plugin-jsx-a11y';
-import react from 'eslint-plugin-react';
+import jsxA11y from 'eslint-plugin-jsx-a11y-x';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import sonarjs from 'eslint-plugin-sonarjs';
@@ -119,14 +119,14 @@ export default defineConfig([
       react,
       'react-hooks': reactHooks,
       'react-refresh': reactRefresh,
-      'jsx-a11y': jsxA11y,
+      'jsx-a11y-x': jsxA11y,
     },
     settings: { react: { version: 'detect' } },
     rules: {
       ...react.configs.flat.recommended.rules,
       ...reactHooks.configs.recommended.rules,
       ...reactRefresh.configs.vite.rules,
-      ...jsxA11y.flatConfigs.recommended.rules,
+      ...jsxA11y.configs.recommended.rules,
       'react/jsx-uses-react': 'off',
       'react/react-in-jsx-scope': 'off',
       'react/prop-types': 'off',
@@ -134,9 +134,9 @@ export default defineConfig([
       'react/jsx-child-element-spacing': 'warn',
       'react/jsx-no-constructed-context-values': 'warn',
       'react/hook-use-state': 'warn',
-      'jsx-a11y/prefer-tag-over-role': 'warn',
-      'jsx-a11y/alt-text': 'warn',
-      'jsx-a11y/aria-role': 'warn',
+      'jsx-a11y-x/prefer-tag-over-role': 'warn',
+      'jsx-a11y-x/alt-text': 'warn',
+      'jsx-a11y-x/aria-role': 'warn',
     },
   },
   {

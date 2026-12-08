@@ -31,7 +31,7 @@ export async function reviewFile(
     : file.name;
   const extension = file.name.split('.').at(-1)?.toLowerCase() ?? '';
   let problem = '';
-  let unsupported = false;
+  let unsupported: boolean;
   if (!['png', 'jpg', 'jpeg'].includes(extension)) {
     problem = fileTypes[extension] ?? 'Unsupported file type';
     unsupported = true;

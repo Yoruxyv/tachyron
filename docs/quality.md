@@ -22,9 +22,16 @@ Prettier is pinned in `apps/web/package-lock.json`, with no root npm manifest.
 Its commands explicitly load both root ignore files, covering the entire repository
 while leaving dependencies, generated output, Python, TOML, and lockfiles alone.
 
-ESLint 9.39.5 remains pinned because the required React and jsx-a11y plugins exclude
-ESLint 10 in their peer ranges. It is [upstream EOL](https://eslint.org/version-support/);
-revisit this pin when the plugins support the maintained major, preserving the rules.
+The frontend uses the maintained [ESLint 10 release line](https://eslint.org/version-support/).
+The project's Node 24 pin meets ESLint 10's engine requirement. The published
+`eslint-plugin-react` and `eslint-plugin-jsx-a11y` releases cap their ESLint
+peer ranges at version 9. The pinned [React fork](https://github.com/ouka-lab/eslint-plugin-react)
+and [JSX accessibility fork](https://github.com/eslint-community/eslint-plugin-jsx-a11y-x)
+declare ESLint 10 support and retain the corresponding rule families. Accessibility
+rule IDs use the `jsx-a11y-x/` prefix, including existing line-scoped exceptions.
+
+When updating lint dependencies, verify published engine and peer ranges, install
+from the lockfile, and compare effective configs and representative violations.
 TypeScript 6.0.3 remains within typescript-eslint's supported `<6.1` range.
 
 Pillow 13's `resize` annotation references an undefined optional NumPy alias when

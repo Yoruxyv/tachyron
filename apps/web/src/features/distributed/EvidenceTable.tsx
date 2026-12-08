@@ -9,7 +9,7 @@ export function EvidenceTable({
   readonly children: ReactNode;
 }) {
   return (
-    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to scroll this named overflow region horizontally.
+    // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- Keyboard users need to scroll this named overflow region horizontally.
     <section className="distributed-table" aria-label={label} tabIndex={0}>
       {children}
     </section>
