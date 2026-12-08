@@ -27,7 +27,8 @@ describe('getQuickStartMode', () => {
       await expect(
         getQuickStartMode(new AbortController().signal),
       ).resolves.toBe(expected);
-      const [request, init] = fetchMock.mock.calls[0];
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [request, init] = fetchMock.mock.lastCall ?? [];
       const requestHeaders = new Headers(init?.headers);
       expect(request).toBe('/api/distributed/v1/summary');
       expect(requestHeaders.get('X-Tachyron-Request')).toBe('1');
