@@ -27,7 +27,7 @@ from scripts.deployment_config import (
     write_tls,
 )
 from scripts.deployment_permissions import verify_private_root, verify_renewal_access
-from scripts.preflight_config import Model, bind, check_tls, file_bytes
+from scripts.preflight_config import ExpiredTLSError, Model, bind, check_tls, file_bytes
 from scripts.preflight_project import rows
 
 if TYPE_CHECKING:
@@ -190,12 +190,17 @@ class Paths:
     def previous(self) -> Path:
         return self.work / "previous"
 
+    @property
+    def writing(self) -> Path:
+        return self.work / "writing"
+
     def verify_workspace(self) -> None:
         if present(self.work):
             direct(self.work, directory=True, device=self.device)
             verify_renewal_access([self.work], service=False)
             if any(
-                child.name not in {"stage", "previous"} for child in self.work.iterdir()
+                child.name not in {"stage", "previous", "writing"}
+                for child in self.work.iterdir()
             ):
                 raise blocked()
 
@@ -331,6 +336,7 @@ def finish(paths: Paths, *, previous: Generation | None) -> None:
         raise blocked()
     remove_tree(paths.previous, paths.device)
     remove_tree(paths.stage, paths.device)
+    remove_tree(paths.writing, paths.device)
     if present(paths.work):
         paths.work.rmdir()
     paths.record.unlink()
@@ -406,6 +412,7 @@ def stage(
     intent: Intent,
     payloads: dict[str, bytes] | None,
 ) -> Intent:
+    """Publish a complete byte-verified stage, keeping incomplete writes separate."""
     if payloads is None:
         payloads = tls_payloads(deployment.plan.mode)
         new = generation(payloads)
@@ -418,9 +425,72 @@ def stage(
     if not present(paths.work):
         private_subdirectory(paths.work)
     paths.verify_workspace()
-    write_tls(paths.stage, payloads)
-    grant_service_reads([paths.stage])
+    remove_tree(paths.writing, paths.device)
+    write_tls(paths.writing, payloads)
+    if tree(paths.writing, paths.device, service=False) != intent["new"]:
+        raise blocked()
+    move(paths.writing, paths.stage)
     return intent
+
+
+def grant_stage_reads(path: Path) -> None:
+    """Grant only the already verified managed paths, with no recursive walk."""
+    files = [
+        path,
+        *(path / role for role in ROLES),
+        *(path / name for name in ownership.TLS_INPUTS),
+    ]
+    grant_service_reads(files, recursive=False)
+
+
+def reusable_stage(paths: Paths, mode: str, expected: Generation) -> bool:
+    """Complete ACLs only after checking every staged byte and existing permission."""
+    staged = tree(paths.stage, paths.device)
+    if staged is None:
+        return False
+    if present(paths.writing) or any(
+        expected.get(name) != key for name, key in staged.items()
+    ):
+        raise blocked()
+    if staged != expected:
+        return False
+    grant_stage_reads(paths.stage)
+    try:
+        verify_generation(paths.stage, paths.device, mode, expected)
+    except ExpiredTLSError:
+        return False
+    return True
+
+
+def ready_stage(
+    deployment: OwnedDeployment,
+    paths: Paths,
+    intent: Intent,
+    payloads: dict[str, bytes] | None,
+) -> Intent:
+    mode = deployment.plan.mode
+    if reusable_stage(paths, mode, intent["new"]):
+        return intent
+    intent = stage(deployment, paths, intent, payloads)
+    grant_stage_reads(paths.stage)
+    verify_generation(paths.stage, paths.device, mode, intent["new"])
+    return intent
+
+
+def retire_expired_active(
+    deployment: OwnedDeployment, paths: Paths, intent: Intent
+) -> bool:
+    """Move an expired uncommitted replacement away from the service binds."""
+    if present(paths.stage) or present(paths.writing):
+        raise blocked()
+    try:
+        verify_generation(
+            paths.active, paths.device, deployment.plan.mode, intent["new"]
+        )
+    except ExpiredTLSError:
+        move(paths.active, paths.stage)
+        return True
+    return False
 
 
 def advance(
@@ -431,24 +501,20 @@ def advance(
 ) -> Intent:
     active = tree(paths.active, paths.device)
     previous = tree(paths.previous, paths.device)
-    staged = tree(paths.stage, paths.device)
-    if active == intent["old"] and previous is None:
-        if staged != intent["new"]:
-            intent = stage(deployment, paths, intent, payloads)
-        verify_generation(
-            paths.stage, paths.device, deployment.plan.mode, intent["new"]
-        )
+    if active == intent["new"] and previous == intent["old"]:
+        if not retire_expired_active(deployment, paths, intent):
+            return intent
+        active = None
+    if (active, previous) not in ((intent["old"], None), (None, intent["old"])):
+        raise blocked()
+    intent = ready_stage(deployment, paths, intent, payloads)
+    if active is not None:
         confirm_selection(deployment, paths, intent["before"])
         move(paths.active, paths.previous)
-        active, previous, staged = None, intent["old"], intent["new"]
-    if active is None and previous == intent["old"] and staged == intent["new"]:
         verify_generation(
             paths.stage, paths.device, deployment.plan.mode, intent["new"]
         )
-        move(paths.stage, paths.active)
-        active, staged = intent["new"], None
-    if active != intent["new"] or previous != intent["old"] or staged is not None:
-        raise blocked()
+    move(paths.stage, paths.active)
     return intent
 
 
@@ -526,6 +592,17 @@ def commit_generation(
     return intent
 
 
+def verify_committed(
+    deployment: OwnedDeployment, paths: Paths, intent: Intent, *, rolling_back: bool
+) -> None:
+    """Verify the committed identity without making a service-start eligibility claim."""
+    if rolling_back or present(paths.stage) or present(paths.writing):
+        raise blocked()
+    if tree(paths.active, paths.device, service=True) != intent["new"]:
+        raise blocked()
+    confirm_selection(deployment, paths, intent["after"])
+
+
 def renew(
     deployment: OwnedDeployment,
     receipt: Path,
@@ -572,21 +649,23 @@ def renew(
     if not committed and rolling_back:
         rollback(deployment, paths, intent)
         return
-    if committed and (rolling_back or present(paths.stage)):
-        raise blocked()
     if committed:
-        verify_generation(
-            paths.active, paths.device, deployment.plan.mode, intent["new"]
-        )
-        confirm_selection(deployment, paths, intent["after"])
+        verify_committed(deployment, paths, intent, rolling_back=rolling_back)
     else:
         intent = commit_generation(deployment, paths, receipt, intent, payloads)
     expected_receipt = {"selection": intent["after"], "resources": intent["resources"]}
     if ownership.read_receipt(receipt) != expected_receipt:
         raise blocked()
     finish(paths, previous=intent["old"])
-    report(
-        "PASS",
-        "renewal-complete",
-        "Certificates were renewed. The owned project remains stopped.",
-    )
+    if committed:
+        report(
+            "PASS",
+            "renewal-finalized",
+            "The committed renewal is finalized. The project remains stopped. Resume checks current TLS validity.",
+        )
+    else:
+        report(
+            "PASS",
+            "renewal-complete",
+            "Certificates were renewed. The owned project remains stopped.",
+        )

@@ -240,8 +240,16 @@ the original tree only if its complete TLS generation still validates.
 `recover-certificates --compromised` is an explicit fix-forward choice if
 compromise is discovered during a pending routine renewal. It also allows
 fix-forward after an interrupted rollback whose original certificates have
-since expired. The new receipt is the commit point. Recovery after that point
-finalizes the committed generation and never restores the superseded CA.
+since expired. Recovery completes missing Linux service ACLs only on a staged
+generation that matches the journal and has no unexpected grants. If the
+uncommitted replacement expires, `recover-certificates` issues a fresh generation
+under the same intent and retains the original receipt until the new commit.
+
+The new receipt is the commit point. Recovery after that point verifies the
+exact committed generation and finalizes the journal while leaving the project
+stopped. If those certificates have expired, run `renew-certificates` again
+before `resume`. Resume continues to check certificate validity, and recovery
+never restores a superseded CA after commit.
 
 A hard kill may leave the empty `operation.lock` directory in the private
 ownership directory. Confirm that all launcher and backup processes using

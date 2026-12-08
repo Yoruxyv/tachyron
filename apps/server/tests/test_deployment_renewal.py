@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sys
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -19,7 +21,8 @@ from scripts import deployment_config as config
 from scripts import deployment_ownership as ownership
 from scripts import deployment_permissions as permissions
 from scripts import deployment_renewal as renewal
-from scripts.preflight_config import ConfigError, Model
+from scripts.deployment_config import grant_service_reads
+from scripts.preflight_config import ConfigError, ExpiredTLSError, Model, check_tls
 
 IDS = {role: str(i) * 64 for i, role in enumerate(renewal.ROLES, 1)}
 RESOURCES = "a" * 64
@@ -46,6 +49,9 @@ class Deployment:
 
     def hashes(self) -> renewal.Generation | None:
         return renewal.tree(self.active, self.root.stat().st_dev)
+
+    def staged(self) -> Path:
+        return next(self.root.glob(".tls-renewal-*/stage"))
 
     def renew(self) -> None:
         renewal.renew(self.current(), self.receipt, "renew-certificates")
@@ -225,7 +231,11 @@ def inject_interruption(
             move(source, destination)
             if (
                 destination.name
-                == {"rename-old": "previous", "rename-new": "tls"}[boundary]
+                == {
+                    "rename-stage": "stage",
+                    "rename-old": "previous",
+                    "rename-new": "tls",
+                }[boundary]
             ):
                 raise KeyboardInterrupt
 
@@ -259,6 +269,7 @@ def inject_interruption(
         "journal-moved",
         "staging",
         "staging-acl",
+        "rename-stage",
         "rename-old",
         "rename-new",
         "receipt",
@@ -348,7 +359,7 @@ def test_recovery_refuses_changed_fixed_input_and_unexpected_file(
 ) -> None:
     original = deployment.hashes()
     with monkeypatch.context() as fault:
-        fault.setattr(renewal, "move", Mock(side_effect=KeyboardInterrupt))
+        inject_interruption(fault, deployment, "staging-acl")
         with pytest.raises(KeyboardInterrupt):
             deployment.renew()
     token = deployment.root / "operator.token"
@@ -429,15 +440,16 @@ def test_renewal_rename_sharing_error_is_retried_without_overwrite(
     wait.assert_called_once_with(0.05)
 
 
+class Earlier(datetime):
+    @classmethod
+    @override
+    def now(cls, tz: tzinfo | None = None) -> datetime:
+        return datetime.now(tz or UTC) - timedelta(days=91)
+
+
 def test_expired_original_allows_forward_recovery_only(
     deployment: Deployment, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class Earlier(datetime):
-        @classmethod
-        @override
-        def now(cls, tz: tzinfo | None = None) -> datetime:
-            return datetime.now(tz or UTC) - timedelta(days=91)
-
     unavailable = deployment.root / "initial-fixture-tls"
     deployment.active.rename(unavailable)
     with monkeypatch.context() as clock:
@@ -458,6 +470,143 @@ def test_expired_original_allows_forward_recovery_only(
     deployment.recover()
     assert not deployment.journal.exists()
     assert deployment.current().receipt["selection"] != key
+
+
+@pytest.mark.parametrize(
+    "boundary", ["staging-acl", "rename-old", "rename-new", "receipt"]
+)
+def test_expired_replacement_recovery(
+    deployment: Deployment, monkeypatch: pytest.MonkeyPatch, boundary: str
+) -> None:
+    original = deployment.current().receipt
+    mode = deployment.owned.plan.mode
+    with monkeypatch.context() as clock:
+        clock.setattr(config, "datetime", Earlier)
+        expired = config.tls_payloads(mode)
+    with monkeypatch.context() as fault:
+        fault.setattr(renewal, "tls_payloads", Mock(return_value=expired))
+        # Only setup models a time when these exact bytes were eligible for activation.
+        fault.setattr(renewal, "check_tls", Mock())
+        inject_interruption(fault, deployment, boundary)
+        with pytest.raises(KeyboardInterrupt):
+            deployment.renew()
+    intent = renewal.read_intent(deployment.journal)
+    assert intent is not None
+    assert intent["new"] == renewal.generation(expired)
+    if boundary == "receipt":
+        assert deployment.current().receipt["selection"] == intent["after"]
+        with pytest.raises(preflight.PreflightError, match="Could not verify"):
+            deployment.recover(rollback=True)
+        leaf = deployment.active / "worker2" / "cert.pem"
+        leaf.write_bytes(b"wrong leaf")
+        with pytest.raises(preflight.PreflightError, match="Could not verify"):
+            deployment.recover()
+        leaf.write_bytes(expired["worker2/cert.pem"])
+        deployment.recover()
+        assert deployment.hashes() == intent["new"]
+        assert deployment.current().receipt["selection"] == intent["after"]
+        role = "coordinator" if mode == "batch" else "consumer"
+        with pytest.raises(ExpiredTLSError, match="trusted chains"):
+            check_tls(deployment.current().model["services"], role)
+        deployment.renew()
+    else:
+        assert deployment.current().receipt == original
+        if boundary == "rename-new":
+            # Leave a partial fresh write after the expired active tree was retired.
+            with monkeypatch.context() as fault:
+                inject_interruption(fault, deployment, "staging")
+                with pytest.raises(KeyboardInterrupt):
+                    deployment.recover()
+            assert deployment.current().receipt == original
+            assert not deployment.active.exists()
+        deployment.recover()
+    assert not deployment.journal.exists()
+    assert deployment.hashes() not in (intent["old"], intent["new"])
+    current = deployment.current()
+    assert current.receipt["resources"] == original["resources"]
+    assert current.receipt["selection"] == ownership.selection_key(
+        current.docker, current.plan, current.args, current.model, current.inputs
+    )
+
+
+def test_recovery_rejects_staged_credential_mismatch_before_acl_grant(
+    deployment: Deployment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = deployment.current().receipt
+    with monkeypatch.context() as fault:
+        inject_interruption(fault, deployment, "staging-acl")
+        with pytest.raises(KeyboardInterrupt):
+            deployment.renew()
+    leaf = deployment.staged() / "worker1" / "cert.pem"
+    leaf.write_bytes(b"different staged certificate")
+    grant = Mock()
+    monkeypatch.setattr(renewal, "grant_service_reads", grant)
+    with pytest.raises(preflight.PreflightError, match="Could not verify"):
+        deployment.recover()
+    grant.assert_not_called()
+    assert leaf.read_bytes() == b"different staged certificate"
+    assert deployment.current().receipt == original
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux"
+    or not (shutil.which("getfacl") and shutil.which("setfacl"))
+    or getattr(os, "getuid", lambda: -1)() in {10001, 65534},
+    reason="requires Linux ACL utilities and a distinct fixture owner",
+)
+@pytest.mark.parametrize("interrupted", ["before-acl", "partial-acl", "foreign-acl"])
+def test_native_linux_stage_acl_recovery(
+    deployment: Deployment, monkeypatch: pytest.MonkeyPatch, interrupted: str
+) -> None:
+    grant_service_reads([deployment.active])
+    monkeypatch.setattr(
+        renewal, "verify_renewal_access", permissions.verify_renewal_access
+    )
+    setfacl = shutil.which("setfacl")
+    assert setfacl is not None
+
+    def interrupt(paths: list[Path], *, recursive: bool = True) -> None:
+        stage = deployment.staged()
+        assert not recursive
+        assert set(paths) == {
+            stage,
+            *(stage / role for role in renewal.ROLES),
+            *(stage / name for name in ownership.TLS_INPUTS),
+        }
+        if interrupted != "before-acl":
+            uid = 65534 if interrupted == "foreign-acl" else 10001
+            permissions.permission_command(
+                Path(setfacl),
+                "-m",
+                f"u:{uid}:r--",
+                str(paths[0] / "coordinator" / "key.pem"),
+            )
+        raise KeyboardInterrupt
+
+    original = deployment.current().receipt
+    with monkeypatch.context() as fault:
+        fault.setattr(renewal, "grant_service_reads", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            deployment.renew()
+    stage = deployment.staged()
+    intent = renewal.read_intent(deployment.journal)
+    assert intent is not None
+    with pytest.raises(ConfigError, match="private permissions"):
+        permissions.verify_renewal_access([stage / "worker2" / "key.pem"], service=True)
+    monkeypatch.setattr(renewal, "grant_service_reads", grant_service_reads)
+    if interrupted == "foreign-acl":
+        with pytest.raises(ConfigError, match="private permissions"):
+            deployment.recover()
+        assert deployment.current().receipt == original
+        assert deployment.staged() == stage
+        return
+    deployment.recover()
+    assert (
+        renewal.tree(deployment.active, deployment.root.stat().st_dev, service=True)
+        == intent["new"]
+    )
+    assert deployment.current().receipt["selection"] == intent["after"]
+    assert not deployment.journal.exists()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows native DACL check")

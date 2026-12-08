@@ -84,7 +84,7 @@ def grant_container_reads(root: Path, mode: str, topology: bool) -> None:
     grant_service_reads(files)
 
 
-def grant_service_reads(files: list[Path]) -> None:
+def grant_service_reads(files: list[Path], *, recursive: bool = True) -> None:
     """Give UID 10001 read access to the specified private bind sources."""
     if (
         platform.system() != "Linux"
@@ -96,8 +96,13 @@ def grant_service_reads(files: list[Path]) -> None:
         raise ConfigError(
             "Install setfacl to grant the Compose service UID access on Linux."
         )
+    flags = ["-R"] if recursive else []
     permission_command(
-        Path(setfacl).absolute(), "-R", "-m", f"u:{CONTAINER_UID}:rX", *map(str, files)
+        Path(setfacl).absolute(),
+        *flags,
+        "-m",
+        f"u:{CONTAINER_UID}:rX",
+        *map(str, files),
     )
 
 
