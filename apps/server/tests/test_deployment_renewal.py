@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -16,6 +17,7 @@ from scripts import compose_launch as launch
 from scripts import compose_preflight as preflight
 from scripts import deployment_config as config
 from scripts import deployment_ownership as ownership
+from scripts import deployment_permissions as permissions
 from scripts import deployment_renewal as renewal
 from scripts.preflight_config import ConfigError, Model
 
@@ -178,6 +180,18 @@ def test_renewal_preserves_non_tls_inputs_and_retires_old_ca(
     assert not list(deployment.root.glob(".tls-renewal-*"))
 
 
+def interrupt_record_move(fault: pytest.MonkeyPatch, journal: Path) -> None:
+    replace_path = Path.replace
+
+    def interrupt_publish(path: Path, target: str | Path) -> Path:
+        result = replace_path(path, target)
+        if result == journal:
+            raise KeyboardInterrupt
+        return result
+
+    fault.setattr(Path, "replace", interrupt_publish)
+
+
 def inject_interruption(
     fault: pytest.MonkeyPatch, deployment: Deployment, boundary: str
 ) -> None:
@@ -242,6 +256,7 @@ def inject_interruption(
     [
         "journal-before",
         "journal",
+        "journal-moved",
         "staging",
         "staging-acl",
         "rename-old",
@@ -257,7 +272,10 @@ def test_process_interruption_is_recoverable(
     """Interrupt each publication boundary with the real journal and directory layout."""
     start_hash = deployment.hashes()
     with monkeypatch.context() as fault:
-        inject_interruption(fault, deployment, boundary)
+        if boundary == "journal-moved":
+            interrupt_record_move(fault, deployment.journal)
+        else:
+            inject_interruption(fault, deployment, boundary)
         with pytest.raises(KeyboardInterrupt):
             deployment.renew()
     if boundary == "journal-before":
@@ -404,7 +422,7 @@ def test_renewal_rename_sharing_error_is_retried_without_overwrite(
 
     monkeypatch.setattr(Path, "rename", sometimes_locked)
     wait = Mock()
-    monkeypatch.setattr(renewal, "sleep", wait)
+    monkeypatch.setattr(ownership, "sleep", wait)
     renewal.move(source, destination)
     assert destination.is_dir()
     assert attempts == 2
@@ -440,3 +458,15 @@ def test_expired_original_allows_forward_recovery_only(
     deployment.recover()
     assert not deployment.journal.exists()
     assert deployment.current().receipt["selection"] != key
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows native DACL check")
+def test_renewal_checks_native_windows_acl(tmp_path: Path) -> None:
+    root = tmp_path / "private"
+    root.mkdir()
+    permissions.protect_windows(root)
+    tls = root / "tls"
+    tls.mkdir()
+    key = tls / "disposable-key"
+    key.write_bytes(b"synthetic")
+    permissions.verify_renewal_access([tls, key], service=True)

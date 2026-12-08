@@ -5,11 +5,12 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import sleep
 from typing import Literal, cast
 
 from scripts.compose_preflight import ROOT, Docker, PreflightError, Selection
@@ -91,6 +92,19 @@ def reserve(path: Path, selection: str) -> None:
         ) from None
 
 
+def retry_sharing(operation: Callable[[], object]) -> None:
+    """Retry briefly when Windows temporarily locks a verified local path."""
+    for delay in (0.05, 0.1, 0.2, 0.4, 0.8, 0.0):
+        try:
+            operation()
+        except PermissionError as error:
+            if not delay or getattr(error, "winerror", None) not in {5, 32, 33}:
+                raise
+            sleep(delay)
+        else:
+            return
+
+
 def write_record(
     path: Path, payload: Mapping[str, object], *, exclusive: bool = False
 ) -> None:
@@ -104,10 +118,21 @@ def write_record(
             json.dump(dict(payload), stream)
             stream.flush()
             os.fsync(stream.fileno())
-        if exclusive:
-            path.hardlink_to(temporary)
-        else:
-            temporary.replace(path)
+
+        # Callers serialize publication with the launcher lock. Moving the file
+        # avoids leaving a second link if the writer dies just after publication.
+        def publish() -> None:
+            if exclusive:
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise FileExistsError
+            source.replace(path)
+
+        source = temporary
+        retry_sharing(publish)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

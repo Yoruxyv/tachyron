@@ -11,7 +11,7 @@ import stat
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from time import monotonic, sleep
+from time import monotonic
 from typing import TYPE_CHECKING, Literal, TypedDict, cast
 from uuid import uuid4
 
@@ -315,17 +315,13 @@ def finish(paths: Paths, *, previous: Generation | None) -> None:
 
 def move(source: Path, destination: Path) -> None:
     """Refuse a conflicting rename destination, including a dangling link."""
-    for delay in (0.05, 0.1, 0.2, 0.4, 0.8, 0.0):
+
+    def rename() -> None:
         if present(destination):
             raise blocked()
-        try:
-            source.rename(destination)
-        except PermissionError as error:
-            if not delay or getattr(error, "winerror", None) not in {5, 32, 33}:
-                raise
-            sleep(delay)
-        else:
-            return
+        source.rename(destination)
+
+    ownership.retry_sharing(rename)
 
 
 def rollback(deployment: OwnedDeployment, paths: Paths, intent: Intent) -> None:
