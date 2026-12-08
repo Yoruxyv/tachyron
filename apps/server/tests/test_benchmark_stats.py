@@ -4,16 +4,24 @@
 import math
 from dataclasses import replace
 from typing import Literal, cast
+from unittest.mock import Mock
 
 import pytest
 
 from tachyron.benchmarking.models import (
     BenchmarkConfig,
     BenchmarkError,
+    Context,
     Telemetry,
     make_plan,
 )
-from tachyron.benchmarking.stats import WorkerSummary, describe, summarize, throughput
+from tachyron.benchmarking.stats import (
+    WorkerSummary,
+    describe,
+    summarize,
+    throughput,
+    validate,
+)
 from tests.benchmark_helpers import example_experiment
 
 
@@ -145,6 +153,22 @@ def test_complete_accounting_and_compatible_context_are_required() -> None:
     ):
         with pytest.raises(BenchmarkError):
             summarize(changed)
+
+
+def test_validation_hashes_the_shared_context_once_and_checks_the_final_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reuse a digest within one validation and still reject foreign run evidence."""
+    experiment = example_experiment(repetitions=5)
+    digest = Mock(wraps=Context.digest.fget)
+    monkeypatch.setattr(Context, "digest", property(digest))
+
+    validate(experiment)
+    digest.assert_called_once_with(experiment.context)
+
+    last = replace(experiment.records[-1], context_id="d" * 64)
+    with pytest.raises(BenchmarkError, match="Mixed context"):
+        validate(replace(experiment, records=(*experiment.records[:-1], last)))
 
 
 def test_seeded_interleaving_has_one_warmup_and_exact_repetition_accounting() -> None:

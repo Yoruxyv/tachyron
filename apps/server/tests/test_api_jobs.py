@@ -465,6 +465,11 @@ def test_inconsistent_stored_metrics_fail_closed(
         manager.store._connection.execute(
             "UPDATE jobs SET result=? WHERE id=?", (corrupted, job.id)
         )
-    response = client.get(f"/api/jobs/{job.id}/metrics")
-    assert response.status_code == 503
-    assert response.json() == {"detail": "history_unavailable"}
+    for path in (
+        f"/api/jobs/{job.id}/metrics",
+        f"/api/benchmarks/{job.id}",
+        "/api/benchmarks",
+    ):
+        response = client.get(path)
+        assert response.status_code == 503
+        assert response.json() == {"detail": "history_unavailable"}

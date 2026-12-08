@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 from tachyron.benchmarking.models import (
     COMPARISON_MODE,
     BenchmarkError,
-    Context,
     CustomBenchmarkConfig,
     Experiment,
     ParityBenchmarkConfig,
@@ -141,23 +140,26 @@ def _validate_image_accounting(record: RunRecord, input_count: int) -> None:
         )
 
 
-def _validate_record(record: RunRecord, step: Step, context: Context) -> None:
+def _validate_record(
+    record: RunRecord, step: Step, context_id: str, input_count: int
+) -> None:
     """Check one scheduled attempt's identity, workload result and CPU coverage.
 
     Args:
         record: Benchmark record associated with the planned step.
         step: Planned configuration, repetition, and execution order.
-        context: Frozen comparison context, including workload and provenance.
+        context_id: Canonical digest of the experiment's frozen context.
+        input_count: Number of inputs in the frozen workload.
 
     Raises:
         BenchmarkError: Mixed context, duplicate, missing or reordered run records.
             Observed CPU intervals exceed the run's measured duration.
     """
-    if record.step != step or record.context_id != context.digest:
+    if record.step != step or record.context_id != context_id:
         raise BenchmarkError(
             "Mixed context, duplicate, missing or reordered run records"
         )
-    _validate_image_accounting(record, context.input_count)
+    _validate_image_accounting(record, input_count)
     if record.telemetry.cpu_observed_seconds > 0 and (
         record.elapsed_seconds is None
         or record.telemetry.cpu_observed_seconds > record.elapsed_seconds
@@ -266,8 +268,10 @@ def validate(experiment: Experiment) -> None:
         raise BenchmarkError(
             "An experiment cannot execute more runs after its first failure"
         )
+    context = experiment.context
+    context_id = context.digest
     for record, step in zip(experiment.records, experiment.plan, strict=False):
-        _validate_record(record, step, experiment.context)
+        _validate_record(record, step, context_id, context.input_count)
     _validate_parity(experiment)
     complete = len(experiment.records) == len(experiment.plan) and all(
         record.status == "success" for record in experiment.records
