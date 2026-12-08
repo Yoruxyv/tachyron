@@ -10,6 +10,9 @@ send `X-Tachyron-Request: 1` under the same Host and Origin policy as local
 operations. Every distributed route also requires the configured bearer token.
 The dashboard holds it in memory until the workspace is locked or closed.
 The token authorizes control and reads for this local single-operator preview.
+For Quick Start, a local request to `/summary` with no authorization header
+still returns `401`. Its `X-Tachyron-Deployment-Mode` header gives the configured
+mode (`batch` or `stream`). The response contains no workload observations.
 The standalone API and history keep their existing schemas.
 
 | Method | Route under `/api/distributed/v1` | Purpose                                                                        |
@@ -53,8 +56,8 @@ Multiple starts compete for one configured workload slot.
   window cannot be used as a complete ledger or experiment.
 
 The distributed workspace exposes the configured grayscale pipeline. The
-standalone operation selector, benchmark screens and Quick Start use their own
-state and APIs.
+standalone operation selector and benchmark screens use their own state and APIs.
+[Dashboard Quick Start](dashboard.md#navigate-the-workspace)
 
 ## Enable the workspace
 

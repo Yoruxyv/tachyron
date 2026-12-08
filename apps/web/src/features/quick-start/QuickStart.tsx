@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 
 import { workspaceScrollPane } from '@/components/workspaceScroll';
 
-import { steps } from './steps';
 import type { useQuickStart } from './useQuickStart';
 
 const inset = 12;
@@ -57,10 +56,11 @@ function position(
 /** Trap Tab within the native modal, including at the browser-chrome boundary. */
 function wrapTab(event: KeyboardEvent<HTMLDialogElement>) {
   if (event.key !== 'Tab') return;
-  const buttons =
-    event.currentTarget.querySelectorAll<HTMLButtonElement>('button');
-  const start = buttons[0];
-  const end = buttons[buttons.length - 1];
+  const controls = event.currentTarget.querySelectorAll<HTMLElement>(
+    'a[href], button:not(:disabled)',
+  );
+  const start = controls[0];
+  const end = controls[controls.length - 1];
   const focused = document.activeElement;
   if (
     event.shiftKey &&
@@ -80,7 +80,7 @@ export default function QuickStart({
 }: {
   readonly tour: ReturnType<typeof useQuickStart>;
 }) {
-  const { index, step } = tour;
+  const { index, step, stepCount } = tour;
   const dialog = useRef<HTMLDialogElement>(null);
   const card = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -117,7 +117,7 @@ export default function QuickStart({
     heading.current?.focus({ preventScroll: true });
     const page = document.querySelector('[data-workspace-view]:not([hidden])');
     const target = step?.targets
-      .map((id) =>
+      ?.map((id) =>
         page?.querySelector<HTMLElement>(`[data-tour-target="${id}"]`),
       )
       .find((element) => Boolean(element?.getClientRects().length));
@@ -152,7 +152,7 @@ export default function QuickStart({
     };
   }, [step]);
 
-  const final = index === steps.length - 1;
+  const final = index === stepCount - 1;
   let advance = step ? 'Next' : 'Start Quick Start';
   if (final) advance = 'Finish';
   return (
@@ -175,28 +175,36 @@ export default function QuickStart({
       />
       <section ref={card} className="card quick-start-card">
         <h2 id="quick-start-title" ref={heading} tabIndex={-1}>
-          {step?.title ?? 'Welcome to Tachyron'}
+          {step?.title ?? tour.title}
         </h2>
         <div id="quick-start-body" className="quick-start-body">
           {step ? (
             step.notes.map((note) => <p key={note}>{note}</p>)
           ) : (
-            <p>
-              Take a guided look at configuring workloads, reading benchmark
-              results, and checking worker activity. You can replay Quick Start
-              from the sidebar anytime.
+            <p aria-live="polite">
+              {tour.loading ? 'Checking deployment mode…' : tour.intro}
             </p>
+          )}
+          {tour.guide && (
+            <a
+              className="justify-self-start underline underline-offset-4"
+              href={tour.guide.href}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {tour.guide.label}
+            </a>
           )}
         </div>
         {step && index !== null && (
           <div className="quick-start-progress">
             <span>
-              Step {index + 1} of {steps.length}
+              Step {index + 1} of {stepCount}
             </span>
             <progress
               aria-label="Quick Start progress"
               value={index + 1}
-              max={steps.length}
+              max={stepCount}
             />
           </div>
         )}
@@ -213,6 +221,7 @@ export default function QuickStart({
             <button
               type="button"
               className="primary"
+              disabled={tour.loading}
               onClick={final ? () => tour.close('completed') : tour.next}
             >
               {advance}

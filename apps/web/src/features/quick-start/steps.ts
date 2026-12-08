@@ -1,12 +1,14 @@
 import type { View } from '@/components/useNavigation';
 
-/** Ordered, read-only guides attached to stable workspace targets. */
-export const steps: readonly {
-  view: View;
-  targets: readonly string[];
-  title: string;
-  notes: readonly string[];
-}[] = [
+interface Step {
+  readonly view?: View;
+  readonly targets?: readonly string[];
+  readonly title: string;
+  readonly notes: readonly string[];
+}
+
+/** Standalone steps preview workspace views without changing the saved route. */
+export const standaloneSteps: readonly Step[] = [
   {
     view: 'overview',
     targets: ['overview'],
@@ -99,3 +101,74 @@ export const steps: readonly {
     ],
   },
 ];
+
+const docs = 'https://github.com/Yoruxyv/tachyron/blob/main/docs/';
+export const deploymentGuide = {
+  label: 'Deployment setup guide',
+  href: docs + 'deployment-launcher.md',
+};
+
+const unlock: Step = {
+  title: 'Unlock Distributed',
+  notes: [
+    'Open Distributed and use the local operator token to unlock the workspace. For a managed project, read operator.token from its private configuration directory.',
+  ],
+};
+
+const result: Step = {
+  title: 'Verify a committed result',
+  notes: [
+    'In Distributed → Overview, find a succeeded row under Observed task outcomes and choose Verify and download. The API checks the committed grayscale PNG before returning it.',
+  ],
+};
+
+/** Distributed guidance leaves the current view and operator session in place. */
+export const distributedGuides: Record<
+  'batch' | 'stream',
+  {
+    readonly title: string;
+    readonly intro: string;
+    readonly guide: { readonly label: string; readonly href: string };
+    readonly steps: readonly Step[];
+  }
+> = {
+  batch: {
+    title: 'Quick Start for distributed batch',
+    intro:
+      'Run the dataset configured for this project and verify a grayscale result.',
+    guide: {
+      label: 'Batch operator guide',
+      href: docs + 'distributed-batch.md',
+    },
+    steps: [
+      unlock,
+      {
+        title: 'Start the configured batch',
+        notes: [
+          'The operator selects the input folder during setup. In Distributed → Overview, choose Start or resume batch to admit that dataset.',
+        ],
+      },
+      result,
+    ],
+  },
+  stream: {
+    title: 'Quick Start for distributed stream',
+    intro:
+      'Offer an approved image, start the consumer, and verify its result.',
+    guide: {
+      label: 'Stream operator guide',
+      href: docs + 'distributed-stream.md',
+    },
+    steps: [
+      unlock,
+      {
+        title: 'Offer an approved image',
+        notes: [
+          'In Distributed → Stream, select an approved input and choose Offer event. Record the event UUID and generation. An accepted sequence confirms broker ingress.',
+          'Choose Start consumer to process the event. Use Stream activity to follow delivery and check the logical outcome.',
+        ],
+      },
+      result,
+    ],
+  },
+};

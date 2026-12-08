@@ -48,6 +48,11 @@ screen, open **Navigation** to choose a section or replay **Quick Start**.
 Escape or **Close** returns focus to the menu button. Use **Skip to
 content** to bypass navigation and Ctrl+K or Cmd+K to search History.
 
+**Quick Start** follows the configured deployment. Standalone introduces local
+experiments and results. The distributed tours cover operator access, the configured
+batch dataset or approved stream input, and the first verified download. The tour
+keeps the current route and can be dismissed or replayed at any time.
+
 Existing links such as `#experiments`, `#distributed` and saved comparison
 links retain their meaning. Grouped links such as `#local/experiments`,
 `#cluster/overview` and `#support/api` also open their corresponding views.

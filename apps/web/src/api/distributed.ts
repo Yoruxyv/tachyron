@@ -230,6 +230,24 @@ export async function getDistributed(token: string, signal: AbortSignal) {
   return parseDistributed(await response.json());
 }
 
+/** Identify the guide from the local summary challenge without requesting workload data. */
+export async function getQuickStartMode(signal: AbortSignal) {
+  const response = await send(
+    '/summary',
+    '',
+    AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  );
+  if (response.status === 401) {
+    const mode = response.headers.get('X-Tachyron-Deployment-Mode');
+    if (mode === 'batch' || mode === 'stream') return mode;
+  }
+  if (response.status === 404) {
+    const body: unknown = await response.json();
+    if (object(body).detail === 'distributed_disabled') return 'standalone';
+  }
+  return 'unavailable';
+}
+
 export async function getRecovery(token: string, signal: AbortSignal) {
   const response = await send('/recovery', token, signal);
   if (!response.ok)

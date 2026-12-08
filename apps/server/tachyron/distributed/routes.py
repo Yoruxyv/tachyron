@@ -37,17 +37,16 @@ def load_preview(path: Path) -> "Preview":
     return cast("_PreviewType", runtime.Preview).from_file(path)
 
 
-def _preview(request: Request) -> "Preview":
+def _preview(request: Request, *, onboarding_hint: bool = False) -> "Preview":
     preview = cast("Preview | None", getattr(request.state, "distributed", None))
     if preview is None:
         raise HTTPException(404, "distributed_disabled")
     supplied = request.headers.getlist("authorization")
     if len(supplied) != 1 or not preview.authorized(supplied[0]):
-        raise HTTPException(
-            401,
-            "distributed_operator_required",
-            headers={**_HEADERS, "WWW-Authenticate": "Bearer"},
-        )
+        headers = {**_HEADERS, "WWW-Authenticate": "Bearer"}
+        if onboarding_hint and not supplied:
+            headers["X-Tachyron-Deployment-Mode"] = preview.config.mode
+        raise HTTPException(401, "distributed_operator_required", headers=headers)
     return preview
 
 
@@ -75,8 +74,8 @@ def _add_infrastructure(preview: "Preview", snapshot: dict[str, object]) -> None
 
 @router.get("/summary")
 def summary(request: Request) -> JSONResponse:
-    """Report versioned capabilities and observations without blocking on dependencies."""
-    preview = _preview(request)
+    """Report capabilities and observations to an authenticated operator."""
+    preview = _preview(request, onboarding_hint=True)
     config = preview.config
     snapshot = preview.obs.summary()
     snapshot.update(

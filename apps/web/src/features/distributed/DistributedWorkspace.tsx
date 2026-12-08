@@ -5,6 +5,7 @@ import {
   type DistributedSummary as Snapshot,
 } from '@/api/distributed';
 import Select from '@/components/Select';
+import { deploymentGuide } from '@/features/quick-start/steps';
 import {
   diagnosticHref,
   diagnosticIds,
@@ -285,6 +286,16 @@ function OperatorWorkspace({
             ? 'Enable the distributed observability profile on the local server to open this workspace.'
             : 'The dashboard checks the operator API for an observation.'}
         </p>
+        {snapshot === null && (
+          <a
+            className="diagnostic-action"
+            href={deploymentGuide.href}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {deploymentGuide.label}
+          </a>
+        )}
       </section>
     );
   }

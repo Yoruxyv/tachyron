@@ -9,6 +9,10 @@ test('walks through empty workspace views without writing data or replacing the 
   await page.route('**/api/**', async (route) => {
     if (route.request().method() !== 'GET')
       writes.push(route.request().method());
+    if (route.request().url().endsWith('/api/distributed/v1/summary')) {
+      await route.continue();
+      return;
+    }
     await route.fulfill({ json: [] });
   });
   await page.goto('/#experiments');
@@ -94,4 +98,95 @@ test('remembers Skip and Escape, supports replay, and preserves an experiment dr
   await expect(replay).toBeFocused();
   await page.reload();
   await expect(dialog).toHaveCount(0);
+  await page.goto('/#cluster/overview');
+  await expect(
+    page.getByRole('heading', { name: 'Distributed preview is disabled' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Deployment setup guide' }),
+  ).toBeVisible();
+});
+
+for (const [mode, action, guide] of [
+  ['batch', 'Start the configured batch', 'Batch operator guide'],
+  ['stream', 'Offer an approved image', 'Stream operator guide'],
+] as const) {
+  test(`guides a ${mode} operator without changing the workspace or submitting work`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const writes: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() !== 'GET') writes.push(request.method());
+    });
+    await page.route('**/api/distributed/v1/summary', (route) =>
+      route.fulfill({
+        status: 401,
+        headers: { 'X-Tachyron-Deployment-Mode': mode },
+        json: { detail: 'distributed_operator_required' },
+      }),
+    );
+    await page.goto('/#cluster/workers');
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading')).toHaveText(
+      `Quick Start for distributed ${mode}`,
+    );
+    await expect(dialog.getByRole('link', { name: guide })).toHaveAttribute(
+      'href',
+      new RegExp(`distributed-${mode}\\.md$`, 'u'),
+    );
+    await dialog.getByRole('button', { name: 'Start Quick Start' }).click();
+    await expect(
+      dialog.getByRole('heading', { name: 'Unlock Distributed' }),
+    ).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.getByRole('button', { name: 'Next' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('link', { name: guide })).toBeFocused();
+    await dialog.getByRole('button', { name: 'Next' }).click();
+    await expect(dialog.getByRole('heading')).toHaveText(action);
+    await dialog.getByRole('button', { name: 'Next' }).click();
+    await expect(dialog.getByRole('heading')).toHaveText(
+      'Verify a committed result',
+    );
+    await dialog.getByRole('button', { name: 'Finish' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByLabel('Operator token')).toBeVisible();
+    await expect(page).toHaveURL(/#cluster\/workers$/u);
+    await page.reload();
+    await expect(dialog).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Navigation' }).click();
+    const menu = page.getByRole('dialog', { name: 'Navigation' });
+    await menu
+      .getByRole('button', { name: 'Quick Start', exact: true })
+      .click();
+    await expect(dialog.getByRole('heading')).toHaveText(
+      `Quick Start for distributed ${mode}`,
+    );
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await page.reload();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+}
+
+test('offers setup help if the local deployment mode cannot be confirmed', async ({
+  page,
+}) => {
+  await page.route('**/api/distributed/v1/summary', (route) =>
+    route.fulfill({ status: 503, json: { detail: 'unavailable' } }),
+  );
+  await page.goto('/#cluster/workers');
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByText(/deployment mode is unavailable/u),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole('link', { name: 'Deployment setup guide' }),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'Start Quick Start' }).click();
+  await expect(dialog.getByRole('heading')).toHaveText('Read the overview');
+  await expect(page.locator('#workspace-heading')).toHaveText('Workers & RPC');
 });

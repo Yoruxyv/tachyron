@@ -27,7 +27,7 @@ export default function App() {
     confirmedActive,
   } = workspace;
   const tour = useQuickStart();
-  const tourView = tour.step?.view;
+  const tourView = tour.previewView;
   const activeView = tourView ?? view;
 
   return (

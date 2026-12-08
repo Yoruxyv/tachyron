@@ -34,9 +34,52 @@ def test_disabled_routes_leave_standalone_healthy(tmp_path: Path) -> None:
         api.create_app(Settings(data_dir=tmp_path)), base_url="http://localhost"
     ) as client:
         assert client.get("/health").json() == {"status": "ok"}
-        assert client.get(_PREFIX + "/summary", headers=_HEADERS).status_code == 404
+        response = client.get(_PREFIX + "/summary", headers=_HEADERS)
+        assert response.status_code == 404
+        assert "X-Tachyron-Deployment-Mode" not in response.headers
         assert client.get(_PREFIX + "/diagnostics", headers=_HEADERS).status_code == 404
         assert client.post(_PREFIX + "/publish", headers=_HEADERS).status_code == 404
+
+
+@pytest.mark.parametrize("mode", ["batch", "stream"])
+def test_quick_start_hint_preserves_operator_and_origin_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    preview = SimpleNamespace(
+        config=SimpleNamespace(mode=mode),
+        close=lambda: None,
+        authorized=lambda _authorization: False,
+    )
+
+    def load(_path: Path) -> SimpleNamespace:
+        return preview
+
+    monkeypatch.setattr(api, "load_preview", load)
+    settings = Settings(data_dir=tmp_path, distributed_config=tmp_path / "config")
+    hint = "X-Tachyron-Deployment-Mode"
+    with TestClient(api.create_app(settings), base_url="http://localhost") as client:
+        summary_url = _PREFIX + "/summary"
+        challenge = client.get(summary_url, headers=_HEADERS)
+        assert challenge.status_code == 401
+        assert challenge.headers[hint] == mode
+        assert challenge.headers["cache-control"] == "no-store"
+        assert challenge.json() == {"detail": "distributed_operator_required"}
+
+        cross_site = client.get(
+            summary_url, headers={**_HEADERS, "Origin": "https://example.org"}
+        )
+        assert cross_site.status_code == 403
+        assert hint not in cross_site.headers
+
+        wrong_token = client.get(
+            summary_url, headers={**_HEADERS, "Authorization": "Bearer invalid"}
+        )
+        assert wrong_token.status_code == 401
+        assert hint not in wrong_token.headers
+
+        control = client.post(_PREFIX + "/start", headers=_HEADERS)
+        assert control.status_code == 401
+        assert hint not in control.headers
 
 
 def test_observations_keep_broker_and_terminal_authority_separate() -> None:
@@ -210,7 +253,11 @@ def test_http_checks_identity_integrity_and_local_origin(
             obs=obs,
             topology_project=None,
             config=SimpleNamespace(
-                batch_id=UUID(int=1), cassandra=["db1"], broker=None, prometheus=False
+                mode="batch",
+                batch_id=UUID(int=1),
+                cassandra=["db1"],
+                broker=None,
+                prometheus=False,
             ),
             close=lambda: None,
             authorized=authorized,
