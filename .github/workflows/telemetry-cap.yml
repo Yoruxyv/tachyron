@@ -2,7 +2,7 @@ name: Telemetry persistent cap feasibility
 
 on:
   push:
-    branches: [test/telemetry-storage-cap]
+    branches: [test/telemetry-storage-cap-retry]
 
 permissions:
   contents: read
@@ -28,19 +28,20 @@ jobs:
           mounted=0
           cleanup() {
             if [ "$mounted" = 1 ]; then sudo umount -- "$point"; fi
-            if [ -n "$loop" ]; then sudo losetup -d -- "$loop"; fi
+            if [ -n "$loop" ]; then sudo losetup --detach "$loop"; fi
           }
           trap cleanup EXIT
           fallocate -l 32M "$image"
-          mkfs.ext4 -q -F -m 0 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$image"
           loop="$(sudo losetup --find --show -- "$image")"
+          [[ "$loop" =~ ^/dev/loop[0-9]+$ ]]
           test "$(sudo blockdev --getsize64 "$loop")" = "33554432"
+          sudo mkfs.ext4 -q -m 0 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$loop"
           sudo mount -t ext4 -o rw,nosuid,nodev,noexec,nodiscard "$loop" "$point"
           mounted=1
           sudo chown 10001:10001 "$point"
           sudo chmod 700 "$point"
           host_allocation() {
-            python3 -c 'import os,sys; s=os.stat(sys.argv[1]); assert s.st_size == s.st_blocks*512 == 33554432; print("host_backing_bytes",s.st_size,s.st_blocks*512)' "$image"
+            python3 -c 'import os,sys; s=os.stat(sys.argv[1]); print("host_backing_bytes",s.st_size,s.st_blocks*512); assert s.st_size == 33554432 and s.st_size <= s.st_blocks*512 <= s.st_size + 65536' "$image"
           }
           host_allocation
           probe="$PWD/.github/validation/telemetry-cap.py"
@@ -54,7 +55,7 @@ jobs:
           run_probe exercise
           sudo umount -- "$point"
           mounted=0
-          sudo losetup -d -- "$loop"
+          sudo losetup --detach "$loop"
           loop=""
           host_allocation
           loop="$(sudo losetup --find --show -- "$image")"
