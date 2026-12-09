@@ -1,0 +1,114 @@
+name: Portable standalone restore validation
+
+on:
+  push:
+    branches: [test/portable-restore-116-78a61ae]
+
+permissions:
+  contents: read
+
+env:
+  PRODUCT_SHA: 78a61ae9a62d3122c3f2e11c6098db452eee0a0e
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  source:
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    outputs:
+      trusted: ${{ steps.capture.outputs.trusted }}
+      fixture: ${{ steps.capture.outputs.fixture }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: validation
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 78a61ae9a62d3122c3f2e11c6098db452eee0a0e
+          path: product-source
+          persist-credentials: false
+      - name: Capture synthetic stock deployment
+        id: capture
+        working-directory: product-source
+        env:
+          EVIDENCE: ${{ runner.temp }}/portable-evidence
+          PORTABLE_PHASE: source
+        run: PYTHONPATH="$PWD" timeout --signal=INT --kill-after=90s 19m python3 ../validation/.github/validation/portable_restore.py
+      - name: Transfer synthetic archive and stock images
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: portable-restore-synthetic-transfer
+          path: |
+            ${{ runner.temp }}/portable-transfer/archive/manifest.json
+            ${{ runner.temp }}/portable-transfer/archive/state.bin
+            ${{ runner.temp }}/portable-transfer/fixture.json
+            ${{ runner.temp }}/portable-transfer/images.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Seal source evidence
+        if: always()
+        working-directory: validation
+        run: |
+          evidence="$RUNNER_TEMP/portable-evidence"
+          mkdir -p "$evidence"
+          cp .github/validation/portable_restore.py .github/validation/stock-compose-sha256.json .github/workflows/portable-restore-validation.yml "$evidence/"
+          git rev-parse HEAD > "$evidence/workflow-revision.txt"
+          cd "$evidence"
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+      - name: Retain sanitized source evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: portable-restore-source-evidence
+          path: ${{ runner.temp }}/portable-evidence
+          retention-days: 14
+          if-no-files-found: error
+  destination:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: validation
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 78a61ae9a62d3122c3f2e11c6098db452eee0a0e
+          path: product-destination
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: portable-restore-synthetic-transfer
+          path: ${{ runner.temp }}/portable-transfer
+      - name: Restore on distinct stock engine
+        working-directory: product-destination
+        env:
+          EVIDENCE: ${{ runner.temp }}/portable-evidence
+          PORTABLE_PHASE: destination
+          TRUSTED_MANIFEST: ${{ needs.source.outputs.trusted }}
+          TRUSTED_FIXTURE: ${{ needs.source.outputs.fixture }}
+        run: PYTHONPATH="$PWD" timeout --signal=INT --kill-after=90s 15m python3 ../validation/.github/validation/portable_restore.py
+      - name: Seal destination evidence
+        if: always()
+        working-directory: validation
+        run: |
+          evidence="$RUNNER_TEMP/portable-evidence"
+          mkdir -p "$evidence"
+          cp .github/validation/portable_restore.py .github/validation/stock-compose-sha256.json .github/workflows/portable-restore-validation.yml "$evidence/"
+          git rev-parse HEAD > "$evidence/workflow-revision.txt"
+          cd "$evidence"
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+      - name: Retain sanitized destination evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: portable-restore-destination-evidence
+          path: ${{ runner.temp }}/portable-evidence
+          retention-days: 14
+          if-no-files-found: error
