@@ -1,0 +1,108 @@
+name: One-time stock Linux acceptance
+
+on:
+  push:
+    branches: [test/stock-linux-fourth-bced7d456d45]
+
+permissions:
+  contents: read
+
+jobs:
+  stock-linux:
+    name: Stock Linux / ${{ matrix.lane }}
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - lane: batch-fourth
+            bridges: 4
+          - lane: batch-fourth-topology
+            bridges: 4
+    env:
+      PRODUCT_SHA: bced7d456d454b6ff46f4fee2d4398fdcc0d531c
+      LANE: ${{ matrix.lane }}
+      STOCK_BRIDGES: ${{ matrix.bridges }}
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Initialize private fixture and evidence directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/stock-fixture/evidence"
+          printf 'EVIDENCE=%s\n' "$RUNNER_TEMP/stock-fixture/evidence" >> "$GITHUB_ENV"
+      - name: Check out the validation harness
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: validation
+          persist-credentials: false
+      - name: Check out the exact merged product revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: bced7d456d454b6ff46f4fee2d4398fdcc0d531c
+          path: product
+          persist-credentials: false
+      - name: Install ACL tools when needed
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v setfacl >/dev/null || ! command -v getfacl >/dev/null; then
+            sudo -n apt-get -qq update
+            sudo -n apt-get -qq install --no-install-recommends acl
+          fi
+      - name: Qualify the stock runner before any product resources are created
+        working-directory: product
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/validation/.github/validation/stock-linux/runner.py"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.11.32'
+          python-version: '3.11'
+          enable-cache: false
+      - name: Sync the locked fixture dependencies
+        working-directory: product
+        run: uv sync --locked --project apps/server --extra dev
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        if: startsWith(matrix.lane, 'guide-')
+        with:
+          node-version-file: product/.node-version
+      - name: Install the guide's pinned Playwright and Chromium
+        if: startsWith(matrix.lane, 'guide-')
+        working-directory: product/apps/web
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global npm@11.6.4
+          npm ci
+          npx --no-install playwright install --with-deps chromium
+      - name: Run the stock lane
+        working-directory: product
+        shell: bash
+        timeout-minutes: 24
+        run: |
+          set -euo pipefail
+          umask 077
+          PYTHONPATH="$PWD" timeout --signal=INT --kill-after=90s 22m \
+            apps/server/.venv/bin/python "$GITHUB_WORKSPACE/validation/.github/validation/stock-linux/stock-lane.py"
+      - name: Allowlist and hash evidence even on failure
+        id: seal
+        if: always() && env.EVIDENCE != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/validation/.github/validation/stock-linux/seal.py"
+      - name: Retain sanitized evidence
+        if: always() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stock-linux-${{ matrix.lane }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/stock-fixture/sealed
+          retention-days: 14
+          if-no-files-found: error
