@@ -42,6 +42,7 @@ class Manifest:
     sha256: str
     bytes: int
     entries: int
+    portable_compatibility: str | None = None
 
 
 def archive_path(value: Path) -> Path:
@@ -141,9 +142,9 @@ def read_manifest(path: Path, trusted_digest: str | None) -> Manifest:
     mode = fields.pop("mode", None)
     if (
         type(version) is not int
-        or version != 1
+        or version not in {1, 2}
         or mode != "standalone"
-        or len(fields) != 9
+        or len(fields) != (9 if version == 1 else 10)
     ):
         raise ValueError
 
@@ -166,6 +167,7 @@ def read_manifest(path: Path, trusted_digest: str | None) -> Manifest:
         match("sha256", HEX64),
         size,
         entries,
+        match("portable_compatibility", HEX64) if version == 2 else None,
     )
 
 
@@ -204,8 +206,13 @@ def private_output(path: Path) -> BinaryIO:
 
 def publish(path: Path, manifest: Manifest) -> str:
     """Keep a completion marker absent until the verified archive is durable."""
+    fields = asdict(manifest)
+    version = 2
+    if manifest.portable_compatibility is None:
+        del fields["portable_compatibility"]
+        version = 1
     data = json.dumps(
-        {"version": 1, "mode": "standalone", **asdict(manifest)}, sort_keys=True
+        {"version": version, "mode": "standalone", **fields}, sort_keys=True
     ).encode()
     with private_output(path / PENDING) as stream:
         stream.write(data)

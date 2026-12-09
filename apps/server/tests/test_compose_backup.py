@@ -74,6 +74,24 @@ def test_verify_is_offline(
     docker.assert_not_called()
 
 
+def test_portable_manifest_keeps_legacy_fingerprint_and_requires_trusted_digest(
+    archive_fixture: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = archive_fixture / archive.MANIFEST
+    legacy = archive.read_manifest(path, None)
+    assert legacy.portable_compatibility is None
+    original = sha256(path.read_bytes()).hexdigest()
+    updated = replace(legacy, portable_compatibility="f" * 64)
+    trusted = archive.publish(archive_fixture, updated)
+    assert json.loads(path.read_bytes())["version"] == 2
+    with archive.checked_archive(archive_fixture, trusted) as (manifest, _):
+        assert manifest == updated
+    docker = Mock()
+    monkeypatch.setattr(backup, "docker_client", docker)
+    assert backup.main([*restore_args(archive_fixture, original), "--portable"]) == 1
+    docker.assert_not_called()
+
+
 def restore_args(path: Path, digest: str | None = None) -> list[str]:
     digest = digest or sha256((path / archive.MANIFEST).read_bytes()).hexdigest()
     return [
@@ -327,6 +345,164 @@ def test_incompatible_and_existing_destinations_refused_before_tags(
     docker.call.assert_not_called()
 
 
+def test_portable_fingerprint_normalizes_only_project(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = Mock(return_value=("28.5.1", "2.40.3"))
+    monkeypatch.setattr(backup, "portable_runtime", runtime)
+
+    def selected(name: str) -> backup.Project:
+        return backup.Project(
+            Mock(spec=Docker),
+            Selection("standalone", name, False, False, False, None),
+            ([], {}),
+            {
+                "name": name,
+                "services": {
+                    "backend": {"build": {"context": "./apps/server"}},
+                    "dashboard": {"build": {"context": "./apps/web"}},
+                },
+                "volumes": {"state": {"name": f"{name}_state"}},
+                "networks": {"api": {"name": f"{name}_api", "internal": True}},
+            },
+            [],
+            {},
+            (b"original-compose",),
+        )
+
+    source = selected("source")
+    fingerprint = source.portable_compatibility()
+    destination = selected("fresh")
+    assert destination.portable_compatibility() == fingerprint
+    assert (
+        replace(destination, inputs=(b"other-compose",)).portable_compatibility()
+        != fingerprint
+    )
+    destination.model["networks"]["api"]["internal"] = False
+    assert destination.portable_compatibility() != fingerprint
+    destination.model["networks"]["api"]["internal"] = True
+    runtime.return_value = ("28.5.2", "2.40.3")
+    assert destination.portable_compatibility() != fingerprint
+    runtime.return_value = ("28.5.1", "2.40.3")
+    destination.model["services"]["backend"]["build"]["context"] = "/foreign"
+    assert destination.portable_compatibility() != fingerprint
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "kernel", "security", "arch", "engine", "portable"),
+    [
+        (
+            "unix:///var/run/docker.sock",
+            "native",
+            ["name=seccomp"],
+            "x86_64",
+            "28.5.1",
+            True,
+        ),
+        (
+            "unix:///var/run/docker.sock",
+            "desktop",
+            ["name=seccomp"],
+            "x86_64",
+            "28.5.1",
+            False,
+        ),
+        (
+            "unix:///var/run/docker.sock",
+            "native",
+            ["name=userns"],
+            "x86_64",
+            "28.5.1",
+            False,
+        ),
+        (
+            "unix:///var/run/docker.sock",
+            "native",
+            ["name=rootless"],
+            "x86_64",
+            "28.5.1",
+            False,
+        ),
+        (
+            "unix:///var/run/docker.sock",
+            "native",
+            ["name=seccomp"],
+            "aarch64",
+            "28.5.1",
+            False,
+        ),
+        (
+            "unix:///var/run/docker.sock",
+            "native",
+            ["name=seccomp"],
+            "x86_64",
+            "27.5.1",
+            False,
+        ),
+        ("ssh://daemon", "native", ["name=seccomp"], "x86_64", "28.5.1", False),
+    ],
+)
+def test_portable_runtime_qualifies_daemon(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    kernel: str,
+    security: list[str],
+    arch: str,
+    engine: str,
+    portable: bool,
+) -> None:
+    monkeypatch.setattr(backup.platform, "system", Mock(return_value="Linux"))
+    monkeypatch.setattr(backup.platform, "machine", Mock(return_value="x86_64"))
+    monkeypatch.setattr(backup.platform, "release", Mock(return_value="native"))
+    docker = Mock(spec=Docker, context="default")
+    docker.call.side_effect = [
+        endpoint,
+        json.dumps(["linux", arch, kernel, engine, security]),
+        "2.40.3",
+    ]
+    if portable:
+        assert backup.portable_runtime(docker) == (engine, "2.40.3")
+    else:
+        with pytest.raises(PreflightError, match="backup-portable-runtime"):
+            backup.portable_runtime(docker)
+
+
+def test_portable_destination_requires_opt_in_and_original_native_images(
+    archive_fixture: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker = Mock(spec=Docker)
+    selected = Mock(spec=backup.Project, docker=docker, volume="fresh_state", model={})
+    selected.plan = Selection("standalone", "fresh", False, False, False, None)
+    selected.compatibility.return_value = "0" * 64
+    selected.portable_compatibility.return_value = "f" * 64
+    monkeypatch.setattr(backup, "revision", Mock(return_value="a" * 40))
+    inventoried = Mock(return_value=("clear", False))
+    monkeypatch.setattr(backup, "inventory", inventoried)
+    monkeypatch.setattr(backup.ownership, "read_receipt", Mock(return_value=None))
+    legacy = archive.read_manifest(archive_fixture / archive.MANIFEST, None)
+    portable = replace(legacy, portable_compatibility="f" * 64)
+    with pytest.raises(PreflightError, match="backup-compatibility"):
+        backup.check_destination(selected, legacy, portable=True)
+    with pytest.raises(PreflightError, match="backup-compatibility"):
+        backup.check_destination(selected, portable)
+    inventoried.assert_not_called()
+    docker.call.side_effect = [portable.backend, "linux/arm64"]
+    with pytest.raises(PreflightError, match="backup-images"):
+        backup.check_destination(selected, portable, portable=True)
+    docker.call.side_effect = [
+        portable.backend,
+        "linux/amd64",
+        "",
+        portable.dashboard,
+        "linux/amd64",
+        "",
+    ]
+    assert backup.check_destination(selected, portable, portable=True) == {
+        "backend": portable.backend,
+        "dashboard": portable.dashboard,
+    }
+
+
 def test_backup_refuses_missing_owned_resources_before_archive(
     archive_fixture: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -353,11 +529,13 @@ def test_backup_refuses_missing_owned_resources_before_archive(
 
 
 @pytest.mark.parametrize("interruption", ["image-tag", "create", "transfer", "commit"])
+@pytest.mark.parametrize("portable", [False, True])
 def test_interrupted_restore_leaves_pending_receipt(
     archive_fixture: Path,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     interruption: str,
+    portable: bool,
 ) -> None:
     receipt = tmp_path / "fresh.json"
     destination = Mock(spec=backup.Project)
@@ -394,7 +572,10 @@ def test_interrupted_restore_leaves_pending_receipt(
     )
     commit = Mock(side_effect=KeyboardInterrupt if interruption == "commit" else None)
     monkeypatch.setattr(backup.ownership, "complete", commit)
-    assert backup.main(restore_args(archive_fixture)) == 130
+    args = restore_args(archive_fixture)
+    if portable:
+        args.append("--portable")
+    assert backup.main(args) == 130
     assert backup.ownership.read_receipt(receipt) == {
         "selection": "selection",
         "resources": None,
