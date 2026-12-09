@@ -200,6 +200,7 @@ class Observations:
         self.rows: dict[tuple[str, int], TaskObservation] = {}
         self.results: dict[tuple[str, int], Result] = {}
         self.workers: tuple[WorkerObservation, ...] = ()
+        self.workers_sampled: tuple[float, float] | None = None
         self.samples: deque[Sample] = deque(maxlen=WINDOW)
         self.transitions: deque[Transition] = deque(maxlen=256)
         self.stale_uploads: deque[StaleUpload] = deque(maxlen=48)
@@ -254,11 +255,15 @@ class Observations:
                 and row.digest is not None
                 and row.size_bytes is not None
             }
-            workers = tuple(self._worker(identity, batch) for identity in self.enrolled)
+            captured = (monotonic(), time())
+            workers = tuple(
+                self._worker(identity, batch, captured[0]) for identity in self.enrolled
+            )
         with self.lock:
             self.rows.update({(row.workload, row.ordinal): row for row in rows})
             self.results.update(files)
             self.workers = workers
+            self.workers_sampled = captured
             self.sampled = monotonic()
             self.sampled_at = time()
             self.read_unconfirmed = False
@@ -433,7 +438,7 @@ class Observations:
         return [*self.intervals, *self._claim_intervals(), *awaiting_terminal]
 
     @staticmethod
-    def _worker(identity: str, batch: DurableBatch) -> WorkerObservation:
+    def _worker(identity: str, batch: DurableBatch, now: float) -> WorkerObservation:
         session = batch.sessions.get(identity)
         if session is None:
             return WorkerObservation(
@@ -452,7 +457,6 @@ class Observations:
                 None,
                 None,
             )
-        now = monotonic()
         age = now - session.last_contact
         metrics = session.metrics
         return WorkerObservation(
@@ -545,12 +549,16 @@ class Observations:
             now = monotonic()
             elapsed = now - self.started
             utc = time()
-            snapshot_age = None if self.sampled is None else now - self.sampled
-            ledger = self._ledger_status(snapshot_age)
+            ledger = self._ledger_status(
+                None if self.sampled is None else now - self.sampled
+            )
             broker = self._broker_status(now)
             sample = self.samples[-1] if self.samples else None
-            workers = self.workers
-            worker_at = self.sampled_at
+            workers = self.workers[:8]
+            captured = self.workers_sampled
+            snapshot_age = None if captured is None else now - captured[0]
+            worker_status = self._ledger_status(snapshot_age)
+            worker_at = None if captured is None else captured[1]
             broker_at = self.broker_sampled_at
             pending = (
                 self.broker.get("pending")
@@ -561,11 +569,8 @@ class Observations:
             state = self.state
         finally:
             self.lock.release()
-        worker_status = (
-            ledger
-            if any(worker.incarnation is not None for worker in workers[:8])
-            else "unavailable"
-        )
+        if not any(worker.incarnation is not None for worker in workers):
+            worker_status = "unavailable"
         return {
             "type": "sample",
             "clock_scope": self.boot,
@@ -590,7 +595,7 @@ class Observations:
                 "source_utc": worker_at if worker_status != "unavailable" else None,
                 "sessions": [
                     _retained_worker(worker, snapshot_age, worker_status)
-                    for worker in workers[:8]
+                    for worker in workers
                 ],
             },
             "broker": {"status": broker, "source_utc": broker_at, "pending": pending}

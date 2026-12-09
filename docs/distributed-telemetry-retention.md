@@ -41,8 +41,8 @@ sources keep their capture times and coverage. A stale or missing value stays
 unavailable. Broker pending is a gauge, and observed task counts describe the
 current observation scope. Worker session status describes freshness at the
 historical sample time. A stale or unconfirmed session has no busy value, and
-its source timestamp identifies the last worker capture. A sample does not
-establish throughput or a continuous event log.
+its source timestamp records the worker capture before publication. A sample
+does not establish throughput or a continuous event log.
 
 SQLite commits observations, sequence numbers, and eviction metadata in one
 transaction. The store retains at most 14 days of observations, subject to

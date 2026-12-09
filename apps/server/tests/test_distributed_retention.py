@@ -386,8 +386,9 @@ def test_retained_worker_status_uses_capture_time(
 ) -> None:
     monkeypatch.setattr(observations, "monotonic", lambda: 100 + snapshot_age)
     obs = Observations("stream", ())
-    obs.sampled = 100.0
-    obs.sampled_at = 500.0
+    obs.sampled = 100.0 + snapshot_age
+    obs.sampled_at = 500.0 + snapshot_age
+    obs.workers_sampled = (100.0, 500.0)
     obs.read_unconfirmed = unconfirmed
     obs.workers = (
         WorkerObservation(
@@ -413,6 +414,14 @@ def test_retained_worker_status_uses_capture_time(
     source_status = (
         expected if unconfirmed or snapshot_age >= STALE_SECONDS else "observed"
     )
+    if not unconfirmed:
+        assert sample["ledger"] == {
+            "status": "observed",
+            "coverage": "partial",
+            "counter_sample_utc": None,
+            "observed_successes": None,
+            "observed_terminal": None,
+        }
     assert sample["workers"] == {
         "status": source_status,
         "source_utc": 500.0,
