@@ -14,6 +14,8 @@ For Quick Start, a local request to `/summary` with no authorization header
 still returns `401`. Its `X-Tachyron-Deployment-Mode` header gives the configured
 mode (`batch` or `stream`). The response contains no workload observations.
 The standalone API and history keep their existing schemas.
+For persisted historical samples, see
+[bounded telemetry retention](distributed-telemetry-retention.md).
 
 | Method | Route under `/api/distributed/v1` | Purpose                                                                        |
 | ------ | --------------------------------- | ------------------------------------------------------------------------------ |

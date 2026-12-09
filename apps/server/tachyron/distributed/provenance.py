@@ -21,6 +21,16 @@ def _read_id(marker: Path) -> str:
     return value.hex
 
 
+def read_deployment_identity(
+    state: Path, profile: Literal["batch", "stream"]
+) -> str | None:
+    """Read a verified live identity without creating a marker."""
+    try:
+        return _read_id(state / f".evidence-{profile}-v1")
+    except (OSError, ValueError):
+        return None
+
+
 def deployment_identity(state: Path, profile: Literal["batch", "stream"]) -> str | None:
     """Retain one deployment ID across restarts of the private state volume."""
     name = f".evidence-{profile}-v1"

@@ -95,6 +95,27 @@ class WorkerObservation:
     measurements: dict[str, int] | None = None
 
 
+def _retained_worker(
+    worker: WorkerObservation, snapshot_age: float | None, source_status: str
+) -> dict[str, object]:
+    status = worker.status
+    contact_age = worker.last_contact_age_seconds
+    if worker.incarnation is not None:
+        if source_status != "observed":
+            status = source_status
+        elif (
+            contact_age is not None
+            and snapshot_age is not None
+            and contact_age + snapshot_age >= STALE_SECONDS
+        ):
+            status = "stale"
+    return {
+        "identity": worker.identity,
+        "status": status,
+        "busy": worker.busy if status == "observed" else None,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class Sample:
     """One raw counter sample within a single observer clock scope."""
@@ -165,7 +186,7 @@ class Observations:
     def __init__(
         self, mode: Mode, workers: tuple[str, ...], deployment_id: str | None = None
     ) -> None:
-        self.mode = mode
+        self.mode: Mode = mode
         self.deployment_id = deployment_id
         self.enrolled = workers
         self.state: RunState = "idle"
@@ -179,6 +200,7 @@ class Observations:
         self.rows: dict[tuple[str, int], TaskObservation] = {}
         self.results: dict[tuple[str, int], Result] = {}
         self.workers: tuple[WorkerObservation, ...] = ()
+        self.workers_sampled: tuple[float, float] | None = None
         self.samples: deque[Sample] = deque(maxlen=WINDOW)
         self.transitions: deque[Transition] = deque(maxlen=256)
         self.stale_uploads: deque[StaleUpload] = deque(maxlen=48)
@@ -233,11 +255,15 @@ class Observations:
                 and row.digest is not None
                 and row.size_bytes is not None
             }
-            workers = tuple(self._worker(identity, batch) for identity in self.enrolled)
+            captured = (monotonic(), time())
+            workers = tuple(
+                self._worker(identity, batch, captured[0]) for identity in self.enrolled
+            )
         with self.lock:
             self.rows.update({(row.workload, row.ordinal): row for row in rows})
             self.results.update(files)
             self.workers = workers
+            self.workers_sampled = captured
             self.sampled = monotonic()
             self.sampled_at = time()
             self.read_unconfirmed = False
@@ -412,7 +438,7 @@ class Observations:
         return [*self.intervals, *self._claim_intervals(), *awaiting_terminal]
 
     @staticmethod
-    def _worker(identity: str, batch: DurableBatch) -> WorkerObservation:
+    def _worker(identity: str, batch: DurableBatch, now: float) -> WorkerObservation:
         session = batch.sessions.get(identity)
         if session is None:
             return WorkerObservation(
@@ -431,7 +457,6 @@ class Observations:
                 None,
                 None,
             )
-        now = monotonic()
         age = now - session.last_contact
         metrics = session.metrics
         return WorkerObservation(
@@ -515,6 +540,79 @@ class Observations:
                 None if self.broker is None else self.broker["pending"],
             )
         )
+
+    def retention_sample(self) -> dict[str, object] | None:
+        """Copy bounded values for history, yielding to any live observation."""
+        if not self.lock.acquire(blocking=False):
+            return None
+        try:
+            now = monotonic()
+            elapsed = now - self.started
+            utc = time()
+            ledger = self._ledger_status(
+                None if self.sampled is None else now - self.sampled
+            )
+            broker = self._broker_status(now)
+            sample = self.samples[-1] if self.samples else None
+            workers = self.workers[:8]
+            captured = self.workers_sampled
+            snapshot_age = None if captured is None else now - captured[0]
+            worker_status = self._ledger_status(snapshot_age)
+            worker_at = None if captured is None else captured[1]
+            broker_at = self.broker_sampled_at
+            pending = (
+                self.broker.get("pending")
+                if broker == "observed" and self.broker
+                else None
+            )
+            audit = self.backlog_audit
+            state = self.state
+        finally:
+            self.lock.release()
+        if not any(worker.incarnation is not None for worker in workers):
+            worker_status = "unavailable"
+        return {
+            "type": "sample",
+            "clock_scope": self.boot,
+            "elapsed_seconds": elapsed,
+            "observed_at_unix_seconds": utc,
+            "state": state,
+            "ledger": {
+                "status": ledger,
+                "coverage": "partial" if self.mode == "stream" else "bounded_roster",
+                "counter_sample_utc": sample.observed_at_unix_seconds
+                if sample
+                else None,
+                "observed_successes": sample.committed_successes
+                if sample and ledger == "observed"
+                else None,
+                "observed_terminal": sample.observed_terminal
+                if sample and ledger == "observed"
+                else None,
+            },
+            "workers": {
+                "status": worker_status,
+                "source_utc": worker_at if worker_status != "unavailable" else None,
+                "sessions": [
+                    _retained_worker(worker, snapshot_age, worker_status)
+                    for worker in workers
+                ],
+            },
+            "broker": {"status": broker, "source_utc": broker_at, "pending": pending}
+            if self.mode == "stream"
+            else None,
+            "backlog": {
+                key: audit.get(key)
+                for key in (
+                    "status",
+                    "observed_at_unix_seconds",
+                    "logical_backlog",
+                    "through_sequence",
+                )
+            }
+            if audit is not None
+            else None,
+        }
 
     def result(self, workload: str, ordinal: int) -> Result | None:
         """Resolve a captured immutable reference by stable logical identity."""

@@ -154,6 +154,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             if configuration.distributed_config is not None:
                 preview = load_preview(configuration.distributed_config)
+                if configuration.distributed_retention_dir is not None:
+                    preview.enable_retention(
+                        configuration.distributed_retention_dir,
+                        (
+                            manager.directory,
+                            manager.catalog.root,
+                            configuration.distributed_config,
+                            *configuration.datasets.values(),
+                        ),
+                    )
             yield {"coordinator": manager, "distributed": preview}
         except asyncio.CancelledError as interrupted:
             cancellation = interrupted

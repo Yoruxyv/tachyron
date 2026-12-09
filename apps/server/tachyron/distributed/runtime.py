@@ -23,6 +23,7 @@ from tachyron.distributed.contracts import PublishRequest
 from tachyron.distributed.dashboard_grant import DashboardGrant, read_operator_token
 from tachyron.distributed.observations import Observations, RunState
 from tachyron.distributed.provenance import deployment_identity
+from tachyron.distributed.retention import Retention
 from tachyron.distributed.stream_observations import OfferObservation
 from tachyron.processing import ProcessingError, TransformConfig, build_manifest
 from tachyron.remote import wire
@@ -145,6 +146,27 @@ class Preview:
         self.cancel = Event()
         self.publish_slot = Lock()
         self.closed = False
+        self.retention: Retention | None = None
+
+    def enable_retention(self, root: Path, protected: tuple[Path, ...]) -> None:
+        """Start opt-in history separately from the workload owner."""
+        paths = (
+            *protected,
+            self.config.state,
+            self.config.tls,
+            self.config.operator_token_file,
+        )
+        if self.config.dataset is not None:
+            paths = (*paths, self.config.dataset)
+        if self.config.broker is not None:
+            paths = (
+                *paths,
+                self.config.broker.outbox,
+                self.config.broker.consumer_password,
+                self.config.broker.producer_password,
+                *self.config.broker.inputs.values(),
+            )
+        self.retention = Retention(root, self.config.state, self.obs, paths)
 
     def authorized(self, authorization: str) -> bool:
         """Authenticate one operator capability without returning or logging it."""
@@ -207,6 +229,8 @@ class Preview:
             thread.join()
         with self.publish_slot:
             pass
+        if self.retention is not None:
+            self.retention.close()
 
     def start_audit(self) -> bool:
         """Audit only while the consumer is stopped, using the same ownership lock."""

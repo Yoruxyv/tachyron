@@ -6,16 +6,20 @@ from importlib import import_module
 from pathlib import Path
 from secrets import compare_digest
 from time import monotonic
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Annotated, Protocol, cast
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
 from tachyron.distributed.cassandra_diagnostics import cassandra_view
-from tachyron.distributed.contracts import PublishRequest
+from tachyron.distributed.contracts import (
+    HISTORY_PAGE_LIMIT,
+    PublishRequest,
+    RetentionError,
+)
 from tachyron.distributed.dashboard_grant import read_operator_token
 from tachyron.distributed.matched_performance import performance_view, read_study
 from tachyron.distributed.resources import node_resources
@@ -163,6 +167,25 @@ def evidence(request: Request) -> JSONResponse:
             "Content-Disposition": 'attachment; filename="tachyron-distributed-v1.json"',
         },
     )
+
+
+@router.get("/history")
+def history(
+    request: Request,
+    after: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    limit: Annotated[int, Query(ge=1, le=HISTORY_PAGE_LIMIT)] = HISTORY_PAGE_LIMIT,
+    store_id: Annotated[UUID | None, Query()] = None,
+) -> JSONResponse:
+    """Return one authenticated page of explicitly historical observations."""
+    preview = _preview(request)
+    retention = preview.retention
+    if retention is None:
+        raise HTTPException(404, "retention_disabled", headers=_HEADERS)
+    try:
+        page = retention.read(after, limit, store_id.hex if store_id else None)
+    except RetentionError as error:
+        raise HTTPException(503, str(error), headers=_HEADERS) from error
+    return JSONResponse(page, headers=_HEADERS)
 
 
 @router.get("/performance")
