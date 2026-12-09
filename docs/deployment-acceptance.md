@@ -1,86 +1,118 @@
 # Compose deployment acceptance
 
-Live evidence applies to the named revision, operating environment, and exact
-Compose selection. The [preflight guide](deployment-preflight.md) lists the
-supported selections and explains the limits of a render or preflight result.
+Live evidence applies to the product revision, host environment, and exact
+Compose selection recorded below. The
+[preflight guide](deployment-preflight.md) lists the supported selections and
+explains what rendering and read-only checks establish.
 
-| Mode and exact stock selection                                                                                                                       | Live result                                                                                                                                                                                                                                                                                |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Standalone, `compose.yaml`, no profile                                                                                                               | Fresh startup, status, stop, resume, restart, recovery from an interrupted resume, and retained history and output parity. [Standalone lifecycle run](https://github.com/Yoruxyv/tachyron/actions/runs/47808143377)                                                                        |
-| Batch, `compose.distributed.yaml` + `compose.observability.batch.yaml` + `compose.topology.batch.yaml`, profile `distributed`, three Cassandra nodes | Authenticated explicit workload admission, retained identities, stop/resume/restart, authoritative ledger recovery, and committed output parity. [Batch and stream lifecycle run](https://github.com/Yoruxyv/tachyron/actions/runs/47802243491)                                            |
-| Stream, `compose.stream.yaml` + `compose.observability.stream.yaml` + `compose.topology.stream.yaml`, profile `stream`, three Cassandra nodes        | Authenticated explicit workload admission, retained identities, stop/resume/restart, broker and ledger reconciliation at the observed watermark, and committed output parity. [Batch and stream lifecycle run](https://github.com/Yoruxyv/tachyron/actions/runs/47802243491)               |
-| Standalone restore, `compose.yaml`, no profile                                                                                                       | Clean managed stop, private backup and offline verification, refusal cases, fresh-project restore on the same engine, explicit resume, and retained catalog, history, receipts, and output parity. [Standalone recovery run](https://github.com/Yoruxyv/tachyron/actions/runs/47829451842) |
+## Managed and standalone stock selections
 
-The lifecycle runs used revision `60be9afd067c9de4df3da001ffb28c4f0aa97103`.
-The batch and stream modes passed in their shared run. The standalone interruption
-probe in that run was inconclusive and passed in the separate standalone run.
-The recovery run used revision `4c8877ecf4791553ee6381505e13f4272077822c`.
-Standalone creates two project bridges. A same-engine restore alongside a
-retained source needs two more for the fresh destination. Batch with topology
-uses four bridges and stream with topology uses five. The recovery run prechecked
-four simultaneous default bridge allocations. The batch and stream lifecycle
-runner prechecked five before running the modes sequentially.
+The guide and fourth-node jobs used product revision
+`bced7d456d454b6ff46f4fee2d4398fdcc0d531c`. The batch and stream guide jobs
+exercised the launcher grant, refresh locking, manual operator entry, explicit
+workload admission, digest-verified downloads, same-volume resume, and scoped
+stop and cleanup. The fourth-node jobs verified private read-only mounts,
+authenticated workload admission, committed outputs, and scoped cleanup.
 
-The preflight matrix also covered standalone and these alternate combinations
-through Compose rendering and read-only checks. [Preflight validation](https://github.com/Yoruxyv/tachyron/pull/78)
+| Exact stock Compose files                                                                       | Profiles and Cassandra nodes                 | Live evidence                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `compose.distributed.yaml` + `compose.observability.batch.yaml`                                 | `distributed`, three nodes                   | Both workers enrolled. The observed worker completed the two-image batch. Both committed outputs matched their original bytes after resume. [Batch guide job](https://github.com/Yoruxyv/tachyron/actions/runs/48247760789/job/148110367345)                                                        |
+| `compose.stream.yaml` + `compose.observability.stream.yaml`                                     | `stream`, three nodes                        | A staged replay produced a distinct broker sequence for the same logical event. Direct JetStream reads corroborated the paused audit. A second event remained pending and committed after resume. [Stream guide job](https://github.com/Yoruxyv/tachyron/actions/runs/48247760789/job/148110366887) |
+| `compose.distributed.yaml` + `compose.observability.batch.yaml`                                 | `distributed` + `storage-fourth`, four nodes | A direct ring check observed `db4` Up/Normal. Both batch tasks committed verified outputs. [Fourth-node job](https://github.com/Yoruxyv/tachyron/actions/runs/48250478409/job/148119324196)                                                                                                         |
+| `compose.distributed.yaml` + `compose.observability.batch.yaml` + `compose.topology.batch.yaml` | `distributed` + `storage-fourth`, four nodes | A direct ring check observed `db4` Up/Normal. Both batch tasks committed verified outputs, and the coordinator's topology mount was read-only. [Fourth-node topology job](https://github.com/Yoruxyv/tachyron/actions/runs/48250478409/job/148119323603)                                            |
 
-- Batch base, batch with observability, and batch with observability and topology,
-  each with both three nodes and the `storage-fourth` profile. The stock live
-  lifecycle row above covers the three-node topology selection.
-- Stream base, stream with observability, and stream with observability and
-  topology. The stock live lifecycle row above covers the topology selection.
+The stream guide documents indeterminate offers, capacity backpressure, and
+same-sequence redelivery. Those cases have documentation or controlled-test
+coverage. The hosted stream guide job exercised staged replay and a retained
+pending event. It left the retained records in place through verification.
 
-Earlier application experiments ran `compose.distributed.yaml` with the
-`distributed` profile and `compose.stream.yaml` with the `stream` profile and
-`stream-tools` for producer and operator commands. Those results cover raw
-batch output and stream replay on earlier source and their lab fixtures. The
-four-node Cassandra trial covers replica placement and quorum behavior. The
-managed startup, private bind, and lifecycle coverage is recorded separately
-in the table above. [Durable batch validation](https://github.com/Yoruxyv/tachyron/pull/56)
-and [stream validation](https://github.com/Yoruxyv/tachyron/pull/57).
+Earlier stock lifecycle jobs used product revision
+`60be9afd067c9de4df3da001ffb28c4f0aa97103`. The topology-enabled batch and stream
+lanes passed in their shared run. That run's standalone interruption probe was
+inconclusive, and the separate standalone run observed it successfully. The
+standalone backup and restore run used product revision
+`4c8877ecf4791553ee6381505e13f4272077822c`.
+
+| Exact stock Compose files                                                                       | Profiles and Cassandra nodes | Live evidence                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `compose.yaml`                                                                                  | No profile                   | Fresh startup, status, stop, resume, restart, recovery after interrupted resume, and retained history and output parity. [Standalone lifecycle run](https://github.com/Yoruxyv/tachyron/actions/runs/47808143377)                                                             |
+| `compose.yaml`                                                                                  | No profile                   | Managed stop, verified private backup, mutation refusals, fresh-project restore on the same engine, and retained catalog, history, receipts, and output parity after explicit resume. [Standalone recovery run](https://github.com/Yoruxyv/tachyron/actions/runs/47829451842) |
+| `compose.distributed.yaml` + `compose.observability.batch.yaml` + `compose.topology.batch.yaml` | `distributed`, three nodes   | Authenticated workload admission, retained resources, stop/resume/restart, ledger recovery, and committed output parity. [Batch and stream lifecycle run](https://github.com/Yoruxyv/tachyron/actions/runs/47802243491)                                                       |
+| `compose.stream.yaml` + `compose.observability.stream.yaml` + `compose.topology.stream.yaml`    | `stream`, three nodes        | Authenticated workload admission, retained resources, stop/resume/restart, broker and ledger reconciliation at the observed watermark, and committed output parity. [Batch and stream lifecycle run](https://github.com/Yoruxyv/tachyron/actions/runs/47802243491)            |
+
+## Raw stock selections
+
+The [raw batch](distributed-batch.md#start-a-batch) and
+[raw stream](distributed-stream.md#deployment) entry points use their own
+credentials and CLI controls on private Compose bridges. The hosted raw jobs
+used product revision `bced7d456d454b6ff46f4fee2d4398fdcc0d531c`.
+
+| Exact stock Compose files  | Profiles and Cassandra nodes                                                  | Live evidence                                                                                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `compose.distributed.yaml` | `distributed`, three nodes                                                    | Three nodes reached Up/Normal. Native mTLS protected worker admission. Both tasks succeeded, and the copied grayscale PNGs matched the committed ledger digests and expected pixels. [Three-node raw batch job](https://github.com/Yoruxyv/tachyron/actions/runs/48259638373/job/148149949464)                                                                                                                    |
+| `compose.distributed.yaml` | `distributed` + `storage-fourth`, four nodes                                  | The three-node ring reached Up/Normal before `db4` joined. All four nodes reached Up/Normal before workload admission, and both tasks committed verified outputs. [Fourth-node raw batch job](https://github.com/Yoruxyv/tachyron/actions/runs/48259638373/job/148149948918)                                                                                                                                      |
+| `compose.stream.yaml`      | `stream`, three nodes, plus `stream-tools` for producer and operator one-offs | CLI publish and staged replay produced two retained sequences for one terminal logical event. The paused operator inspection confirmed both dispositions, and the copied PNG matched the committed digest and expected pixels. The broker refused a wrong password and a producer request to an operator subject. [Raw stream job](https://github.com/Yoruxyv/tachyron/actions/runs/48261146762/job/148155076903) |
+
+The raw lanes verified private read-only mounts, internal bridges, no published
+ports, worker mTLS identity enforcement, and scoped stop and cleanup. The stream
+fixture submitted the first event before starting the stock workers so it could
+check mTLS while the consumer's per-event task listener was active.
+
+The [preflight matrix](https://github.com/Yoruxyv/tachyron/pull/78) also covers
+the advertised flag combinations through rendering and read-only checks.
+Topology requires observability. The fourth storage profile applies to batch
+only.
 
 ## Hosts and filesystems
 
-- The stock live runs used GitHub-hosted Ubuntu 24.04 x86-64, Docker Engine
-  28.0.4 and Compose 2.38.2. The Linux batch and stream run checked private bind
-  access by UID 10001 and denial for an unrelated UID. Persistent state used
-  Docker-managed local volumes on the same engine.
+- The stock hosted runs used GitHub-hosted Ubuntu 24.04 x86-64, Docker Engine
+  28.0.4, and Compose 2.38.2. The current managed and raw jobs used ext4
+  workspaces and Docker-managed local volumes. The managed jobs verified bind
+  access by UID 10001 and denied access to the operator token from an
+  unrelated UID.
+- The stock managed batch and stream jobs prechecked four and five
+  simultaneous default bridge allocations, respectively. Standalone uses two
+  bridges. The same-engine restore job prechecked four for the source and
+  recovery projects together. The raw batch and stream lanes prechecked two
+  and three default bridges, respectively.
 - Windows with an NTFS checkout and Docker Desktop's Linux x86-64 engine
-  29.6.2 with Compose 5.3.1 has local application and private-bind evidence for
-  standalone, batch and stream, plus standalone recovery evidence. The local
-  validation copies assigned explicit, temporary subnets because the engine
-  could not allocate from its default
-  pools. Those runs establish application integration with the adjusted network
-  configuration. [Launcher validation](https://github.com/Yoruxyv/tachyron/pull/79)
-  and [recovery validation](https://github.com/Yoruxyv/tachyron/pull/82).
-- Stock Windows end-to-end startup and restore on an engine with available pools,
-  other Desktop platforms, ARM64, alternate bind or volume filesystems, and user
-  namespace configurations lack live acceptance in these runs. The documented
-  distributed preview expects Linux x86-64. Physical LAN worker participation
-  requires the [two-host check](remote-workers.md#validate-two-physical-hosts).
+  29.6.2 with Compose 5.3.1 has local integration and private-bind evidence
+  for standalone, batch, and stream, plus standalone recovery evidence. Those
+  fixtures used temporary explicit subnets after default-pool allocation
+  failed. [Launcher validation](https://github.com/Yoruxyv/tachyron/pull/79) ·
+  [Recovery validation](https://github.com/Yoruxyv/tachyron/pull/82)
+- Stock Windows Docker Desktop on NTFS and macOS Docker Desktop still require
+  host qualification under [#108](https://github.com/Yoruxyv/tachyron/issues/108).
+  ARM64, alternate bind or volume filesystems, and user-namespace setups also
+  lack live acceptance here. The distributed preview expects Linux x86-64.
+  Physical LAN worker participation requires the
+  [two-host check](remote-workers.md#validate-two-physical-hosts).
 
 ## Interrupted operations
 
-The hosted standalone run observed SIGINT during resume, exit 130, a readable
-ownership status, and successful explicit recovery. Deterministic startup and
-restore tests cover incomplete ownership and refusal. A real interruption
-during fresh Compose startup and a real interruption during standalone restore
-after destination allocation still need live verification. An exited process
-alone cannot establish clean application shutdown or backup consistency.
+The hosted standalone lifecycle run observed SIGINT during resume, exit 130,
+readable ownership status, and successful explicit recovery. The validation
+for [#107](https://github.com/Yoruxyv/tachyron/issues/107#issuecomment-7541980602)
+covered fresh managed standalone startup and standalone restore on Windows
+Docker Desktop. Its tested launcher and backup scripts match
+`fae138df684db0ac145dcd4a17fb99beabc45574`, merged in
+`b3c13e3e0a306b0821968fa0469326f0b2b102c0`.
 
-For a future live check, use disposable stock standalone projects on a local
-engine with enough capacity. Wait for the pending receipt and the first owned
-Docker resource before interrupting the foreground startup or restore process.
-Keep the source and restore destination separate. Record the signal and exit
-code, full resource identities before and after, receipt state, status and a
-refused managed transition. Compare the source resources and archive digest
-before attempting a clean retry in a fresh project. Clean up only resources
-whose disposable ownership can be verified.
+The disposable startup fixture held the dashboard before it started and
+terminated the launcher after the backend was running. The restore fixture
+terminated the launcher after a file in the destination volume matched the
+corresponding archive entry. Pending receipts and partial resources remained
+in both cases. The launcher refused resume while the abandoned lock remained.
+After the stale fixture lock was cleared, it refused mutations against the
+unverified receipts. The source
+archive and source volume payload digests matched before and after restore,
+and unrelated Docker inventory matched. Both fixtures used explicitly assigned
+bridges because the shared engine had exhausted its default address pools.
 
-After an interruption, run [launcher status](deployment-launcher.md#inspect-stop-resume-and-restart)
-using the original engine and selection. If the receipt is pending, preserve it
-and the project's containers, networks and volumes. Managed transitions require a
-completed receipt. For interrupted restore, preserve the source and the original
-archive and digest. If an immediate retry is necessary, use a fresh verified
-destination project after checking capacity. Review the partial project separately
-with its owner. [Backup and restore guidance](deployment-launcher.md#back-up-and-restore-standalone-data).
+These checks cover launcher process interruption. Host or storage interruption
+and physical power-loss durability remain tracked in
+[#122](https://github.com/Yoruxyv/tachyron/issues/122). Use
+[launcher status and recovery guidance](deployment-launcher.md#inspect-interrupted-startup-or-restore)
+to inspect a pending receipt and its resources. For an interrupted restore,
+retain the original archive and its digest and verify them before retrying in a
+fresh project.
