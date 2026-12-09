@@ -1,0 +1,64 @@
+name: Telemetry persistent cap feasibility
+
+on:
+  push:
+    branches: [test/telemetry-storage-cap]
+
+permissions:
+  contents: read
+
+jobs:
+  persistent-cap:
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Exercise a fixed persistent ext4 allocation
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/tachyron-cap.XXXXXXXX")"
+          image="$work/storage.img"
+          point="$work/retention"
+          mkdir "$point"
+          loop=""
+          mounted=0
+          cleanup() {
+            if [ "$mounted" = 1 ]; then sudo umount -- "$point"; fi
+            if [ -n "$loop" ]; then sudo losetup -d -- "$loop"; fi
+          }
+          trap cleanup EXIT
+          fallocate -l 32M "$image"
+          mkfs.ext4 -q -F -m 0 -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 "$image"
+          loop="$(sudo losetup --find --show -- "$image")"
+          test "$(sudo blockdev --getsize64 "$loop")" = "33554432"
+          sudo mount -t ext4 -o rw,nosuid,nodev,noexec,nodiscard "$loop" "$point"
+          mounted=1
+          sudo chown 10001:10001 "$point"
+          sudo chmod 700 "$point"
+          host_allocation() {
+            python3 -c 'import os,sys; s=os.stat(sys.argv[1]); assert s.st_size == s.st_blocks*512 == 33554432; print("host_backing_bytes",s.st_size,s.st_blocks*512)' "$image"
+          }
+          host_allocation
+          probe="$PWD/.github/validation/telemetry-cap.py"
+          run_probe() {
+            docker run --rm --network none --read-only --user 10001:10001 \
+              --mount "type=bind,source=$point,target=/retention" \
+              --mount "type=bind,source=$probe,target=/probe.py,readonly" \
+              python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 \
+              python -B /probe.py "$1"
+          }
+          run_probe exercise
+          sudo umount -- "$point"
+          mounted=0
+          sudo losetup -d -- "$loop"
+          loop=""
+          host_allocation
+          loop="$(sudo losetup --find --show -- "$image")"
+          sudo mount -t ext4 -o rw,nosuid,nodev,noexec,nodiscard "$loop" "$point"
+          mounted=1
+          run_probe verify
+          host_allocation
