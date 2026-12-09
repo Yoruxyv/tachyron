@@ -165,7 +165,7 @@ class Observations:
     def __init__(
         self, mode: Mode, workers: tuple[str, ...], deployment_id: str | None = None
     ) -> None:
-        self.mode = mode
+        self.mode: Mode = mode
         self.deployment_id = deployment_id
         self.enrolled = workers
         self.state: RunState = "idle"
@@ -515,6 +515,80 @@ class Observations:
                 None if self.broker is None else self.broker["pending"],
             )
         )
+
+    def retention_sample(self) -> dict[str, object] | None:
+        """Copy bounded values for history, yielding to any live observation."""
+        if not self.lock.acquire(blocking=False):
+            return None
+        try:
+            now = monotonic()
+            elapsed = now - self.started
+            utc = time()
+            ledger = self._ledger_status(
+                None if self.sampled is None else now - self.sampled
+            )
+            broker = self._broker_status(now)
+            sample = self.samples[-1] if self.samples else None
+            workers = self.workers
+            worker_at = self.sampled_at
+            broker_at = self.broker_sampled_at
+            pending = (
+                self.broker.get("pending")
+                if broker == "observed" and self.broker
+                else None
+            )
+            audit = self.backlog_audit
+            state = self.state
+        finally:
+            self.lock.release()
+        return {
+            "type": "sample",
+            "clock_scope": self.boot,
+            "elapsed_seconds": elapsed,
+            "observed_at_unix_seconds": utc,
+            "state": state,
+            "ledger": {
+                "status": ledger,
+                "coverage": "partial" if self.mode == "stream" else "bounded_roster",
+                "counter_sample_utc": sample.observed_at_unix_seconds
+                if sample
+                else None,
+                "observed_successes": sample.committed_successes
+                if sample and ledger == "observed"
+                else None,
+                "observed_terminal": sample.observed_terminal
+                if sample and ledger == "observed"
+                else None,
+            },
+            "workers": {
+                "status": ledger
+                if any(worker.incarnation for worker in workers[:8])
+                else "unavailable",
+                "source_utc": worker_at if workers else None,
+                "sessions": [
+                    {
+                        "identity": worker.identity,
+                        "status": worker.status,
+                        "busy": worker.busy,
+                    }
+                    for worker in workers[:8]
+                ],
+            },
+            "broker": {"status": broker, "source_utc": broker_at, "pending": pending}
+            if self.mode == "stream"
+            else None,
+            "backlog": {
+                key: audit.get(key)
+                for key in (
+                    "status",
+                    "observed_at_unix_seconds",
+                    "logical_backlog",
+                    "through_sequence",
+                )
+            }
+            if audit is not None
+            else None,
+        }
 
     def result(self, workload: str, ordinal: int) -> Result | None:
         """Resolve a captured immutable reference by stable logical identity."""
