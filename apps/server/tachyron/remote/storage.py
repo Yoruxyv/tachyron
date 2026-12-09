@@ -139,15 +139,16 @@ class Volume:
         config: TransformConfig | None,
     ) -> tuple[DatasetManifest, TransformConfig, str]:
         """Stage inputs on first admission or validate the retained snapshot."""
+        pipeline = wire.PIPELINE if config is None else config.pipeline
         raw = self._seal_bytes(batch, manifest, config)
         data = cast("Mapping[str, object]", json.loads(raw))
         if (
             data["version"] != 1
             or data["batch"] != batch
-            or data["runtime"] != wire.runtime()
+            or data["runtime"] != wire.runtime(pipeline)
         ):
             raise ValueError("Durable batch seal has incompatible identity or runtime")
-        saved = TransformConfig(**cast("_Dimensions", data["config"]))
+        saved = wire.transform(pipeline, **cast("_Dimensions", data["config"]))
         if config is not None and config != saved:
             raise BatchConflictError("Transform differs from durable batch seal")
         entries = tuple(
@@ -190,13 +191,14 @@ class Volume:
         if source.is_relative_to(self.root) or self.root.is_relative_to(source):
             raise ValueError("Input dataset and durable volume must be separate")
         validate_manifest(manifest)
+        wire.transform(config.pipeline, config.width, config.height)
         manifest.limits.check_output(config, len(manifest.entries))
         raw = json.dumps(
             {
                 "version": 1,
                 "batch": batch,
                 "volume": uuid4().hex,
-                "runtime": wire.runtime(),
+                "runtime": wire.runtime(config.pipeline),
                 "manifest": manifest.sha256,
                 "config": {"width": config.width, "height": config.height},
                 "entries": [asdict(entry) for entry in manifest.entries],

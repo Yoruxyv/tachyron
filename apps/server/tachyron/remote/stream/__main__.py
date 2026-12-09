@@ -84,9 +84,11 @@ def _workers(args: argparse.Namespace) -> Workers:
     return Workers(args.listen, credentials, _pins(args.allow), args.timeout)
 
 
-async def _publish(args: argparse.Namespace) -> int:
+async def _publish(args: argparse.Namespace, pipeline: str) -> int:
     with own_directory(args.outbox) as outbox:
-        event = stage(outbox, args.user, args.event_id, args.generation, args.image)
+        event = stage(
+            outbox, args.user, args.event_id, args.generation, args.image, pipeline
+        )
         async with await dial(args.server, args.user, args.password_file) as nc:
             receipt = await publish(
                 JetStreamContext(nc, timeout=2), outbox, event, replay=args.replay
@@ -96,8 +98,9 @@ async def _publish(args: argparse.Namespace) -> int:
 
 
 async def _dispatch(args: argparse.Namespace, stop: Event) -> int:
+    pipeline = wire.configured_pipeline()
     if args.mode == "publish":
-        return await _publish(args)
+        return await _publish(args, pipeline)
     async with await dial(args.server, args.user, args.password_file) as nc:
         js = JetStreamContext(nc, timeout=2)
         if args.mode == "init":
@@ -106,7 +109,7 @@ async def _dispatch(args: argparse.Namespace, stop: Event) -> int:
             await status(js)
         else:
             with own_directory(args.state) as root, connect(args.cassandra) as ledger:
-                state = StreamState.open(root)
+                state = StreamState.open(root, pipeline)
                 if args.mode == "consume":
                     await consume(js, state, ledger, _workers(args), stop)
                 else:

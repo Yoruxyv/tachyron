@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from hashlib import sha256
-from os import fsync
+from os import fsync, getenv
 from pathlib import Path
 from ssl import PEM_cert_to_DER_cert
 from tempfile import NamedTemporaryFile
@@ -15,11 +15,18 @@ from google.protobuf.struct_pb2 import Struct
 from google.protobuf.wrappers_pb2 import BytesValue
 from PIL import __version__ as pillow_version
 
-from tachyron.processing.models import DEFAULT_LIMITS
+from tachyron.processing.models import (
+    DEFAULT_LIMITS,
+    RgbTransformConfig,
+    TransformConfig,
+    transform_config,
+)
 
 SERVICE = "tachyron.worker.v1.WorkerTransport"
 VERSION = 1
 PIPELINE = "resize-grayscale-v1"
+RGB_PIPELINE = "resize-rgb-v1"
+PIPELINES = (PIPELINE, RGB_PIPELINE)
 CHUNK_BYTES = 256 * 1024
 MAX_BYTES = DEFAULT_LIMITS.max_file_bytes
 CONTROL_TIMEOUT = 3.0
@@ -61,9 +68,33 @@ def fingerprint(pem: bytes) -> str:
     return sha256(PEM_cert_to_DER_cert(pem.decode("ascii"))).hexdigest()
 
 
-def runtime() -> str:
+def configured_pipeline() -> str:
+    """Read the explicit process selection used by raw distributed commands."""
+    pipeline = getenv("TACHYRON_REMOTE_PIPELINE", PIPELINE)
+    if pipeline not in PIPELINES:
+        raise ValueError("Unsupported remote pipeline")
+    return pipeline
+
+
+def transform(pipeline: str, width: int = 256, height: int = 256) -> TransformConfig:
+    """Validate the deliberately fixed RGB extension and the legacy transform."""
+    if pipeline not in PIPELINES:
+        raise ValueError("Unsupported remote pipeline")
+    if pipeline == RGB_PIPELINE and (width, height) != (256, 256):
+        raise ValueError("Distributed RGB requires 256 Ã— 256 output")
+    return transform_config(pipeline, width, height)
+
+
+def output_limit(config: TransformConfig) -> int:
+    """Bound RGB output before reserving disk while preserving the legacy limit."""
+    if isinstance(config, RgbTransformConfig):
+        return min(MAX_BYTES, config.max_output_bytes())
+    return MAX_BYTES
+
+
+def runtime(pipeline: str = PIPELINE) -> str:
     """Identify the supported wire, transform, and decoding runtime."""
-    return f"{PIPELINE}/pillow-{pillow_version}"
+    return f"{pipeline}/pillow-{pillow_version}"
 
 
 def record(**fields: str | int | bool) -> Struct:

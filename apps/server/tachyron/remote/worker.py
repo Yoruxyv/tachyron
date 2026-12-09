@@ -78,8 +78,15 @@ def _retry(
 class Worker:
     """Bind one authenticated incarnation to a single processing slot."""
 
-    def __init__(self, channel: grpc.Channel, identity: str, scratch: Path) -> None:
+    def __init__(
+        self,
+        channel: grpc.Channel,
+        identity: str,
+        scratch: Path,
+        pipeline: str = wire.PIPELINE,
+    ) -> None:
         """Create typed calls on an operator-owned, authenticated channel."""
+        self.pipeline = wire.transform(pipeline).pipeline
         base = "/" + wire.SERVICE + "/"
 
         def unary(method: str) -> grpc.UnaryUnaryMultiCallable[Struct, Struct]:
@@ -131,7 +138,7 @@ class Worker:
             worker=self.identity,
             incarnation=incarnation,
             version=wire.VERSION,
-            runtime=wire.runtime(),
+            runtime=wire.runtime(self.pipeline),
             capacity=1,
             **self._vitals(),
         )
@@ -170,7 +177,8 @@ class Worker:
                 wire.uuid_field(offer, "claim"),
                 wire.number(offer, "size", 1, wire.MAX_BYTES),
                 wire.read_digest(offer),
-                TransformConfig(
+                wire.transform(
+                    self.pipeline,
                     width=wire.number(offer, "width", 1, 4096),
                     height=wire.number(offer, "height", 1, 4096),
                 ),

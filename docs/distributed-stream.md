@@ -93,6 +93,9 @@ finished. Keep the original volumes and bundle for recovery.
 
 ## Deployment
 
+For fixed-size color output on a fresh raw project, see
+[distributed RGB processing](distributed-rgb.md).
+
 Use a new Compose project and prepare private configuration outside the checkout.
 Follow the [batch TLS instructions](distributed-batch.md#start-a-batch) with a DNS
 SAN of `consumer` for the coordinator certificate. Set these environment

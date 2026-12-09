@@ -89,6 +89,9 @@ services while retaining state.
 
 ## Start a batch
 
+For fixed-size color output on a fresh raw project, see
+[distributed RGB processing](distributed-rgb.md).
+
 Prepare a dataset directory and a TLS directory outside the checkout. Keep the
 dataset separate from the coordinator's state volume. Use a
 private CA and a distinct leaf certificate and key per service. The coordinator

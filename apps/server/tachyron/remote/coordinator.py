@@ -171,6 +171,7 @@ class Batch:
             raise ValueError(
                 "Configure 1-8 distinct worker identities and certificate pins"
             )
+        wire.transform(config.pipeline, config.width, config.height)
         manifest.limits.check_output(config, len(manifest.entries))
         self.inputs = inputs
         self.output = output
@@ -263,7 +264,9 @@ class Batch:
                 grpc.StatusCode.PERMISSION_DENIED,
                 "Worker name differs from certificate binding",
             )
-        if version != wire.VERSION or wire.text(request, "runtime") != wire.runtime():
+        if version != wire.VERSION or wire.text(request, "runtime") != wire.runtime(
+            self.config.pipeline
+        ):
             raise wire.RejectedError(
                 grpc.StatusCode.FAILED_PRECONDITION, "Unsupported protocol or runtime"
             )
@@ -416,7 +419,7 @@ class Batch:
         if (
             not size_text.isascii()
             or not size_text.isdecimal()
-            or not 1 <= int(size_text) <= wire.MAX_BYTES
+            or not 1 <= int(size_text) <= wire.output_limit(self.config)
         ):
             raise wire.RejectedError(
                 grpc.StatusCode.RESOURCE_EXHAUSTED, "Output byte limit exceeded"

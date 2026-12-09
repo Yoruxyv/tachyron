@@ -1,0 +1,8 @@
+x-rgb: &rgb
+  environment:
+    TACHYRON_REMOTE_PIPELINE: resize-rgb-v1
+
+services:
+  coordinator: *rgb
+  worker1: *rgb
+  worker2: *rgb

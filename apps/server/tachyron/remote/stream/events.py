@@ -23,6 +23,8 @@ MAX_MESSAGE = MAX_INPUT + _HEADER + 1
 MAX_OUTBOX = 128
 TOKEN = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 _LIMITS = ResourceLimits(max_file_bytes=MAX_MESSAGE)
+_PIPELINE_LIMITS = ResourceLimits(max_file_bytes=32)
+_PIPELINE_MARKER = ".pipeline"
 _NAMESPACE = UUID("8fd71743-4ed2-4d37-99c1-82d93af5b835")
 Status = Literal["accepted", "rejected", "indeterminate"]
 
@@ -39,6 +41,7 @@ class Event:
     event_id: str
     generation: int
     image: bytes
+    pipeline: str = wire.PIPELINE
 
     def __post_init__(self) -> None:
         if (
@@ -46,6 +49,7 @@ class Event:
             or UUID(hex=self.event_id).hex != self.event_id
             or type(self.generation) is not int
             or not 0 <= self.generation <= 2**31 - 1
+            or self.pipeline not in wire.PIPELINES
             or not 1 <= len(self.image) <= MAX_INPUT
         ):
             raise ValueError("Invalid event identity, generation or image size")
@@ -59,7 +63,7 @@ class Event:
         """A stable batch identity independent of delivery sequence."""
         return uuid5(
             _NAMESPACE,
-            f"{self.producer}/{self.event_id}/{self.generation}/{wire.PIPELINE}",
+            f"{self.producer}/{self.event_id}/{self.generation}/{self.pipeline}",
         ).hex
 
     @property
@@ -77,7 +81,7 @@ class Event:
                 "version": 1,
                 "event_id": self.event_id,
                 "generation": self.generation,
-                "pipeline": wire.PIPELINE,
+                "pipeline": self.pipeline,
                 "digest": self.digest,
             },
             separators=(",", ":"),
@@ -101,12 +105,18 @@ class Event:
             set(values) != {"version", "event_id", "generation", "pipeline", "digest"}
             or type(values["version"]) is not int
             or values["version"] != 1
-            or values["pipeline"] != wire.PIPELINE
+            or not isinstance(values["pipeline"], str)
             or not isinstance(values["event_id"], str)
             or not isinstance(values["generation"], int)
         ):
             raise ValueError("Unsupported stream envelope")
-        event = cls(producer, values["event_id"], values["generation"], image)
+        event = cls(
+            producer,
+            values["event_id"],
+            values["generation"],
+            image,
+            values["pipeline"],
+        )
         if event.digest != values["digest"]:
             raise ValueError("Image digest differs from the envelope")
         return event
@@ -134,11 +144,41 @@ def _recover_staged(path: Path, expected: Event, image: Path | None) -> Event:
     return stored
 
 
+def bind_pipeline(root: Path, pipeline: str, *, legacy: bool) -> None:
+    """Pin RGB under the caller's directory lock without modifying old grayscale state."""
+    wire.transform(pipeline)
+    marker = root / _PIPELINE_MARKER
+    expected = f"{pipeline}\n".encode("ascii")
+    try:
+        saved = read_input(root, marker.name, _PIPELINE_LIMITS)
+    except FileNotFoundError:
+        if pipeline == wire.PIPELINE:
+            return
+        if legacy:
+            raise StagedIdentityConflictError(
+                "Use a new stream namespace for RGB"
+            ) from None
+        durable_write(marker, expected)
+        return
+    if saved != expected:
+        raise StagedIdentityConflictError("Stream namespace uses a different pipeline")
+
+
 def stage(
-    root: Path, producer: str, event_id: UUID, generation: int, image: Path | None
+    root: Path,
+    producer: str,
+    event_id: UUID,
+    generation: int,
+    image: Path | None,
+    pipeline: str = wire.PIPELINE,
 ) -> Event:
     """Seal a request before publishing or recover its exact staged payload."""
-    provisional = Event(producer, event_id.hex, generation, b"identity")
+    provisional = Event(producer, event_id.hex, generation, b"identity", pipeline)
+    bind_pipeline(
+        root,
+        pipeline,
+        legacy=pipeline == wire.RGB_PIPELINE and any(root.glob("*.event")),
+    )
     path = root / f"{provisional.key}.event"
     if path.exists():
         return _recover_staged(path, provisional, image)
@@ -152,6 +192,7 @@ def stage(
         event_id.hex,
         generation,
         read_input(image.parent, image.name, _LIMITS),
+        pipeline,
     )
     durable_write(path, event.encode())
     return event

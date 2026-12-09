@@ -19,6 +19,8 @@ from tachyron.remote.stream.events import STREAM, SUBJECT, Event
 
 def _disposition(events: Sequence[Event], state: StreamState, ledger: Ledger) -> str:
     representative = events[0]
+    if representative.pipeline != state.pipeline:
+        return "conflict"
     admitted = (state.events / representative.key / "admitted").is_file()
     if not admitted:
         return (

@@ -14,7 +14,7 @@ from types import FrameType
 from typing import cast
 from uuid import UUID
 
-from tachyron.processing import TransformConfig, build_manifest
+from tachyron.processing import build_manifest
 
 try:
     import grpc
@@ -132,23 +132,27 @@ def _coordinate(
 
 
 def _run_worker(
-    args: argparse.Namespace, credentials: grpc.ChannelCredentials, stop: Event
+    args: argparse.Namespace,
+    credentials: grpc.ChannelCredentials,
+    stop: Event,
+    pipeline: str,
 ) -> int:
     with TemporaryDirectory(dir=args.scratch, prefix="tachyron-remote-") as scratch:
         with grpc.secure_channel(
             args.target, credentials, options=wire.OPTIONS
         ) as channel:
-            worker = Worker(channel, args.id, Path(scratch))
+            worker = Worker(channel, args.id, Path(scratch), pipeline)
             run = worker.run_continuous if args.mode == "stream-worker" else worker.run
             run(stop)
         return 0 if not stop.is_set() else 1
 
 
 def _dispatch(args: argparse.Namespace, stop: Event) -> int:
+    pipeline = wire.configured_pipeline()
     ca, cert, key = args.ca.read_bytes(), args.cert.read_bytes(), args.key.read_bytes()
     if args.mode in ("worker", "stream-worker"):
         credentials = grpc.ssl_channel_credentials(ca, key, cert)
-        return _run_worker(args, credentials, stop)
+        return _run_worker(args, credentials, stop, pipeline)
     if not 1 <= args.timeout <= 3600:
         raise ValueError("Batch timeout must be 1-3600 seconds")
     pins = _pins(args.allow)
@@ -158,27 +162,28 @@ def _dispatch(args: argparse.Namespace, stop: Event) -> int:
     if args.mode == "distributed-coordinator":
         if (args.width is None) != (args.height is None):
             raise ValueError("Supply both transform dimensions together")
+        transform = wire.transform(
+            pipeline,
+            256 if args.width is None else args.width,
+            256 if args.height is None else args.height,
+        )
         with own_volume(args.state) as volume, connect(args.cassandra) as ledger:
             manifest = (
                 build_manifest(args.input)
                 if args.input is not None and not volume.sealed
                 else None
             )
-            config = (
-                TransformConfig(args.width, args.height)
-                if args.width is not None
-                else TransformConfig()
-                if manifest is not None
-                else None
-            )
+            explicit = args.width is not None or pipeline != wire.PIPELINE
+            config = transform if explicit or manifest is not None else None
             durable_batch = DurableBatch(
                 ledger, volume, args.batch_id.hex, manifest, config, pins
             )
             return _coordinate(args, durable_batch, credentials, stop)
+    config = wire.transform(pipeline, args.width, args.height)
     with TemporaryDirectory(dir=args.scratch, prefix="tachyron-remote-") as scratch:
         batch = Batch(
             build_manifest(args.input),
-            TransformConfig(args.width, args.height),
+            config,
             Path(scratch),
             args.output,
             pins,

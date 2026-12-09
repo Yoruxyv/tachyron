@@ -19,7 +19,7 @@ from nats.js import JetStreamContext
 from nats.js.errors import NotFoundError
 
 from tachyron.distributed.stream_observations import DeliveryObservation
-from tachyron.processing import DatasetManifest, ManifestEntry, TransformConfig
+from tachyron.processing import DatasetManifest, ManifestEntry
 from tachyron.processing.dataset import dataset_root, manifest_digest
 from tachyron.processing.models import DEFAULT_LIMITS
 from tachyron.remote import wire
@@ -28,7 +28,13 @@ from tachyron.remote.durable import DurableBatch, verify_terminal_blob
 from tachyron.remote.ledger import Ledger, Task
 from tachyron.remote.storage import BatchConflictError, durable_write, own_volume
 from tachyron.remote.stream.broker import ALERT_STREAM, check_profile
-from tachyron.remote.stream.events import CONSUMER, MAX_MESSAGE, STREAM, Event
+from tachyron.remote.stream.events import (
+    CONSUMER,
+    MAX_MESSAGE,
+    STREAM,
+    Event,
+    bind_pipeline,
+)
 
 if TYPE_CHECKING:
     from tachyron.distributed.observations import Observations
@@ -36,7 +42,6 @@ if TYPE_CHECKING:
 MAX_EVENTS = 256
 OUTPUT_BUDGET = 1024 * 1024
 CHECKPOINT_LIMIT = 64
-_CONFIG = TransformConfig()
 _SOURCE = "source"
 
 
@@ -64,15 +69,17 @@ class StreamState:
 
     sources: Path
     events: Path
+    pipeline: str = wire.PIPELINE
 
     @classmethod
-    def open(cls, root: Path) -> "StreamState":
+    def open(cls, root: Path, pipeline: str = wire.PIPELINE) -> "StreamState":
         """Verify coordinator-owned locations once under the root ownership lock."""
         sources, events = root / "source", root / "events"
+        bind_pipeline(root, pipeline, legacy=sources.exists() or events.exists())
         for path in (sources, events):
             path.mkdir(mode=0o700, exist_ok=True)
             dataset_root(path)
-        return cls(sources, events)
+        return cls(sources, events, pipeline)
 
     def manifest(self, event: Event, *, stage: bool) -> DatasetManifest:
         """Use a fixed owned staging filename, never a caller-supplied path."""
@@ -85,6 +92,8 @@ class StreamState:
 
     def admit(self, event: Event) -> Path:
         """Apply a distinct-event cap without deleting accepted work or result bytes."""
+        if event.pipeline != self.pipeline:
+            raise BatchConflictError("Event pipeline differs from the stream")
         path = self.events / event.key
         if not path.exists():
             if sum(1 for _ in self.events.iterdir()) >= MAX_EVENTS:
@@ -132,7 +141,7 @@ def _process(
             volume,
             event.key,
             manifest,
-            _CONFIG,
+            wire.transform(event.pipeline),
             workers.pins,
             output_budget=OUTPUT_BUDGET,
             on_transition=observer.transition if observer is not None else None,
@@ -311,6 +320,8 @@ def emit(row: Mapping[str, object]) -> None:
 
 
 def _existing_outcome(event: Event, state: StreamState, ledger: Ledger) -> Task | None:
+    if event.pipeline != state.pipeline:
+        raise BatchConflictError("Event pipeline differs from the stream")
     path = state.events / event.key
     if not path.is_dir():
         return None
@@ -318,7 +329,9 @@ def _existing_outcome(event: Event, state: StreamState, ledger: Ledger) -> Task 
         if not volume.admitted:
             return None
         manifest = state.manifest(event, stage=False)
-        retained, _, seal = volume.seal(event.key, manifest, _CONFIG)
+        retained, _, seal = volume.seal(
+            event.key, manifest, wire.transform(event.pipeline)
+        )
         ledger.admit(event.key, seal, resume=True)
         task = ledger.read_task(event.key, 0)
         if task.state in ("queued", "active"):

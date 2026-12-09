@@ -11,11 +11,11 @@ from tachyron.remote.wire import RejectedError
 
 
 def validate_output(path: Path, config: TransformConfig) -> None:
-    """Require a decodable single-frame grayscale PNG of the requested shape."""
+    """Require a decodable single-frame PNG of the requested shape."""
     try:
         with Image.open(path, formats=("PNG",)) as image:
             if (
-                image.mode != "L"
+                image.mode != config.output_mode
                 or image.size != (config.width, config.height)
                 or getattr(image, "n_frames", 1) != 1
             ):

@@ -102,7 +102,7 @@ class Lab:
 
 
 @pytest.fixture
-def lab(tmp_path: Path) -> Generator[Lab]:
+def lab(tmp_path: Path, request: pytest.FixtureRequest) -> Generator[Lab]:
     """Start a TLS listener for a small deterministic mixed-format batch."""
     source = tmp_path / "source"
     source.mkdir()
@@ -115,9 +115,15 @@ def lab(tmp_path: Path) -> Generator[Lab]:
     ca = issue("ca")
     server = issue("localhost", ca)
     workers = (issue("one", ca), issue("two", ca))
+    pipeline = getattr(request, "param", wire.PIPELINE)
+    config = (
+        wire.transform(pipeline)
+        if pipeline == wire.RGB_PIPELINE
+        else TransformConfig(16, 24)
+    )
     batch = Batch(
         build_manifest(source),
-        TransformConfig(16, 24),
+        config,
         scratch,
         tmp_path / "results",
         {
@@ -228,6 +234,25 @@ def test_identity_and_protocol_gate(lab: Lab) -> None:
             lambda: register(registration(version=0), timeout=3),
         )
         rejected(grpc.StatusCode.INVALID_ARGUMENT, lambda: register(registration()))
+
+
+@pytest.mark.parametrize("lab", [wire.PIPELINE, wire.RGB_PIPELINE], indirect=True)
+def test_registration_rejects_incompatible_pipeline_and_runtime(lab: Lab) -> None:
+    pipeline = lab.batch.config.pipeline
+    wrong = wire.PIPELINE if pipeline == wire.RGB_PIPELINE else wire.RGB_PIPELINE
+    with lab.channel(lab.workers[0]) as channel:
+        register = call(channel, "Register")
+        for runtime in (wire.runtime(wrong), f"{pipeline}/pillow-0"):
+            request = registration()
+            request.fields["runtime"].string_value = runtime
+            rejected(
+                grpc.StatusCode.FAILED_PRECONDITION,
+                lambda request=request: register(request, timeout=3),
+            )
+        assert not lab.batch.sessions
+        hello = registration()
+        hello.fields["runtime"].string_value = wire.runtime(pipeline)
+        assert wire.uuid_field(register(hello, timeout=3), "session")
 
 
 def test_stale_cross_session_and_cancelled_claims(lab: Lab) -> None:
@@ -389,6 +414,7 @@ def test_real_disk_exhaustion(lab: Lab) -> None:
 
 
 @pytest.mark.spawn
+@pytest.mark.parametrize("lab", [wire.PIPELINE, wire.RGB_PIPELINE], indirect=True)
 def test_two_independent_workers_have_decoded_parity(lab: Lab, tmp_path: Path) -> None:
     stop = Event()
     start = Barrier(2)
@@ -398,7 +424,7 @@ def test_two_independent_workers_have_decoded_parity(lab: Lab, tmp_path: Path) -
         scratch.mkdir()
         with lab.channel(lab.workers[index]) as channel:
             start.wait(timeout=8)
-            Worker(channel, name, scratch).run(stop)
+            Worker(channel, name, scratch, lab.batch.config.pipeline).run(stop)
         assert not list(scratch.iterdir())
 
     with ThreadPoolExecutor(max_workers=2) as threads:
@@ -415,7 +441,7 @@ def test_two_independent_workers_have_decoded_parity(lab: Lab, tmp_path: Path) -
     } == {"one", "two"}
     direct = tmp_path / "direct"
     sequential = run_sequential(
-        build_manifest(tmp_path / "source"), direct, TransformConfig(16, 24)
+        build_manifest(tmp_path / "source"), direct, lab.batch.config
     )
     assert len(sequential.outcomes) == 12
     for result in sequential.outcomes:
@@ -424,6 +450,7 @@ def test_two_independent_workers_have_decoded_parity(lab: Lab, tmp_path: Path) -
             Image.open(direct / result.output_name) as expected,
             Image.open(lab.batch.output / result.output_name) as remote,
         ):
+            assert remote.mode == lab.batch.config.output_mode
             assert (expected.mode, expected.size, expected.tobytes()) == (
                 remote.mode,
                 remote.size,

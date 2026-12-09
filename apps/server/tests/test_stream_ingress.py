@@ -65,6 +65,38 @@ def test_bound_subject_and_immutable_identity() -> None:
         Event.decode("other.producer1", original.encode())
 
 
+def test_rgb_event_keeps_a_distinct_versioned_identity() -> None:
+    gray = Event("producer1", "1" * 32, 0, b"image bytes")
+    rgb = replace(gray, pipeline=wire.RGB_PIPELINE)
+    assert Event.decode(rgb.subject, rgb.encode()) == rgb
+    assert rgb.key != gray.key
+    assert rgb.transport_id != gray.transport_id
+    assert gray.key == "31fd2e203e6152838b66792decc557e9"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux stream directory fsync")
+def test_rgb_outbox_and_consumer_cannot_be_rebound(tmp_path: Path) -> None:
+    source = tmp_path / "image"
+    source.write_bytes(b"image bytes")
+    outbox = tmp_path / "outbox"
+    state_root = tmp_path / "state"
+    outbox.mkdir()
+    state_root.mkdir()
+    event_id = uuid4()
+    rgb = stage(outbox, "producer1", event_id, 0, source, wire.RGB_PIPELINE)
+    assert stage(outbox, "producer1", event_id, 0, None, wire.RGB_PIPELINE) == rgb
+    with pytest.raises(ValueError, match="different pipeline"):
+        stage(outbox, "producer1", event_id, 0, source)
+    state = StreamState.open(state_root, wire.RGB_PIPELINE)
+    assert StreamState.open(state_root, wire.RGB_PIPELINE) == state
+    with pytest.raises(ValueError, match="different pipeline"):
+        StreamState.open(state_root)
+    with pytest.raises(BatchConflictError, match="differs"):
+        state.admit(replace(rgb, pipeline=wire.PIPELINE))
+    assert not list(state.events.iterdir())
+    assert state.admit(rgb).name == rgb.key
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux outbox directory fsync")
 def test_outbox_survives_restart_and_refuses_changed_bytes(tmp_path: Path) -> None:
     image = tmp_path / "image.png"
