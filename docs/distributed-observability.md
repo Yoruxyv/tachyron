@@ -7,9 +7,9 @@ from operator-verified historical experiments.
 
 An operator enables one distributed workload mode on the local API. Clients
 send `X-Tachyron-Request: 1` under the same Host and Origin policy as local
-operations. Every distributed route also requires the configured bearer token.
-The dashboard holds it in memory until the workspace is locked or closed.
-The token authorizes control and reads for this local single-operator preview.
+operations. The workload routes below require the configured operator bearer
+token. The dashboard holds it in page memory until the workspace is locked,
+the page is refreshed, or the tab is closed.
 For Quick Start, a local request to `/summary` with no authorization header
 still returns `401`. Its `X-Tachyron-Deployment-Mode` header gives the configured
 mode (`batch` or `stream`). The response contains no workload observations.
@@ -33,6 +33,22 @@ acceptance and broker acceptance each have their own receipts. Neither receipt
 is a processing outcome. Stream stop pauses deliveries, preserving accepted
 records. Batch stop requests cancellation under the existing fenced owner.
 Multiple starts compete for one configured workload slot.
+
+### Launcher grant endpoints
+
+The managed launcher uses these limited endpoints to open an unlocked local
+dashboard. The same local request boundary and request marker apply.
+
+| Method | Route under `/api/distributed/v1` | Authorization and result                                                                                                                  |
+| ------ | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/dashboard-grant`                | Returns only the opaque target challenge used to verify the gateway and owned API process. This probe uses the local request checks.      |
+| POST   | `/dashboard-grant`                | Requires the operator bearer and the verified challenge in `X-Tachyron-Dashboard-Target`. Issues a single-use grant for that API process. |
+| POST   | `/dashboard-grant/redeem`         | Requires the exact same HTTP origin and the grant as a bearer. Exchanges it once for the current operator token.                          |
+
+The grant expires after 60 seconds. The browser strips it from the address bar
+and keeps the exchanged token in page memory. After a refresh, run
+`open-dashboard` again or enter the operator token manually.
+[Managed launcher access](deployment-launcher.md#open-the-managed-dashboard)
 
 ## Measurement contract
 

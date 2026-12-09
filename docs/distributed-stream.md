@@ -29,18 +29,25 @@ python -m scripts.compose_preflight --mode stream --project "$project" \
   --observability --env-file "$private/compose.env"
 uv run --locked --project apps/server --extra dev python -m scripts.compose_launch start \
   --mode stream --project "$project" --config-dir "$private"
+uv run --locked --project apps/server --extra dev python -m scripts.compose_launch open-dashboard \
+  --mode stream --project "$project" --config-dir "$private"
 ```
 
 Preparation copies the approved image into the private producer mount. It
 provisions separate broker credentials for the producer, consumer and broker
-operator. Use the dashboard's `operator.token` for browser access. The dashboard
-offers events through the configured producer account. Keep broker credentials
-in their private files. [Preflight and readiness](deployment-preflight.md#readiness-after-startup)
+operator. The dashboard offers events through the configured producer account.
+Keep broker credentials in their private files.
+[Preflight and readiness](deployment-preflight.md#readiness-after-startup)
+
+`open-dashboard` opens **Distributed** in an unlocked tab. For older dashboard
+or API images, open [the dashboard](http://127.0.0.1:8000), choose **Distributed**,
+and enter `operator.token` from the private directory. After refreshing the tab,
+rerun `open-dashboard` or unlock manually.
+[Launcher access and compatibility](deployment-launcher.md#open-the-managed-dashboard)
 
 ### Offer an event and verify its result
 
-1. Open [the dashboard](http://127.0.0.1:8000), choose **Distributed**, and
-   unlock it with the private `operator.token`. Open **Stream**. Select `input`
+1. In the unlocked **Distributed** workspace, open **Stream**. Select `input`
    under **Approved stream input**, leave **Event generation** at `0`, and
    select **Offer event**. When it reports `accepted`, record the event UUID
    shown in the form, its generation and the broker sequence. If it reports

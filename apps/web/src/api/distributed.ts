@@ -248,6 +248,17 @@ export async function getQuickStartMode(signal: AbortSignal) {
     : 'unavailable';
 }
 
+/** Prefer an authenticated observation for a tab that already holds an operator token. */
+export async function getQuickStartDeployment(
+  token: string,
+  signal: AbortSignal,
+) {
+  const snapshot = token ? await getDistributed(token, signal) : null;
+  if (snapshot && snapshot !== 'locked')
+    return { mode: snapshot.mode, unlocked: true };
+  return { mode: await getQuickStartMode(signal), unlocked: false };
+}
+
 export async function getRecovery(token: string, signal: AbortSignal) {
   const response = await send('/recovery', token, signal);
   if (!response.ok)

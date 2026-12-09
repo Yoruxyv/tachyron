@@ -42,10 +42,20 @@ and dataset. Free loopback port 8000 before starting.
      --mode batch --project "$project" --config-dir "$private"
    ```
 
-4. Open [the dashboard](http://127.0.0.1:8000), choose **Distributed**, and
-   unlock it with the value from `operator.token` in the private directory.
+4. Open the running deployment with the same launcher selection. For older
+   dashboard or API images, open [the dashboard](http://127.0.0.1:8000),
+   choose **Distributed**, and enter `operator.token` from the private
+   directory. After refreshing the tab, rerun the command or unlock manually.
+   [Launcher access and compatibility](deployment-launcher.md#open-the-managed-dashboard)
+
+   ```sh
+   uv run --locked --project apps/server --extra dev python -m scripts.compose_launch open-dashboard \
+     --mode batch --project "$project" --config-dir "$private"
+   ```
+
    In **Overview**, select **Start or resume batch** to admit the configured
    dataset. Check the workload and ledger state after the request is accepted.
+
 5. In **Workers & RPC**, open **Worker readings and RPC measurements**. The
    stock pair is `worker1` and `worker2`. During the run, look for current
    **Registered** or **Busy** sessions. For a batch that finishes between

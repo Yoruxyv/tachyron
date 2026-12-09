@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from tachyron.distributed.backlog import audit_backlog
 from tachyron.distributed.contracts import PublishRequest
+from tachyron.distributed.dashboard_grant import DashboardGrant, read_operator_token
 from tachyron.distributed.observations import Observations, RunState
 from tachyron.distributed.provenance import deployment_identity
 from tachyron.distributed.stream_observations import OfferObservation
@@ -121,16 +122,10 @@ class Preview:
     def __init__(self, config: PreviewConfig) -> None:
         self.config = config
         self.topology_project = getenv("TACHYRON_TOPOLOGY_PROJECT")
-        with config.operator_token_file.open("rb") as token_file:
-            raw_token = token_file.read(131)
-        token = raw_token.rstrip(b"\r\n")
-        if (
-            len(raw_token) > 130
-            or not 32 <= len(token) <= 128
-            or any(not 33 <= char <= 126 for char in token)
-        ):
-            raise ValueError("Invalid distributed operator token")
-        self.operator_key = sha256(token).digest()
+        self.operator_key = sha256(
+            read_operator_token(config.operator_token_file)
+        ).digest()
+        self.dashboard_grant = DashboardGrant()
         folder = config.tls
         credentials = grpc.ssl_server_credentials(
             [((folder / "key.pem").read_bytes(), (folder / "cert.pem").read_bytes())],

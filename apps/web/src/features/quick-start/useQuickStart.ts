@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 
+import type { getQuickStartDeployment } from '@/api/distributed';
+
 import { deploymentGuide, distributedGuides, standaloneSteps } from './steps';
 
 /** Persist only the user's decision to finish or dismiss this version of the tour. */
 export const quickStartKey = 'tachyron.quick-start.v1';
 
 /** Own the welcome screen, step navigation, replay, and optional local persistence. */
-export function useQuickStart() {
+export function useQuickStart(operatorToken: string) {
   const [index, setIndex] = useState<number | null>(() => {
     try {
       const outcome = localStorage.getItem(quickStartKey);
@@ -16,9 +18,9 @@ export function useQuickStart() {
     }
   });
 
-  const [mode, setMode] = useState<
-    'batch' | 'stream' | 'standalone' | 'unavailable' | null
-  >(null);
+  const [deployment, setDeployment] = useState<Awaited<
+    ReturnType<typeof getQuickStartDeployment>
+  > | null>(null);
   const open = index !== null;
   useEffect(() => {
     if (!open) return;
@@ -26,23 +28,32 @@ export function useQuickStart() {
 
     async function identify() {
       try {
-        const { getQuickStartMode } = await import('@/api/distributed');
+        const { getQuickStartDeployment } = await import('@/api/distributed');
         if (owner.signal.aborted) return;
-        const detected = await getQuickStartMode(owner.signal);
-        if (!owner.signal.aborted) setMode(detected);
+        const signal = AbortSignal.any([
+          owner.signal,
+          AbortSignal.timeout(5000),
+        ]);
+        const detected = await getQuickStartDeployment(operatorToken, signal);
+        if (!owner.signal.aborted) setDeployment(detected);
       } catch {
-        if (!owner.signal.aborted) setMode('unavailable');
+        if (!owner.signal.aborted)
+          setDeployment({ mode: 'unavailable', unlocked: false });
       }
     }
 
     void identify();
     return () => owner.abort();
-  }, [open]);
+  }, [open, operatorToken]);
 
+  const mode = deployment?.mode;
   const distributed =
     mode === 'batch' || mode === 'stream' ? distributedGuides[mode] : null;
-  const steps = distributed?.steps ?? standaloneSteps;
-  const step = index === null ? undefined : steps[index];
+  const guidance = distributed?.steps ?? standaloneSteps;
+  const steps = deployment?.unlocked ? guidance.slice(1) : guidance;
+  const stepCount = steps.length;
+  const visibleIndex = index === null ? null : Math.min(index, stepCount - 1);
+  const step = visibleIndex === null ? undefined : steps[visibleIndex];
 
   function close(outcome: 'dismissed' | 'completed') {
     try {
@@ -51,15 +62,15 @@ export function useQuickStart() {
       // Storage restrictions must leave dismissal and replay usable in this tab.
     }
     setIndex(null);
-    setMode(null);
+    setDeployment(null);
   }
 
   return {
-    index,
+    index: visibleIndex,
     step,
     previewView: mode === 'standalone' ? step?.view : undefined,
-    stepCount: steps.length,
-    loading: mode === null,
+    stepCount,
+    loading: deployment === null,
     title: distributed?.title ?? 'Welcome to Tachyron',
     intro:
       distributed?.intro ??
@@ -69,19 +80,17 @@ export function useQuickStart() {
     guide:
       distributed?.guide ?? (mode === 'unavailable' ? deploymentGuide : null),
     replay: () => {
-      setMode(null);
+      setDeployment(null);
       setIndex(-1);
     },
     next: () =>
       setIndex((current) =>
-        current === null || mode === null
+        current === null || deployment === null
           ? current
-          : Math.min(current + 1, steps.length - 1),
+          : Math.min(current + 1, stepCount - 1),
       ),
     back: () =>
-      setIndex((current) =>
-        current === null ? null : Math.max(current - 1, -1),
-      ),
+      setIndex(visibleIndex === null ? null : Math.max(visibleIndex - 1, -1)),
     close,
   };
 }

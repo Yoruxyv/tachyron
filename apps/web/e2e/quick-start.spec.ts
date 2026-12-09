@@ -139,6 +139,8 @@ for (const [mode, action, guide] of [
     await expect(
       dialog.getByRole('heading', { name: 'Unlock Distributed' }),
     ).toBeFocused();
+    await expect(dialog.getByText(/open-dashboard/u)).toBeVisible();
+    await expect(dialog.getByText(/operator\.token/u)).toBeVisible();
     await page.keyboard.press('Shift+Tab');
     await expect(dialog.getByRole('button', { name: 'Next' })).toBeFocused();
     await page.keyboard.press('Tab');

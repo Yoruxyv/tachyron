@@ -75,8 +75,9 @@ and mutual trust checks already in preflight. Generated leaves are valid for
 90 days. Preparation and startup never rotate existing credentials.
 
 The dashboard operator token is written to `operator.token` in the private
-directory. Read it locally and paste it into the Distributed workspace. The
-dashboard keeps this value in memory. For stream, broker credentials are
+directory. On deployments with grant support, use the launcher to open the
+Distributed workspace without copying the token. Manual entry remains available.
+The dashboard keeps the token in page memory. For stream, broker credentials are
 separate from the dashboard token and scope each identity to its own reply
 inbox and the broker subjects it needs.
 
@@ -143,6 +144,25 @@ uv run --locked --project apps/server --extra dev python -m scripts.compose_laun
 For stream, set the selection to the original stream project, private directory
 and topology flag. For a customized standalone project, repeat its original
 `--project` and `--env-file` flags. Use the same local engine and checkout.
+
+### Open the managed dashboard
+
+With the batch or stream deployment running, reuse its original selection:
+
+```powershell
+uv run --locked --project apps/server --extra dev python -m scripts.compose_launch open-dashboard @selection
+```
+
+The launcher verifies the ownership receipt, loopback publication, and that the
+gateway reaches the owned API process. It opens the default browser with a
+single-use grant that expires after 60 seconds. The browser removes the grant
+from the address bar and keeps the exchanged operator token in page memory.
+Refresh or close the page and run the command again. Token rotation and API
+restart invalidate outstanding grants.
+
+Both the running dashboard and API images must support grants. An older
+deployment can still use manual token entry. The command leaves its receipt and
+containers intact, and a launcher restart alone does not upgrade its images.
 
 | Command   | Effect                                                                                      |
 | --------- | ------------------------------------------------------------------------------------------- |

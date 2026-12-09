@@ -111,7 +111,8 @@ export const deploymentGuide = {
 const unlock: Step = {
   title: 'Unlock Distributed',
   notes: [
-    'Open Distributed and use the local operator token to unlock the workspace. For a managed project, read operator.token from its private configuration directory.',
+    'For a running managed deployment with grant support, run open-dashboard with its original launcher options. Run it again after refreshing the page.',
+    'On an older deployment, open Distributed and enter the operator token from its private operator.token file.',
   ],
 };
 
