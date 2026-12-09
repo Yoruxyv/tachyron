@@ -15,17 +15,13 @@ from time import monotonic, time
 from typing import Protocol, TypedDict, cast
 from uuid import uuid4
 
+from tachyron.distributed.contracts import HISTORY_PAGE_LIMIT, RetentionError
 from tachyron.remote.storage import durable_write
 
 RETENTION_AGE = 14 * 24 * 60 * 60
 CAPACITY = 128 * 2**20
 RECORD_BYTES = 4096
-PAGE_LIMIT = 32
 _FILES = {"binding.json", ".binding.json.tmp", "history.db", "history.db-journal"}
-
-
-class RetentionError(RuntimeError):
-    """A safe public reason why history is unavailable."""
 
 
 class _Filesystem(Protocol):
@@ -381,7 +377,7 @@ class Store:
             self.db.execute(
                 "SELECT sequence,record FROM records WHERE sequence > ? AND retained > ? "
                 "ORDER BY sequence LIMIT ?",
-                (after, self.now() - RETENTION_AGE, min(limit, PAGE_LIMIT) + 1),
+                (after, self.now() - RETENTION_AGE, min(limit, HISTORY_PAGE_LIMIT) + 1),
             ).fetchall(),
         )
         return {

@@ -15,11 +15,14 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
 from tachyron.distributed.cassandra_diagnostics import cassandra_view
-from tachyron.distributed.contracts import PublishRequest
+from tachyron.distributed.contracts import (
+    HISTORY_PAGE_LIMIT,
+    PublishRequest,
+    RetentionError,
+)
 from tachyron.distributed.dashboard_grant import read_operator_token
 from tachyron.distributed.matched_performance import performance_view, read_study
 from tachyron.distributed.resources import node_resources
-from tachyron.distributed.retention_store import PAGE_LIMIT, RetentionError
 from tachyron.distributed.topology import topology_view
 from tachyron.processing import ProcessingError
 
@@ -170,7 +173,7 @@ def evidence(request: Request) -> JSONResponse:
 def history(
     request: Request,
     after: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
-    limit: Annotated[int, Query(ge=1, le=PAGE_LIMIT)] = PAGE_LIMIT,
+    limit: Annotated[int, Query(ge=1, le=HISTORY_PAGE_LIMIT)] = HISTORY_PAGE_LIMIT,
     store_id: Annotated[UUID | None, Query()] = None,
 ) -> JSONResponse:
     """Return one authenticated page of explicitly historical observations."""

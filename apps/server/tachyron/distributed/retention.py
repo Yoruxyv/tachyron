@@ -10,8 +10,9 @@ from threading import Event, Thread
 from time import monotonic, time
 from typing import TYPE_CHECKING
 
+from tachyron.distributed.contracts import RetentionError
 from tachyron.distributed.provenance import read_deployment_identity
-from tachyron.distributed.retention_store import RetentionError, Store, open_store
+from tachyron.distributed.retention_store import Store, open_store
 
 if TYPE_CHECKING:
     from tachyron.distributed.observations import Observations

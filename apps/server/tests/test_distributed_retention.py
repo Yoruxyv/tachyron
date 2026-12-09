@@ -19,11 +19,11 @@ from fastapi.testclient import TestClient
 
 from tachyron import api
 from tachyron.distributed import retention, retention_store
+from tachyron.distributed.contracts import RetentionError
 from tachyron.distributed.observations import Observations
 from tachyron.distributed.retention_store import (
     RETENTION_AGE,
     Binding,
-    RetentionError,
     Store,
     _connect,
     _seed,

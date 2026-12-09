@@ -5,6 +5,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+HISTORY_PAGE_LIMIT = 32
+
+
+class RetentionError(RuntimeError):
+    """A safe public reason why history is unavailable."""
+
 
 class PublishRequest(BaseModel):
     """Offer only an approved input or a previously staged logical event."""
