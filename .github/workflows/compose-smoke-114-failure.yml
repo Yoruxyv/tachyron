@@ -1,0 +1,91 @@
+name: One-time Compose smoke failure and cancellation proof
+
+on:
+  push:
+    branches: [test/compose-smoke-114-failure]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Compose smoke / failure
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      PROBE_MODE: failure
+      PYTHONDONTWRITEBYTECODE: '1'
+    defaults:
+      run:
+        working-directory: product
+        shell: bash
+    steps:
+      - name: Check out the immutable acceptance harness
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - name: Check out the exact merged product
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: eb417251dd78f0ed427634217840d6fc6c234058
+          path: product
+          persist-credentials: false
+      - name: Prepare unrelated inventory sentinel
+        run: |
+          umask 077
+          PYTHONPATH="$PWD" python3 ../harness/.github/validation/compose-smoke-114/smoke-probe.py init "$RUNNER_TEMP/compose-114"
+      - name: Measure the deliberate output mismatch
+        if: env.PROBE_MODE == 'failure'
+        run: |
+          PYTHONPATH="$PWD" python3 ../harness/.github/validation/compose-smoke-114/smoke-probe.py failure "$RUNNER_TEMP/compose-114" > "$RUNNER_TEMP/compose-114/driver.log" 2>&1
+      - name: Start smoke and hold the partially stopped checkpoint
+        if: env.PROBE_MODE == 'cancellation'
+        run: |
+          PYTHONPATH="$PWD" python3 ../harness/.github/validation/compose-smoke-114/smoke-probe.py start "$RUNNER_TEMP/compose-114"
+      - name: Publish the cancellation handshake
+        if: env.PROBE_MODE == 'cancellation'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compose-smoke-cancel-ready
+          path: ${{ runner.temp }}/compose-114/cancel-ready.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Await normal GitHub Actions cancellation
+        if: env.PROBE_MODE == 'cancellation'
+        run: |
+          export PYTHONPATH="$PWD"
+          exec python3 ../harness/.github/validation/compose-smoke-114/smoke-probe.py wait "$RUNNER_TEMP/compose-114"
+      - name: Verify the cancelled smoke writer is quiescent
+        if: always() && env.PROBE_MODE == 'cancellation'
+        run: |
+          PYTHONPATH="$PWD" python3 ../harness/.github/validation/compose-smoke-114/smoke-probe.py quiesce "$RUNNER_TEMP/compose-114"
+      - name: Clean up an interrupted smoke run
+        if: ${{ always() }}
+        run: |
+          evidence="$RUNNER_TEMP/compose-smoke"
+          if [[ ! -f "$evidence/project.txt" || -f "$evidence/cleanup.txt" ]]; then
+            exit 0
+          fi
+          read -r project < "$evidence/project.txt"
+          [[ "$project" =~ ^tachyron-smoke-[a-f0-9]{32}$ ]] || exit 1
+          timeout 15s docker compose -f compose.yaml -p "$project" logs --no-color --tail 100 \
+            > "$evidence/interrupted.log" 2>&1 || true
+          timeout 60s docker compose -f compose.yaml -p "$project" down --volumes --rmi local --timeout 20
+      - name: Verify cleanup and seal sanitized evidence
+        id: seal
+        if: ${{ always() }}
+        env:
+          RUN_CANCELLED: ${{ job.status == 'cancelled' }}
+        run: |
+          PYTHONPATH="$PWD" python3 ../harness/.github/validation/compose-smoke-114/smoke-probe.py seal "$RUNNER_TEMP/compose-114" "$PROBE_MODE" "$RUN_CANCELLED"
+      - name: Retain Compose failure evidence
+        if: ${{ (failure() || cancelled()) && steps.seal.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: standalone-compose-failure
+          path: ${{ runner.temp }}/compose-smoke/
+          retention-days: 7
+          if-no-files-found: error
