@@ -9,6 +9,7 @@ from collections.abc import Generator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
 from importlib import import_module
+from itertools import takewhile
 from pathlib import Path
 from time import monotonic, time
 from typing import Protocol, TypedDict, cast
@@ -273,9 +274,12 @@ class Store:
 
     def now(self) -> float:
         """Advance retention independently of observer scopes and backward UTC steps."""
-        self.age_clock = max(
-            self.age_clock, time(), self.anchor + monotonic() - self.anchor_mono
-        )
+        tick = monotonic()
+        wall = time()
+        estimate = self.anchor + tick - self.anchor_mono
+        if wall > estimate:
+            self.anchor, self.anchor_mono = wall, tick
+        self.age_clock = max(self.age_clock, wall, estimate)
         return self.age_clock
 
     def _delete(
@@ -294,14 +298,18 @@ class Store:
         )
 
     def _expire(self, mark: Watermark, now: float) -> Watermark:
-        rows = cast(
-            "list[tuple[int, int]]",
+        oldest = cast(
+            "list[tuple[int, int, float]]",
             self.db.execute(
-                "SELECT sequence,charge FROM records WHERE retained <= ? ORDER BY sequence LIMIT 128",
-                (now - RETENTION_AGE,),
+                "SELECT sequence,charge,retained FROM records ORDER BY sequence LIMIT 128"
             ).fetchall(),
         )
-        return self._delete(mark, rows, age=True)
+        cutoff = now - RETENTION_AGE
+        expired = [
+            (seq, charge)
+            for seq, charge, _ in takewhile(lambda row: row[2] <= cutoff, oldest)
+        ]
+        return self._delete(mark, expired, age=True)
 
     def _make_room(self, mark: Watermark, charge: int) -> Watermark:
         excess = mark.bytes_used + charge - self.row_budget

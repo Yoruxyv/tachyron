@@ -102,6 +102,20 @@ def test_expiry_without_ingress_and_backwards_wall_clock(
     ]
 
 
+def test_expiry_clock_advances_after_forward_correction(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wall = store.anchor + RETENTION_AGE * 2
+    tick = store.anchor_mono
+    monkeypatch.setattr(retention_store, "time", lambda: wall)
+    monkeypatch.setattr(retention_store, "monotonic", lambda: tick)
+    store.append({"after_wall_correction": True})
+    tick += RETENTION_AGE + 1
+    wall -= RETENTION_AGE * 2
+    store.expire()
+    assert store.mark.age_removed == 1
+
+
 def _hold_uncommitted(path: Path, ready: ProcessEvent) -> None:
     with closing(sqlite3.connect(path)) as db:
         db.execute("DELETE FROM records")
