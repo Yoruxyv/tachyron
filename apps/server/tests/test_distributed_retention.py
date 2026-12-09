@@ -12,21 +12,27 @@ from multiprocessing.synchronize import Event as ProcessEvent
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
 from tachyron import api
-from tachyron.distributed import retention, retention_store
+from tachyron.distributed import observations, retention, retention_store, runtime
 from tachyron.distributed.contracts import RetentionError
-from tachyron.distributed.observations import Observations
+from tachyron.distributed.observations import (
+    STALE_SECONDS,
+    Observations,
+    WorkerObservation,
+)
 from tachyron.distributed.retention_store import (
     RETENTION_AGE,
     Binding,
     Store,
     _connect,
     _seed,
+    _verify_protected_paths,
     mount_budget,
     open_store,
 )
@@ -60,16 +66,16 @@ def test_eviction_commits_with_publication(store: Store) -> None:
         store.page(0, 1, _OTHER)
 
 
+def _deny_watermark_update(action: int, table: str | None, *_args: str | None) -> int:
+    if action == sqlite3.SQLITE_UPDATE and table == "watermark":
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
 def test_history_write_failure_rolls_back_eviction(store: Store) -> None:
     store.append({"a": 1})
     store.append({"a": 2})
-
-    def authorizer(action: int, table: str | None, *_args: str | None) -> int:
-        if action == sqlite3.SQLITE_UPDATE and table == "watermark":
-            return sqlite3.SQLITE_DENY
-        return sqlite3.SQLITE_OK
-
-    store.db.set_authorizer(authorizer)
+    store.db.set_authorizer(_deny_watermark_update)
     with pytest.raises(sqlite3.DatabaseError):
         store.append({"a": 3})
     store.db.set_authorizer(None)
@@ -150,6 +156,157 @@ def test_interrupted_transaction_keeps_committed_prefix(
         ]
 
 
+def _read_expired_before_pruning(
+    path: Path, binding: Binding, cutoff_clock: float, ready: ProcessEvent
+) -> None:
+    with (
+        patch.object(retention_store, "time", return_value=cutoff_clock),
+        closing(_connect(path, _BUDGET)) as db,
+    ):
+        store = Store(db, binding, 384)
+        assert store.page(0, 1, None)["records"] == []
+        assert db.execute("SELECT count(*) FROM records").fetchone() == (1,)
+        assert store.mark.pruned_through == 0
+        ready.set()
+        Event().wait(20)
+
+
+def test_history_cutoff_survives_interruption_before_pruning(
+    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.append({"formerly_visible": True})
+    assert store.page(0, 1, None)["records"]
+    path = tmp_path / "history.db"
+    prior_clock = store.mark.age_clock
+    forward_clock = prior_clock + RETENTION_AGE + 1
+    context = get_context("spawn")
+    ready = context.Event()
+    child = context.Process(
+        target=_read_expired_before_pruning,
+        args=(path, store.binding, forward_clock, ready),
+    )
+    child.start()
+    try:
+        assert ready.wait(10)
+    finally:
+        child.kill()
+        child.join(5)
+        assert not child.is_alive()
+        child.close()
+
+    monkeypatch.setattr(retention_store, "time", lambda: prior_clock - 100)
+    with closing(_connect(path, _BUDGET)) as db:
+        restarted = Store(db, store.binding, 384)
+        assert restarted.mark.age_clock >= forward_clock
+        assert restarted.mark.age_removed == 0
+        assert db.execute("SELECT count(*) FROM records").fetchone() == (1,)
+        db.set_authorizer(_deny_watermark_update)
+        assert restarted.page(0, 1, None)["records"] == []
+        db.set_authorizer(None)
+        restarted.expire()
+        assert restarted.mark.age_removed == restarted.mark.pruned_through == 1
+        assert db.execute("SELECT count(*) FROM records").fetchone() == (0,)
+
+
+def test_history_cutoff_requires_commit(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.append({"before_correction": True})
+    saved = store.mark
+    monkeypatch.setattr(
+        retention_store, "time", lambda: saved.age_clock + RETENTION_AGE + 1
+    )
+    store.db.set_authorizer(_deny_watermark_update)
+    with pytest.raises(sqlite3.DatabaseError):
+        store.page(0, 1, None)
+    store.db.set_authorizer(None)
+    assert store.mark == saved
+    assert store.db.execute("SELECT count(*) FROM records").fetchone() == (1,)
+    assert store.page(0, 1, None)["records"] == []
+
+
+def test_protected_paths_must_be_disjoint_across_mount_boundaries(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "retention"
+    root.mkdir()
+    nested = root / "credentials"
+    nested.touch()
+    sibling = tmp_path / "workload"
+    sibling.mkdir()
+    # Simulate a separate ext4 device to isolate the containment checks.
+    other_device = tmp_path.stat().st_dev + 1
+    _verify_protected_paths(root, other_device, (sibling,))
+    for protected in (nested, root, tmp_path):
+        with pytest.raises(RetentionError, match="storage_not_independently_capped"):
+            _verify_protected_paths(root, other_device, (protected,))
+    with pytest.raises(RetentionError, match="storage_not_independently_capped"):
+        _verify_protected_paths(root, sibling.stat().st_dev, (sibling,))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux retention mount aliases")
+def test_protected_paths_check_symlink_locations_and_targets(tmp_path: Path) -> None:
+    root = tmp_path / "history"
+    root.mkdir()
+    nested = root / "nested"
+    nested.touch()
+    outside = tmp_path / "outside"
+    outside.touch()
+    alias_inside = root / "credential"
+    alias_inside.symlink_to(outside)
+    alias_outside = tmp_path / "alias"
+    alias_outside.symlink_to(nested)
+    other_device = tmp_path.stat().st_dev + 1
+    for protected in (alias_inside, alias_outside):
+        with pytest.raises(RetentionError, match="storage_not_independently_capped"):
+            _verify_protected_paths(root, other_device, (protected,))
+
+
+def test_stream_retention_protects_both_credentials_and_every_configured_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = runtime.PreviewConfig(
+        mode="stream",
+        state=tmp_path / "state",
+        cassandra=["db1"],
+        tls=tmp_path / "tls",
+        operator_token_file=tmp_path / "token",
+        broker=runtime.BrokerConfig(
+            consumer_password=tmp_path / "consumer",
+            producer="producer",
+            producer_password=tmp_path / "producer",
+            outbox=tmp_path / "outbox",
+            inputs={"first": tmp_path / "input1", "second": tmp_path / "input2"},
+        ),
+    )
+    preview = runtime.Preview.__new__(runtime.Preview)
+    preview.config = config
+    preview.obs = Observations("stream", (), _ID)
+    captured: list[Path] = []
+
+    def collect_paths(
+        _root: Path, _state: Path, _obs: Observations, protected: tuple[Path, ...]
+    ) -> None:
+        captured.extend(protected)
+
+    monkeypatch.setattr(runtime, "Retention", collect_paths)
+    preview.enable_retention(tmp_path / "history", (tmp_path / "api",))
+    assert set(captured) == {
+        tmp_path / name
+        for name in (
+            "api",
+            "state",
+            "tls",
+            "token",
+            "outbox",
+            "consumer",
+            "producer",
+            "input1",
+            "input2",
+        )
+    }
+
+
 def test_missing_mount_cannot_use_a_shared_ordinary_directory(tmp_path: Path) -> None:
     with pytest.raises(RetentionError, match="storage_not_independently_capped"):
         mount_budget(tmp_path, ())
@@ -208,6 +365,64 @@ def test_observation_snapshot_is_best_effort() -> None:
         "counter_sample_utc": None,
         "observed_successes": None,
         "observed_terminal": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("snapshot_age", "last_contact_age", "unconfirmed", "expected"),
+    [
+        (1.0, 2.0, False, "observed"),
+        (1.0, STALE_SECONDS - 1.0, False, "stale"),
+        (float(STALE_SECONDS), 0.0, False, "stale"),
+        (1.0, 2.0, True, "indeterminate"),
+    ],
+)
+def test_retained_worker_status_uses_capture_time(
+    snapshot_age: float,
+    last_contact_age: float,
+    unconfirmed: bool,
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(observations, "monotonic", lambda: 100 + snapshot_age)
+    obs = Observations("stream", ())
+    obs.sampled = 100.0
+    obs.sampled_at = 500.0
+    obs.read_unconfirmed = unconfirmed
+    obs.workers = (
+        WorkerObservation(
+            identity="worker",
+            incarnation="session",
+            capacity=1,
+            last_contact_age_seconds=last_contact_age,
+            busy=True,
+            status="observed",
+            rss_bytes=None,
+            cpu_core_percent=None,
+            interval_seconds=None,
+            execution_samples=None,
+            rpc_samples=None,
+            rpc_elapsed_seconds=None,
+            transfer_bytes=None,
+            transfer_elapsed_seconds=None,
+        ),
+    )
+
+    sample = obs.retention_sample()
+    assert sample is not None
+    source_status = (
+        expected if unconfirmed or snapshot_age >= STALE_SECONDS else "observed"
+    )
+    assert sample["workers"] == {
+        "status": source_status,
+        "source_utc": 500.0,
+        "sessions": [
+            {
+                "identity": "worker",
+                "status": expected,
+                "busy": True if expected == "observed" else None,
+            }
+        ],
     }
 
 

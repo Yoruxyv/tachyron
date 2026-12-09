@@ -163,6 +163,8 @@ class Preview:
                 *paths,
                 self.config.broker.outbox,
                 self.config.broker.consumer_password,
+                self.config.broker.producer_password,
+                *self.config.broker.inputs.values(),
             )
         self.retention = Retention(root, self.config.state, self.obs, paths)
 

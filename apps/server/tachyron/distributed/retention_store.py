@@ -100,10 +100,7 @@ def mount_budget(root: Path, protected: tuple[Path, ...]) -> int:
     device = f"{linux.major(stat.st_dev)}:{linux.minor(stat.st_dev)}"
     if left[2:4] != [device, "/"] or right[0] != "ext4":
         raise RetentionError("storage_not_independently_capped")
-    for path in protected:
-        other = path.resolve(strict=True)
-        if other.stat().st_dev == stat.st_dev or root in other.parents:
-            raise RetentionError("storage_not_independently_capped")
+    _verify_protected_paths(root, stat.st_dev, protected)
     with Path(f"/sys/dev/block/{device}/size").open(encoding="ascii") as size:
         capacity = int(size.read(32).strip()) * 512
     usage = linux.statvfs(root)
@@ -111,6 +108,18 @@ def mount_budget(root: Path, protected: tuple[Path, ...]) -> int:
     if not 16 * 2**20 <= filesystem_bytes <= capacity <= CAPACITY:
         raise RetentionError("storage_not_independently_capped")
     return filesystem_bytes // 3
+
+
+def _verify_protected_paths(
+    root: Path, device: int, protected: tuple[Path, ...]
+) -> None:
+    for path in protected:
+        resolved = path.resolve(strict=True)
+        for location in (Path(os.path.normpath(path.absolute())), resolved):
+            if location.is_relative_to(root) or root.is_relative_to(location):
+                raise RetentionError("storage_not_independently_capped")
+        if resolved.stat().st_dev == device:
+            raise RetentionError("storage_not_independently_capped")
 
 
 def _binding(directory: Path, deployment: str, profile: str) -> Binding:
@@ -368,6 +377,31 @@ class Store:
             self.db.execute("UPDATE watermark SET value=?", (json.dumps(asdict(mark)),))
         self.mark = mark
 
+    def _page_cutoff(self) -> float:
+        now = self.now()
+        cutoff = now - RETENTION_AGE
+        committed = self.mark.age_clock - RETENTION_AGE
+        oldest = self.db.execute(
+            "SELECT retained FROM records ORDER BY sequence LIMIT 1"
+        ).fetchone()
+        if oldest is None or oldest[0] > cutoff or cutoff <= committed:
+            return cutoff
+        if (
+            self.db.execute(
+                "SELECT 1 FROM records WHERE retained > ? AND retained <= ? LIMIT 1",
+                (committed, cutoff),
+            ).fetchone()
+            is not None
+        ):
+            # Commit newly hidden history before the caller can observe the gap.
+            mark = replace(self.mark, age_clock=now)
+            with self.db:
+                self.db.execute(
+                    "UPDATE watermark SET value=?", (json.dumps(asdict(mark)),)
+                )
+            self.mark = mark
+        return cutoff
+
     def page(self, after: int, limit: int, store_id: str | None) -> dict[str, object]:
         """Return bounded historical data without holding a read across HTTP sends."""
         if store_id is not None and store_id != self.binding["store_id"]:
@@ -377,7 +411,7 @@ class Store:
             self.db.execute(
                 "SELECT sequence,record FROM records WHERE sequence > ? AND retained > ? "
                 "ORDER BY sequence LIMIT ?",
-                (after, self.now() - RETENTION_AGE, min(limit, HISTORY_PAGE_LIMIT) + 1),
+                (after, self._page_cutoff(), min(limit, HISTORY_PAGE_LIMIT) + 1),
             ).fetchall(),
         )
         return {

@@ -160,6 +160,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         (
                             manager.directory,
                             manager.catalog.root,
+                            configuration.distributed_config,
                             *configuration.datasets.values(),
                         ),
                     )

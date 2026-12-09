@@ -27,26 +27,31 @@ detach and remount.
 [Persistent-cap proof](https://github.com/Yoruxyv/tachyron/actions/runs/48268961353)
 
 The service verifies a whole ext4 mount and its block-device size. It checks
-that the filesystem is separate from workload state, API data, and configured
-inputs. If the mount or verified deployment identity is unavailable, the
-history endpoint reports the failure while the live API continues. Keep the
-service stopped while moving or administering the retention filesystem.
+that the filesystem is separate from workload state, API data, deployment
+configuration, credentials, and all configured inputs. The retention mount
+and each protected path must be disjoint in both directions. If the mount or
+verified deployment identity is unavailable, the history endpoint reports the
+failure while the live API continues. Keep the service stopped while moving or
+administering the retention filesystem.
 
 ## Storage and time
 
 One background sampler copies a bounded view every 30 seconds. The underlying
 sources keep their capture times and coverage. A stale or missing value stays
 unavailable. Broker pending is a gauge, and observed task counts describe the
-current observation scope. A sample does not establish throughput or a
-continuous event log.
+current observation scope. Worker session status describes freshness at the
+historical sample time. A stale or unconfirmed session has no busy value, and
+its source timestamp identifies the last worker capture. A sample does not
+establish throughput or a continuous event log.
 
 SQLite commits observations, sequence numbers, and eviction metadata in one
 transaction. The store retains at most 14 days of observations, subject to
 earlier size eviction. Idle maintenance prunes expired records even when no
-workload is admitted. History reads filter expired rows while pruning catches
-up. Deleted rows release database pages for reuse. The separate block device
-enforces the peak allocation across the database, journals, and auxiliary
-files.
+workload is admitted. A history read commits any newly applied expiry cutoff
+before returning filtered results. The cutoff survives a restart before idle
+pruning has removed those rows. Deleted rows release database pages for reuse.
+The separate block device enforces the peak allocation across the database,
+journals, and auxiliary files.
 
 Each observer scope has monotonic elapsed offsets and UTC capture labels. The
 retention clock advances through wall-clock steps backwards while the process

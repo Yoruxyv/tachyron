@@ -95,6 +95,27 @@ class WorkerObservation:
     measurements: dict[str, int] | None = None
 
 
+def _retained_worker(
+    worker: WorkerObservation, snapshot_age: float | None, source_status: str
+) -> dict[str, object]:
+    status = worker.status
+    contact_age = worker.last_contact_age_seconds
+    if worker.incarnation is not None:
+        if source_status != "observed":
+            status = source_status
+        elif (
+            contact_age is not None
+            and snapshot_age is not None
+            and contact_age + snapshot_age >= STALE_SECONDS
+        ):
+            status = "stale"
+    return {
+        "identity": worker.identity,
+        "status": status,
+        "busy": worker.busy if status == "observed" else None,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class Sample:
     """One raw counter sample within a single observer clock scope."""
@@ -524,9 +545,8 @@ class Observations:
             now = monotonic()
             elapsed = now - self.started
             utc = time()
-            ledger = self._ledger_status(
-                None if self.sampled is None else now - self.sampled
-            )
+            snapshot_age = None if self.sampled is None else now - self.sampled
+            ledger = self._ledger_status(snapshot_age)
             broker = self._broker_status(now)
             sample = self.samples[-1] if self.samples else None
             workers = self.workers
@@ -541,6 +561,11 @@ class Observations:
             state = self.state
         finally:
             self.lock.release()
+        worker_status = (
+            ledger
+            if any(worker.incarnation is not None for worker in workers[:8])
+            else "unavailable"
+        )
         return {
             "type": "sample",
             "clock_scope": self.boot,
@@ -561,16 +586,10 @@ class Observations:
                 else None,
             },
             "workers": {
-                "status": ledger
-                if any(worker.incarnation for worker in workers[:8])
-                else "unavailable",
-                "source_utc": worker_at if workers else None,
+                "status": worker_status,
+                "source_utc": worker_at if worker_status != "unavailable" else None,
                 "sessions": [
-                    {
-                        "identity": worker.identity,
-                        "status": worker.status,
-                        "busy": worker.busy,
-                    }
+                    _retained_worker(worker, snapshot_age, worker_status)
                     for worker in workers[:8]
                 ],
             },
