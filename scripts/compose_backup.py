@@ -297,7 +297,15 @@ def transfer(
             f"{UID}:{UID}",
             "--mount",
             mount if writing else f"{mount},readonly",
-            *(["-i"] if writing else []),
+            *(
+                [
+                    "-i",
+                    "--label",
+                    f"org.tachyron.restore-project={selected.plan.project}",
+                ]
+                if writing
+                else []
+            ),
             "--entrypoint",
             "/app/.venv/bin/python",
             image,

@@ -191,6 +191,49 @@ def test_preflight_shares_interpolation_with_start(
     assert list(map(str, plan.files)) == [
         value for value in actual[1] if value.endswith(".yaml")
     ]
+    assert launch.ownership.read_receipt(tmp_path / "ownership.json") == {
+        "selection": "selection",
+        "resources": "resources",
+    }
+
+
+@pytest.mark.parametrize("interruption", ["compose", "partial-stack", "no-publication"])
+def test_fresh_start_never_completes_unconfirmed_ownership(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    simulated_receipt: None,
+    interruption: str,
+) -> None:
+    path = tmp_path / "ownership.json"
+    monkeypatch.setattr(launch, "startup_lock", nullcontext)
+    monkeypatch.setattr(launch, "docker_client", Mock())
+    monkeypatch.setattr(launch, "check_startup", Mock(return_value={}))
+    monkeypatch.setattr(launch, "check_namespace", Mock())
+
+    def start_stack(*_args: object) -> None:
+        assert launch.ownership.read_receipt(path) == {
+            "selection": "selection",
+            "resources": None,
+        }
+        if interruption == "compose":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(launch, "start_stack", start_stack)
+    observation = launch.ownership.Observation(
+        "resources",
+        "partial" if interruption == "partial-stack" else "running",
+        interruption != "no-publication",
+        frozenset(),
+    )
+    monkeypatch.setattr(launch.ownership, "observe", Mock(return_value=observation))
+    running = Mock()
+    monkeypatch.setattr(launch, "check_running", running)
+    assert launch.main(["start"]) == (130 if interruption == "compose" else 1)
+    assert launch.ownership.read_receipt(path) == {
+        "selection": "selection",
+        "resources": None,
+    }
+    running.assert_not_called()
 
 
 def test_changed_interpolation_refuses_startup(

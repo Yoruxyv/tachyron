@@ -119,8 +119,12 @@ def test_unverified_deployment_can_be_inspected_but_not_stopped(
         owner.reserve(receipt, "selection")
     monkeypatch.setattr(owner, "scoped_states", Mock(return_value=(2, 1, 1, 2)))
     assert launch.main(["status"]) == 0
-    assert "1/2 running containers" in capsys.readouterr().out
-    assert launch.main(["stop"]) == 1
+    status = capsys.readouterr().out
+    assert "1/2 running containers" in status
+    if registered:
+        assert "Startup or restore has a pending ownership receipt" in status
+    for action in ("stop", "resume", "restart"):
+        assert launch.main([action]) == 1
     controller[0].assert_not_called()
     controller[1].assert_not_called()
 
