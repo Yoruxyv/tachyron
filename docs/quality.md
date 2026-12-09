@@ -208,7 +208,7 @@ Install [actionlint 1.7.12](https://github.com/rhysd/actionlint/releases/tag/v1.
 and run:
 
 ```powershell
-actionlint .github/workflows/quality.yml .github/workflows/links.yml .github/workflows/security.yml .github/workflows/pr-labeler.yml
+actionlint .github/workflows/quality.yml .github/workflows/links.yml .github/workflows/security.yml .github/workflows/pr-labeler.yml .github/workflows/pr-title.yml
 ```
 
 CI verifies the downloaded actionlint archive's pinned SHA256 before execution.
@@ -238,6 +238,17 @@ to avoid contacting credential providers; suspected secrets still fail the scan.
 out or runs pull-request code. The PR title is passed through an environment
 variable and expanded as quoted shell data. Use the issue forms and PR template
 to supply sanitized evidence and disclose material AI assistance.
+
+The separate `PR Title` check runs for PRs targeting `main`, including title
+edits, and uses the same types as the labeler. Use a lowercase type from
+`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `chore`, `ci`,
+or `build`, followed by an optional scope and breaking-change marker, then a
+colon, one space, and a short description. For example, use
+`fix(launcher): preserve pending receipts` or `feat(api)!: replace legacy routes`.
+After merging this workflow, use a subsequent PR to verify that GitHub Actions
+reports `PR Title` and that title-only edits produce a failed check for an
+invalid title and a successful check for a valid title. Then add `PR Title`
+alongside `Quality gate` in the `main` ruleset with GitHub Actions as its source.
 
 ## CodeScene policy
 

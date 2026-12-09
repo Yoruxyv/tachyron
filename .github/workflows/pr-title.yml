@@ -1,0 +1,33 @@
+name: PR title validation
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: PR Title
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require a Conventional Commit title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          types = "feat|fix|docs|style|refactor|perf|test|chore|ci|build"
+          pattern = rf"(?:{types})(?:\([^()\s]+\))?!?: \S(?:[^\r\n]*\S)?"
+          if not re.fullmatch(pattern, os.environ["PR_TITLE"]):
+              sys.exit("Use a Conventional Commit title such as 'fix(launcher): preserve pending receipts'.")
+          PY

@@ -87,7 +87,9 @@ advisory audit.
    boundaries unless the change explicitly revises their contract. Follow the
    applicable [backend](apps/server/AGENTS.md) or [frontend](apps/web/AGENTS.md)
    guidance when editing code.
-3. Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md). Include
+3. Use a Conventional Commit title like `fix(launcher): preserve pending receipts`.
+   Follow the [PR title convention](docs/quality.md#workflows) and use the
+   [pull request template](.github/PULL_REQUEST_TEMPLATE.md). Include
    exact verification commands, results, and any platform or data limitations.
    Disclose material AI assistance as the template requests.
 4. Open the PR against `main` and inspect hosted logs for failures. The aggregate
