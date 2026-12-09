@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Hans Valerie
-"""Prove the actual aggregate workflow fails on incomplete prerequisite results."""
+"""Exercise the inline checks used to gate pull requests."""
 
 import json
 import os
@@ -67,3 +67,40 @@ def test_aggregate_job_enforces_success(
     )
     assert result.returncode == status
     assert message in (result.stdout if status == 0 else result.stderr)
+
+
+@pytest.mark.parametrize(
+    ("title", "status"),
+    [
+        ("ci: validate pull request titles", 0),
+        ("fix(launcher)!: change ownership validation", 0),
+        ("build(deps): bump Pillow", 0),
+        ("docs: a", 0),
+        ("fix: keep $(false) as literal text", 0),
+        ("Update the launcher", 1),
+        ("Fix: update the launcher", 1),
+        ("update: recover startup", 1),
+        ("fix(): validate startup", 1),
+        ("fix:validate startup", 1),
+        ("fix: ", 1),
+        ("fix: validate\nstartup", 1),
+    ],
+)
+def test_pull_request_title_check(title: str, status: int) -> None:
+    """Run the actual workflow validator against valid and invalid PR titles."""
+    workflow = Path(__file__).resolve().parents[3] / ".github/workflows/pr-title.yml"
+    definition = workflow.read_text(encoding="utf-8")
+    match = re.search(
+        r"(?ms)^          python3 - <<'PY'\n(.*?)^          PY$", definition
+    )
+    assert match is not None
+    result = subprocess.run(  # noqa: S603 -- Trusted checked-in workflow, no shell.
+        [sys.executable, "-c", textwrap.dedent(match.group(1))],
+        env={**os.environ, "PR_TITLE": title},
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == status
+    if status:
+        assert b"Use a Conventional Commit title" in result.stderr
