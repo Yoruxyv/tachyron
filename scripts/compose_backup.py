@@ -2,7 +2,9 @@
 """Back up, verify or restore a stopped, launcher-owned standalone deployment."""
 
 import argparse
+import json
 import os
+import platform
 import shutil
 import subprocess
 from collections.abc import Sequence
@@ -34,6 +36,7 @@ from scripts.compose_preflight import (
     model_services,
     render,
     report,
+    version,
 )
 from scripts.preflight_config import ConfigError, Model
 from scripts.preflight_project import inventory, rows
@@ -107,6 +110,12 @@ class Project:
 
     def compatibility(self) -> str:
         """Compare the full effective selection independent of the namespaced names."""
+        model = self.normalized_model()
+        args = self.args.copy()
+        args[args.index("-p") + 1] = model["name"]
+        return ownership.selection_key(self.docker, self.plan, args, model, self.inputs)
+
+    def normalized_model(self) -> Model:
         model = deepcopy(self.model)
         model["name"] = "backup-compatibility"
         for kind in ("volumes", "networks"):
@@ -114,9 +123,14 @@ class Project:
                 if resource["name"] != f"{self.plan.project}_{key}":
                     raise ValueError
                 resource["name"] = key
-        args = self.args.copy()
-        args[args.index("-p") + 1] = model["name"]
-        return ownership.selection_key(self.docker, self.plan, args, model, self.inputs)
+        return model
+
+    def portable_compatibility(self) -> str:
+        """Bind portability to the qualified runtime, model and exact input bytes."""
+        runtime = portable_runtime(self.docker)
+        # render() uses --no-path-resolution; the stock build contexts are relative.
+        model = self.normalized_model()
+        return ownership.digest([runtime, model, [item.hex() for item in self.inputs]])
 
     def observe(self) -> ownership.Observation:
         self.docker.deadline = monotonic() + 35
@@ -141,6 +155,60 @@ def project(docker: Docker, plan: Selection) -> Project:
     check_layout(model, plan)
     args, env = compose_command(plan, settings)
     return Project(docker, plan, settings, model, args, env, inputs)
+
+
+def portable_runtime(docker: Docker) -> tuple[str, str]:
+    """Qualify the native daemon and bind portable archives to its releases."""
+    try:
+        endpoint = docker.call(
+            "context",
+            "inspect",
+            "--format",
+            "{{.Endpoints.docker.Host}}",
+            docker.context or "",
+        )
+        kind, arch, kernel, release, security = json.loads(
+            docker.call(
+                "info",
+                "--format",
+                "[{{json .OSType}},{{json .Architecture}},{{json .KernelVersion}},"
+                "{{json .ServerVersion}},{{json .SecurityOptions}}]",
+            )
+        )
+        compose = docker.call("compose", "version", "--short")
+        if not isinstance(security, list):
+            raise TypeError
+        options = cast("list[str]", security)
+        if (
+            platform.system() == "Linux"
+            and platform.machine() in {"x86_64", "amd64"}
+            and endpoint == "unix:///var/run/docker.sock"
+            and kind == "linux"
+            and arch in {"x86_64", "amd64"}
+            and kernel == platform.release()
+            and all(isinstance(option, str) for option in options)
+            and not {option.split(",", 1)[0] for option in options}
+            & {"name=rootless", "name=userns"}
+            and version(release) >= (28, 0, 0)
+            and version(compose) >= (2, 0, 0)
+        ):
+            return release, compose
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        pass
+    raise PreflightError(
+        "backup-portable-runtime",
+        "Portable backup and restore require native Linux x86-64, rootful Docker Engine 28 or newer, and Compose.",
+    )
+
+
+def check_portable_image(docker: Docker, image: str) -> None:
+    if (
+        docker.call("image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image)
+        != "linux/amd64"
+    ):
+        raise PreflightError(
+            "backup-images", "Portable recovery requires linux/amd64 images."
+        )
 
 
 def check_layout(model: Model, plan: Selection) -> None:
@@ -321,7 +389,7 @@ def transfer(
     )
 
 
-def backup(plan: Selection, path: Path) -> None:
+def backup(plan: Selection, path: Path, *, portable: bool = False) -> None:
     with startup_lock():
         path_receipt = ownership.receipt_path(plan.project)
         ownership.require_no_transition(path_receipt)
@@ -349,6 +417,10 @@ def backup(plan: Selection, path: Path) -> None:
         current = owned.observe()
         images = stopped_images(selected, current)
         configuration = selected.compatibility()
+        portable_configuration = selected.portable_compatibility() if portable else None
+        if portable:
+            for image in images.values():
+                check_portable_image(docker, image)
         source_revision = revision()
         archive.create_archive(path)
         limit = min(MAX_PAYLOAD, shutil.disk_usage(path).free - MIN_FREE)
@@ -376,6 +448,7 @@ def backup(plan: Selection, path: Path) -> None:
                 digest,
                 size,
                 entries,
+                portable_configuration,
             ),
         )
     report(
@@ -386,18 +459,35 @@ def backup(plan: Selection, path: Path) -> None:
     report("PASS", "backup-manifest-sha256", manifest_sha256)
 
 
-def check_destination(selected: Project, manifest: archive.Manifest) -> dict[str, str]:
-    """Require a new namespace, local archived images and the same effective model."""
-    docker, plan = selected.docker, selected.plan
-    if (
-        selected.volume == manifest.source_volume
-        or revision() != manifest.revision
-        or selected.compatibility() != manifest.compatibility
-    ):
+def require_compatible_archive(
+    selected: Project, manifest: archive.Manifest, *, portable: bool
+) -> None:
+    """Require the original revision and the appropriate selection fingerprint."""
+    fresh_project = selected.volume != manifest.source_volume
+    same_revision = fresh_project and revision() == manifest.revision
+    if portable:
+        if (
+            not same_revision
+            or manifest.portable_compatibility is None
+            or selected.portable_compatibility() != manifest.portable_compatibility
+        ):
+            raise PreflightError(
+                "backup-compatibility",
+                "Portable restore requires a different project, an opt-in archive and matching revision, runtime and Compose inputs.",
+            )
+    elif not same_revision or selected.compatibility() != manifest.compatibility:
         raise PreflightError(
             "backup-compatibility",
             "The archive requires a different project on its original engine, revision and Compose selection.",
         )
+
+
+def check_destination(
+    selected: Project, manifest: archive.Manifest, *, portable: bool = False
+) -> dict[str, str]:
+    """Require a new namespace, local archived images and the same effective model."""
+    require_compatible_archive(selected, manifest, portable=portable)
+    docker, plan = selected.docker, selected.plan
     status, _ = inventory(docker.call, plan.project, ROOT, plan.files, selected.model)
     if (
         status != "clear"
@@ -412,6 +502,8 @@ def check_destination(selected: Project, manifest: archive.Manifest) -> dict[str
         try:
             if docker.call("image", "inspect", "--format", "{{.Id}}", image) != image:
                 raise OSError
+            if portable:
+                check_portable_image(docker, image)
         except (OSError, subprocess.TimeoutExpired):
             raise PreflightError(
                 "backup-images",
@@ -430,11 +522,17 @@ def check_destination(selected: Project, manifest: archive.Manifest) -> dict[str
     return images
 
 
-def restore(plan: Selection, manifest: archive.Manifest, stream: BinaryIO) -> None:
+def restore(
+    plan: Selection,
+    manifest: archive.Manifest,
+    stream: BinaryIO,
+    *,
+    portable: bool = False,
+) -> None:
     with startup_lock():
         ownership.require_no_transition(ownership.receipt_path(plan.project))
         selected = project(docker_client(), plan)
-        images = check_destination(selected, manifest)
+        images = check_destination(selected, manifest, portable=portable)
         key = selected.selection()
         selected.check_inputs(key)
         path = ownership.receipt_path(plan.project)
@@ -479,7 +577,7 @@ def restore(plan: Selection, manifest: archive.Manifest, stream: BinaryIO) -> No
     )
 
 
-def parse(argv: Sequence[str] | None) -> tuple[str, Selection, Path, str | None]:
+def parse(argv: Sequence[str] | None) -> tuple[str, Selection, Path, str | None, bool]:
     parser = argparse.ArgumentParser(
         description=__doc__, allow_abbrev=False, exit_on_error=False
     )
@@ -487,6 +585,11 @@ def parse(argv: Sequence[str] | None) -> tuple[str, Selection, Path, str | None]
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--project")
     parser.add_argument("--env-file", type=Path)
+    parser.add_argument(
+        "--portable",
+        action="store_true",
+        help="Opt in to qualified cross-engine standalone backup or restore.",
+    )
     parser.add_argument(
         "--manifest-sha256",
         help="Separately recorded manifest SHA-256. Required for restore.",
@@ -505,7 +608,7 @@ def parse(argv: Sequence[str] | None) -> tuple[str, Selection, Path, str | None]
     if (
         extra
         or (action == "restore" and (not args.project or trusted_digest is None))
-        or (action == "verify" and (args.project or args.env_file))
+        or (action == "verify" and (args.project or args.env_file or args.portable))
         or (action == "backup" and trusted_digest is not None)
         or (trusted_digest is not None and not archive.HEX64.fullmatch(trusted_digest))
     ):
@@ -513,18 +616,24 @@ def parse(argv: Sequence[str] | None) -> tuple[str, Selection, Path, str | None]
     plan = deployment_selection(
         args.mode, args.project, False, False, False, args.env_file
     )
-    return action, plan, archive.archive_path(args.archive), trusted_digest
+    return (
+        action,
+        plan,
+        archive.archive_path(args.archive),
+        trusted_digest,
+        args.portable,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     try:
-        action, plan, path, trusted_digest = parse(argv)
+        action, plan, path, trusted_digest, portable = parse(argv)
         if action == "backup":
-            backup(plan, path)
+            backup(plan, path, portable=portable)
         else:
             with archive.checked_archive(path, trusted_digest) as (manifest, stream):
                 if action == "restore":
-                    restore(plan, manifest, stream)
+                    restore(plan, manifest, stream, portable=portable)
                 else:
                     report(
                         "PASS",

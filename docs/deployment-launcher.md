@@ -417,7 +417,7 @@ creates a stopped deployment with a new receipt and leaves its startup to
 
 | Mode       | Consistency set and restore topology                                                                                                                                                                                                                                                                                                                                                                                          |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Standalone | The single `state` volume contains the SQLite import catalog, managed dataset objects, benchmark history and experiment files, execution receipts, and published outputs. Restore supports a fresh Compose project on the original local engine and checkout using the archived image IDs. Active connections, work queues in memory, container logs, and runtime telemetry are outside the volume.                           |
+| Standalone | The single `state` volume contains the SQLite import catalog, managed dataset objects, benchmark history and experiment files, execution receipts, and published outputs. Restore supports a fresh project on the original engine and checkout, or between qualified Linux engines with the portable option. Active connections, work queues in memory, container logs, and runtime telemetry are outside the volume.         |
 | Batch      | A verified backup would require a coordinated Cassandra replica snapshot, original replica and quorum identity, sealed coordinator manifest and workload identity, plus all committed result blobs reconciled with authoritative terminal rows. A fresh project does not establish replica identity, quorum continuity, or fencing of the original owner. [Batch recovery contract](distributed-batch.md)                     |
 | Stream     | A verified backup would also require a consistent JetStream stream and durable consumer position, reconciled Cassandra terminal outcomes and coordinator blobs, and the durable producer outbox with accepted and indeterminate publish receipts. Stopping the consumer leaves upstream and broker state to reconcile. A cloned volume lock cannot fence an original owner. [Stream recovery contract](distributed-stream.md) |
 
@@ -454,6 +454,47 @@ under your control and avoid concurrent archive edits.
 
 This workflow refuses batch and stream. Their supported recovery continues
 to use the retained resources and original topology described above.
+
+### Portable standalone restore on Linux
+
+Use `--portable` on both `backup` and `restore` to transfer a stopped
+standalone backup to another qualified Linux engine. Both hosts need native
+x86-64 Linux, rootful Docker Engine 28 or later on the default local socket
+without user-namespace remapping, and the same Engine and Compose releases.
+Use plain Docker local volumes on operator-qualified ext4 with working Unix
+ownership, permissions, modification times and hard links. Check free space
+on the archive and Docker filesystems and leave two free bridge allocations on
+the destination. Docker Desktop, remote engines, other architectures and
+storage drivers, and version migration are outside this contract.
+
+1. Stop the source and run the backup command above with `--portable`. Save
+   the printed manifest digest separately. Transfer the private archive
+   intact to a protected directory on the destination, keeping the directory
+   owner-only and the two files at mode `0600`.
+2. Transfer the exact source backend and dashboard images by immutable image
+   ID through a trusted channel. For example, save the source project image
+   tags with `docker image save`, independently verify the image archive digest,
+   then load it into the destination engine with `docker image load`. Review
+   the tags the image archive will load and keep the destination project tags
+   unused. The restore tool only uses already available `linux/amd64` images
+   with the IDs recorded in the backup manifest.
+3. Check out the exact source revision on the destination and use the same
+   Compose model and interpolation file bytes. A different checkout path is
+   supported. Run the restore command above with `--portable`, the separately
+   trusted manifest digest, and a fresh project name. Check status and resume
+   explicitly.
+
+Portable backup writes a version 2 manifest with a second compatibility
+fingerprint. Existing version 1 archives retain the original same-engine
+restore contract. The default restore applies that same check to version 2
+archives. Use the current launcher to read version 2 archives.
+
+After an interruption, keep the pending receipt and resources fenced, inspect
+their state with the launcher, and use another unused project for a new
+restore attempt. Keep the source deployment and original archive until the
+restored catalog, history, receipts and committed outputs are verified.
+Follow the same exclusive control requirements as for ordinary restore.
+Process-interruption recovery has no physical power-loss qualification.
 
 ### Docker network capacity
 
