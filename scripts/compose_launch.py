@@ -430,6 +430,11 @@ def start(plan: Selection) -> None:
         start_stack(docker, args, env)
         docker.deadline = monotonic() + 35
         current = ownership.observe(docker, plan, model, args, env)
+        if current.phase != "running" or not current.published:
+            raise PreflightError(
+                "deployment-partial",
+                "Startup did not leave a running deployment with its dashboard published. Preserve the pending receipt and inspect status.",
+            )
         if (
             ownership.selection_key(
                 docker, plan, args, model, fingerprint(plan, settings)
@@ -511,7 +516,7 @@ def describe_unverified(
         report(
             "UNKNOWN",
             "deployment-status",
-            "Initial startup was interrupted or incomplete.",
+            "Startup or restore has a pending ownership receipt. Lifecycle changes are refused.",
         )
     else:
         report(

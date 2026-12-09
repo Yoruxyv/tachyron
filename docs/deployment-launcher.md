@@ -173,9 +173,10 @@ containers intact, and a launcher restart alone does not upgrade its images.
 
 The launcher saves a pending receipt under `~/.tachyron-deployments/` before
 fresh startup. It completes the receipt after observing the expected resource
-set. The owner-only directory contains digests of the engine, checkout,
-Compose selection, configuration and retained container, network and volume
-identities. Keep it with the deployment's records. Corrected or replaced
+set running with the dashboard port published. The owner-only directory
+contains digests of the engine, checkout, Compose selection, configuration
+and retained container, network and volume identities. Keep it with the
+deployment's records. Corrected or replaced
 resources require operator review. The directory holds no private material in
 plaintext. It is a local ownership record and provides no protection against
 another Docker administrator or a direct Compose command racing the launcher.
@@ -189,8 +190,50 @@ Before changing process state, the launcher checks actual named-volume mounts
 across running and stopped containers. An unexpected attachment or an
 incomplete inspection blocks the transition.
 When an owned stop or resume is interrupted, run `status` before repeating the
-desired command. For a failed initial startup without a completed receipt,
-review the scoped resources with the engine operator before any manual action.
+desired command.
+
+### Inspect interrupted startup or restore
+
+Run launcher `status` with the original mode, project, private directory and
+overlay flags where applicable. If it verifies a completed receipt, follow the
+reported process state. A completed restore normally reports `stopped`. Use
+launcher `resume` when ready. A completed startup receipt can exist before the
+launcher finishes its dashboard and operator checks. Verify access before
+submitting work.
+
+If status reports a pending receipt, the launcher refuses lifecycle changes.
+An interruption before Docker changes may leave only the receipt. An
+interruption during startup may leave some or all containers, networks,
+volumes and image tags. During restore, a pending receipt can accompany image
+tags alone, stopped containers with an empty volume, or a partially or fully
+written destination volume. Resource counts and container labels are useful
+for inspection and do not prove ownership or archive completeness.
+
+On the verified local Docker context, replace `PROJECT` below with the exact
+interrupted project name. These commands only list matching resources. The
+restore helper, if still present, can hold the destination volume open until
+it exits or its watchdog expires.
+
+```sh
+docker ps --all --filter "label=com.docker.compose.project=PROJECT"
+docker network ls --filter "label=com.docker.compose.project=PROJECT"
+docker volume ls --filter "label=com.docker.compose.project=PROJECT"
+docker image ls --filter "reference=PROJECT-*:latest"
+docker ps --all --filter "label=org.tachyron.restore-project=PROJECT"
+docker ps --all --filter "volume=PROJECT_state"
+```
+
+Preserve the pending or unreadable receipt and the listed resources for review.
+Keep the original source and archive. Before retrying a restore, confirm the
+previous helper has exited and use `compose_backup verify` with the separately
+recorded manifest digest. Use a fresh unused project for the new attempt. For
+fresh startup, choose a fresh project and, for batch or stream, prepare a new
+private directory for that project. Resolve any port or capacity conflict with
+the engine operator first. Clear an abandoned launcher lock only after
+confirming that the original launcher and its Docker operations have ended.
+Pending resources stay available for operator review.
+
+### Stop, resume, and retained state
 
 Stop retains containers, networks, named volumes, and private credentials.
 It uses the service shutdown behavior. The dashboard batch shutdown releases

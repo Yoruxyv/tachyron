@@ -296,7 +296,7 @@ def test_rejects_sqlite_sidecars_even_without_open_writer(empty_state: Path) -> 
 
 
 def test_incompatible_and_existing_destinations_refused_before_tags(
-    archive_fixture: Path, monkeypatch: pytest.MonkeyPatch
+    archive_fixture: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     docker = Mock(spec=Docker)
     selected = backup.Project(
@@ -316,6 +316,12 @@ def test_incompatible_and_existing_destinations_refused_before_tags(
         with pytest.raises(PreflightError, match="backup-compatibility"):
             backup.check_destination(selected, replace(manifest, revision="0" * 40))
         inventoried.assert_not_called()
+        with pytest.raises(PreflightError, match="restore-destination"):
+            backup.check_destination(selected, manifest)
+        path = tmp_path / "fresh.json"
+        backup.ownership.reserve(path, "pending")
+        monkeypatch.setattr(backup.ownership, "receipt_path", Mock(return_value=path))
+        inventoried.return_value = ("clear", False)
         with pytest.raises(PreflightError, match="restore-destination"):
             backup.check_destination(selected, manifest)
     docker.call.assert_not_called()
@@ -346,24 +352,77 @@ def test_backup_refuses_missing_owned_resources_before_archive(
     create.assert_not_called()
 
 
+@pytest.mark.parametrize("interruption", ["image-tag", "create", "transfer", "commit"])
 def test_interrupted_restore_leaves_pending_receipt(
-    archive_fixture: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    archive_fixture: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    interruption: str,
 ) -> None:
     receipt = tmp_path / "fresh.json"
     destination = Mock(spec=backup.Project)
     destination.docker = Mock(spec=Docker)
+    destination.args = ["compose", "-p", "fresh"]
+    destination.env = {}
     destination.selection.return_value = "selection"
+    archive_bytes = {
+        name: (archive_fixture / name).read_bytes()
+        for name in (archive.MANIFEST, archive.PAYLOAD)
+    }
+    images = {"backend": "image-1", "dashboard": "image-2"}
+    destination.observe.return_value = backup.ownership.Observation(
+        "destination", "stopped", False, frozenset()
+    )
     monkeypatch.setattr(backup, "startup_lock", nullcontext)
     monkeypatch.setattr(backup, "docker_client", Mock())
     monkeypatch.setattr(backup, "project", Mock(return_value=destination))
-    monkeypatch.setattr(
-        backup, "check_destination", Mock(return_value={"backend": "image"})
-    )
+    monkeypatch.setattr(backup, "check_destination", Mock(return_value=images))
+    monkeypatch.setattr(backup, "stopped_images", Mock(return_value=images))
+    monkeypatch.setattr(backup, "revision", Mock(return_value="a" * 40))
     monkeypatch.setattr(backup.ownership, "receipt_path", Mock(return_value=receipt))
-    monkeypatch.setattr(backup, "docker_operation", Mock(side_effect=KeyboardInterrupt))
+
+    def operation(_docker: Docker, args: list[str], **_options: object) -> None:
+        phase = "image-tag" if args[0] == "image" else "create"
+        if phase == interruption:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(backup, "docker_operation", operation)
+    monkeypatch.setattr(
+        backup,
+        "transfer",
+        Mock(side_effect=KeyboardInterrupt if interruption == "transfer" else None),
+    )
+    commit = Mock(side_effect=KeyboardInterrupt if interruption == "commit" else None)
+    monkeypatch.setattr(backup.ownership, "complete", commit)
     assert backup.main(restore_args(archive_fixture)) == 130
     assert backup.ownership.read_receipt(receipt) == {
         "selection": "selection",
         "resources": None,
     }
-    assert (archive_fixture / archive.MANIFEST).is_file()
+    assert {
+        name: (archive_fixture / name).read_bytes() for name in archive_bytes
+    } == archive_bytes
+    if interruption != "commit":
+        commit.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["capture", "restore"])
+def test_only_writable_transfer_is_labeled_for_interrupted_restore(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    selected = Mock(spec=backup.Project)
+    selected.docker = Mock(spec=Docker)
+    selected.plan = Selection("standalone", "fresh", False, False, False, None)
+    selected.volume = "fresh_state"
+    operation = Mock()
+    monkeypatch.setattr(backup, "docker_operation", operation)
+    if mode == "restore":
+        backup.transfer(selected, "image", "restore", BytesIO(), "digest")
+    else:
+        backup.transfer(selected, "image", "capture", BytesIO(), "65536")
+    args = operation.call_args.args[1]
+    assert ("org.tachyron.restore-project=fresh" in args) == (mode == "restore")
+    assert "--rm" in args
+    assert args[args.index("--mount") + 1].endswith(
+        "volume-nocopy" if mode == "restore" else "volume-nocopy,readonly"
+    )
