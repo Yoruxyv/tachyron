@@ -81,7 +81,7 @@ def transform(pipeline: str, width: int = 256, height: int = 256) -> TransformCo
     if pipeline not in PIPELINES:
         raise ValueError("Unsupported remote pipeline")
     if pipeline == RGB_PIPELINE and (width, height) != (256, 256):
-        raise ValueError("Distributed RGB requires 256 Ã— 256 output")
+        raise ValueError("Distributed RGB requires 256 x 256 output")
     return transform_config(pipeline, width, height)
 
 
