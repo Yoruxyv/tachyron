@@ -459,16 +459,15 @@ def backup(plan: Selection, path: Path, *, portable: bool = False) -> None:
     report("PASS", "backup-manifest-sha256", manifest_sha256)
 
 
-def check_destination(
-    selected: Project, manifest: archive.Manifest, *, portable: bool = False
-) -> dict[str, str]:
-    """Require a new namespace, local archived images and the same effective model."""
-    docker, plan = selected.docker, selected.plan
-    same_revision = revision() == manifest.revision
+def require_compatible_archive(
+    selected: Project, manifest: archive.Manifest, *, portable: bool
+) -> None:
+    """Require the original revision and the appropriate selection fingerprint."""
+    fresh_project = selected.volume != manifest.source_volume
+    same_revision = fresh_project and revision() == manifest.revision
     if portable:
         if (
-            selected.volume == manifest.source_volume
-            or not same_revision
+            not same_revision
             or manifest.portable_compatibility is None
             or selected.portable_compatibility() != manifest.portable_compatibility
         ):
@@ -476,15 +475,19 @@ def check_destination(
                 "backup-compatibility",
                 "Portable restore requires a different project, an opt-in archive and matching revision, runtime and Compose inputs.",
             )
-    elif (
-        selected.volume == manifest.source_volume
-        or not same_revision
-        or selected.compatibility() != manifest.compatibility
-    ):
+    elif not same_revision or selected.compatibility() != manifest.compatibility:
         raise PreflightError(
             "backup-compatibility",
             "The archive requires a different project on its original engine, revision and Compose selection.",
         )
+
+
+def check_destination(
+    selected: Project, manifest: archive.Manifest, *, portable: bool = False
+) -> dict[str, str]:
+    """Require a new namespace, local archived images and the same effective model."""
+    require_compatible_archive(selected, manifest, portable=portable)
+    docker, plan = selected.docker, selected.plan
     status, _ = inventory(docker.call, plan.project, ROOT, plan.files, selected.model)
     if (
         status != "clear"
