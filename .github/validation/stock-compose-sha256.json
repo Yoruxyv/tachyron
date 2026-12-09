@@ -1,0 +1,9 @@
+{
+  "compose.distributed.yaml": "d9d69e727ce42b6868054383fff904664bb2e74d8059f7361e5eb952c284ac49",
+  "compose.observability.batch.yaml": "be376f043791a666195f1f0a57c03e05b48675a9f5023a6be42ccb4a992bd155",
+  "compose.observability.stream.yaml": "3f0f67ebdcaefa382206b7154b9230c2ad0399aad1755d78a760f0a01cf18f4c",
+  "compose.stream.yaml": "1fadb4640944119f0954fda89359d9ed27a9e97f6406e8407f00d77be641864a",
+  "compose.topology.batch.yaml": "cc75d45b5b74a87220f859832923952d589c970e24d8644dcee87679aab665bf",
+  "compose.topology.stream.yaml": "104aa2b40625df9e9ec1b1b78d930df8e87dd3f5a06fc41854ec2409f9450fea",
+  "compose.yaml": "07315e0062264a26296a9793e8aa8d06aafae99c62bb06530c8af48fa1c6f73d"
+}
