@@ -1,7 +1,7 @@
 name: Recover one stock stream on an audited result-device copy
 on:
   push:
-    branches: [test/stream-recovery-copy-122]
+    branches: [test/stream-recovery-copy-122-hosted]
 permissions:
   contents: read
   actions: read
@@ -74,7 +74,7 @@ jobs:
           sha256sum -- * > SHA256SUMS.txt
       - name: Retain the acquired image and independent witnesses
         if: always() && steps.seal.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75f540449e92b4886f43607fa02
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: stream-copy-recovery-122-${{ github.run_id }}
           path: ${{ runner.temp }}/tach122-evidence
