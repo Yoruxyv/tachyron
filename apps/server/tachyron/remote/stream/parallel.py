@@ -43,7 +43,6 @@ class _Slot:
 
 @dataclass(frozen=True, slots=True)
 class _Held:
-    sequence: int
     key: str
     digest: str
     slot: _Slot | None
@@ -207,7 +206,7 @@ async def _schedule(
         None if owner is not None else next(s for s in slots if s.name not in occupied)
     )
     job = asyncio.create_task(_job(msg, event, slot, owner, state, ledger, stop))
-    held[sequence] = _Held(sequence, key, digest, slot, job)
+    held[sequence] = _Held(key, digest, slot, job)
 
 
 async def consume_two(
@@ -244,13 +243,11 @@ async def consume_two(
                 (msg,) = await subscription.fetch(1, timeout=1)
             except NATSTimeout:
                 continue
-            if any(
-                item.sequence == msg.metadata.sequence.stream for item in held.values()
-            ):
+            _retire(held)
+            if msg.metadata.sequence.stream in held:
                 raise wire.IndeterminateError(
                     "Stream delivery lease redelivered while held"
                 )
-            _retire(held)
             if not stop.is_set():
                 await _schedule(msg, held, slots, state, ledger, stop)
     except BaseException:
