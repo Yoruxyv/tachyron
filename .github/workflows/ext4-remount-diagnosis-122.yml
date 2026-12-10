@@ -1,0 +1,47 @@
+name: Diagnose ext4 remount after file-backed EIO
+on:
+  push:
+    branches: [test/ext4-remount-diagnosis-122]
+permissions:
+  contents: read
+jobs:
+  ext4:
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Test the owned ext4 filesystem without workloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
+          kit="$GITHUB_WORKSPACE/.github/validation/ext4-remount-122"
+          dst="$RUNNER_TEMP/ext4-122-evidence"
+          mkdir -m 700 "$dst"
+          cp "$kit"/{protocol.md,qualify.py,remount.py} "$dst/"
+          cp "$GITHUB_WORKSPACE/.github/workflows/ext4-remount-diagnosis-122.yml" "$dst/"
+          printf '%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$ImageVersion" > "$dst/revisions.txt"
+          token="$GITHUB_RUN_ID-$(openssl rand -hex 8)"
+          root="$RUNNER_TEMP/tach122-$token"
+          mkdir -m 700 "$root"
+          sudo -n python3 -I -c 'import sys,runpy; p=sys.argv.pop(1); sys.path.insert(0,p.rsplit("/",1)[0]); runpy.run_path(p,run_name="__main__")' \
+            "$kit/remount.py" "$root" "$dst" "$token"
+      - name: Seal diagnostic records and the preserved image
+        id: seal
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/ext4-122-evidence"
+          test -z "$(find . -maxdepth 1 -type f -size +64M -print)"
+          sha256sum -- * > SHA256SUMS.txt
+      - name: Retain the untouched image and diagnostics
+        if: always() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ext4-remount-122-${{ github.run_id }}
+          path: ${{ runner.temp }}/ext4-122-evidence
+          retention-days: 14
+          if-no-files-found: error
