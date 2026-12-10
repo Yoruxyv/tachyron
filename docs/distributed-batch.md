@@ -123,6 +123,9 @@ After a healthy run, copy the verified outputs from the named volume.
 docker compose -p tachyron-batch-a -f compose.distributed.yaml --profile distributed cp coordinator:/state/results ./results
 ```
 
+For an optional estimate of the configured roster's capacity, see
+[durable batch capacity calibration](distributed-worker-calibration.md).
+
 The default transform is 256 × 256 grayscale PNG. The initial snapshot holds up
 to 1,000 inputs at a combined compressed limit of 512 MiB and a per-file limit
 of 32 MiB. The result spool has its own 512 MiB budget, including active

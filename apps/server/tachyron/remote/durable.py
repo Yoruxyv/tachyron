@@ -14,6 +14,7 @@ from typing_extensions import override
 from tachyron.processing import DatasetManifest, ManifestEntry, TransformConfig
 from tachyron.processing.processor import output_filename
 from tachyron.remote import wire
+from tachyron.remote.calibration import CapacityCalibration
 from tachyron.remote.coordinator import Batch, Claim, Session
 from tachyron.remote.ledger import Ledger, Task
 from tachyron.remote.output import validate_output
@@ -101,6 +102,7 @@ class DurableBatch(Batch):
         workers: Mapping[str, str],
         *,
         output_budget: int | None = None,
+        capacity_calibration: bool = False,
         on_transition: Callable[[str, str, int, Task, Task, str], None] | None = None,
         on_stale_upload: Callable[[str, str, int, Claim, Task], None] | None = None,
     ) -> None:
@@ -118,6 +120,13 @@ class DurableBatch(Batch):
         self.entries = retained.entries
         self.ordinals = {entry.relative_path: i for i, entry in enumerate(self.entries)}
         self.deadlines: dict[str, float] = {}
+        self.calibration = (
+            CapacityCalibration(
+                retained, transform, workers, self.boot, resumed=volume.admitted
+            )
+            if capacity_calibration
+            else None
+        )
         ledger.admit(batch, seal, resume=volume.admitted)
         self.tasks = ledger.recover(batch, len(self.entries), resume=volume.admitted)
         if not volume.admitted:
@@ -246,7 +255,7 @@ class DurableBatch(Batch):
         )
         self.pending.popleft()
         self.deadlines[task.fence] = expiry - _LEASE_SECONDS + wire.ATTEMPT_SECONDS
-        return Claim(
+        claim = Claim(
             entry,
             task.fence,
             worker,
@@ -255,6 +264,28 @@ class DurableBatch(Batch):
             attempt=task.attempt,
             incarnation=task.incarnation,
         )
+        if self.calibration is not None:
+            self.calibration.claimed(claim, self.sessions, time.monotonic())
+        return claim
+
+    @override
+    def register(self, request: Struct, context: grpc.ServicerContext) -> Struct:
+        """Observe accepted membership changes without consulting the advisory."""
+        if self.calibration is None:
+            return super().register(request, context)
+        with self.lock:
+            response = super().register(request, context)
+            self.calibration.membership(self.sessions)
+            return response
+
+    def calibration_report(self, *, stopped: bool) -> dict[str, object] | None:
+        """Return opt-in diagnostics for this run after the listener closes."""
+        with self.lock:
+            if self.calibration is None:
+                return None
+            return self.calibration.report(
+                self.sessions, time.monotonic(), stopped=stopped or self.halted
+            )
 
     def _owned(self, claim: Claim) -> tuple[int, Task]:
         ordinal = self.ordinals[claim.entry.relative_path]
@@ -311,6 +342,9 @@ class DurableBatch(Batch):
         self._settled(ordinal, task, claim, state)
         claim.digest = digest
         claim.size = size
+        if self.calibration is not None and state != "succeeded":
+            reason = "resource_limit" if state == "resource_limit" else "attempt_failed"
+            self.calibration.invalidate(reason)
 
     @override
     def _expire(self) -> None:
@@ -350,6 +384,8 @@ class DurableBatch(Batch):
                 raise wire.IndeterminateError(
                     "Committed result requires recovery"
                 ) from error
+            if self.calibration is not None:
+                self.calibration.exposed(claim, self.sessions, time.monotonic())
 
     def _prepare_output(
         self,

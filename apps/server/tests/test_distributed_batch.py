@@ -69,17 +69,29 @@ class _Ledger:
 
 @contextmanager
 def _run(
-    root: Path, ledger: _Ledger, *, resume: bool = False, second_image: bool = False
+    root: Path,
+    ledger: _Ledger,
+    *,
+    resume: bool = False,
+    second_image: bool = False,
+    calibration: bool = False,
 ) -> Generator[tuple[DurableBatch, Lab]]:
     source = root / "source"
     state = root / "state"
     if not resume:
         source.mkdir()
         state.mkdir()
-        with Image.new("RGB", (20, 20), "blue") as image:
-            image.save(source / "image.png")
-            if second_image:
-                image.save(source / "second.png")
+        if calibration:
+            for cohort, color in (("calibration", "blue"), ("evaluation", "green")):
+                folder = source / cohort / "small"
+                folder.mkdir(parents=True)
+                with Image.new("RGB", (20, 20), color) as image:
+                    image.save(folder / "image.png")
+        else:
+            with Image.new("RGB", (20, 20), "blue") as image:
+                image.save(source / "image.png")
+                if second_image:
+                    image.save(source / "second.png")
     ca = issue("coordinator-ca")
     server = issue("localhost", ca)
     workers = (issue("one", ca), issue("two", ca))
@@ -96,6 +108,7 @@ def _run(
             identity,
             TransformConfig(8, 8),
             pins,
+            capacity_calibration=calibration,
         )
         credentials = grpc.ssl_server_credentials(
             [(server.key(), server.pem())], ca.pem(), require_client_auth=True
@@ -119,6 +132,64 @@ def _send(channel: grpc.Channel, session: str, claim: str) -> str:
         metadata=metadata(session, claim, data),
     )
     return wire.text(receipt, "state")
+
+
+@pytest.mark.parametrize("failure", ["commit", "expose", "none"])
+def test_calibration_samples_only_verified_first_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    ledger = _Ledger(lose_terminal_reply=failure == "commit")
+
+    def broken_exposure(
+        _volume: Volume,
+        _candidate: Path,
+        _entry: object,
+        _size: int,
+        _digest: str,
+    ) -> None:
+        raise OSError("Fixture interrupted exposure")
+
+    with (
+        _run(tmp_path, ledger, calibration=True) as (batch, lab),
+        lab.channel(lab.workers[0]) as client,
+    ):
+        if failure == "expose":
+            monkeypatch.setattr(Volume, "expose", broken_exposure)
+        session, claim = new_claim(client)
+        if failure == "none":
+            assert _send(client, session, claim) == "succeeded"
+            assert _send(client, session, claim) == "succeeded"
+            assert len(list(batch.volume.results.iterdir())) == 1
+            assert batch.calibration is not None
+            assert len(batch.calibration.samples["one"]["small"]) == 1
+        else:
+            rejected(grpc.StatusCode.UNAVAILABLE, lambda: _send(client, session, claim))
+            assert ledger.tasks[0].state == "succeeded"
+            assert batch.calibration is not None
+            assert batch.calibration.samples["one"] == {}
+            assert not list(batch.volume.results.iterdir())
+
+
+def test_calibration_overload_preserves_existing_retry(tmp_path: Path) -> None:
+    ledger = _Ledger()
+    with (
+        _run(tmp_path, ledger, calibration=True) as (batch, lab),
+        lab.channel(lab.workers[0]) as client,
+    ):
+        session, claim = new_claim(client)
+        request = wire.record(session=session, claim=claim, code="resource_limit")
+        result = call(client, "Fail")(request, timeout=3)
+        assert wire.text(result, "state") == "resource_limit"
+        assert ledger.tasks[0].state == "queued"
+        assert ledger.tasks[0].attempt == 1
+        report = batch.calibration_report(stopped=False)
+        assert report is not None
+        assert report["reason"] == "resource_limit"
+        assert "predicted_seconds" not in report
+        new_session, new_token = new_claim(client)
+        assert new_token != claim
+        assert ledger.tasks[0].attempt == 2
+        assert _send(client, new_session, new_token) == "succeeded"
 
 
 def test_uncertain_commit_recovers_one_output(tmp_path: Path) -> None:
