@@ -15,6 +15,7 @@ from scripts import deployment_ownership as ownership
 from scripts import recovery_authority as authority
 from scripts.compose_preflight import PreflightError, UsageError, compose_command
 from scripts.recovery_archive import verify_tar
+from scripts.recovery_site import _dependencies_ready
 
 _SOURCE = authority.Recovery(
     "0" * 32, "stream", "local-engine", "original", "replacement", "a" * 64, "b" * 64
@@ -148,3 +149,15 @@ def test_restore_archive_refuses_invalid_scope_and_aliases(
     with pytest.raises(ValueError, match=r"archive|file"):
         verify_tar(payload(name, kind, link), "outbox")
     assert verify_tar(payload(".pipeline"), "outbox").bytes > 0
+
+
+def test_offline_readiness_ignores_only_stopped_application_services() -> None:
+    database = {"Service": "db1", "State": "running", "Health": "starting"}
+    worker = {"Service": "worker1", "State": "exited", "Health": ""}
+    roles = {"db1"}
+    assert not _dependencies_ready([database, worker], roles)
+    database["Health"] = "healthy"
+    assert _dependencies_ready([database, worker], roles)
+    worker["State"] = "running"
+    with pytest.raises(PreflightError, match="An application service started"):
+        _dependencies_ready([database, worker], roles)

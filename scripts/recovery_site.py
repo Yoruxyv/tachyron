@@ -4,7 +4,7 @@
 import json
 from dataclasses import dataclass
 from tempfile import TemporaryFile
-from time import monotonic
+from time import monotonic, sleep
 from typing import BinaryIO, cast
 from uuid import UUID
 
@@ -13,6 +13,7 @@ from scripts import deployment_ownership as ownership
 from scripts.compose_backup import docker_operation, revision
 from scripts.compose_launch import OwnedDeployment
 from scripts.compose_preflight import ROOT, Docker, PreflightError
+from scripts.preflight_config import Model
 from scripts.recovery_archive import MAX_CHECKPOINT, PYTHON, encode, hash_stream
 
 _STORAGE = ("db1", "db2", "db3")
@@ -149,7 +150,20 @@ class Site:
 
     def start_dependencies(self) -> None:
         roles = (*_STORAGE, "broker") if self.mode == "stream" else _STORAGE
-        self.operation("start", "--wait", "--wait-timeout", "210", *roles, timeout=240)
+        self.operation("start", *roles, timeout=240)
+        deadline = monotonic() + 210
+        while (now := monotonic()) < deadline:
+            self.docker.deadline = min(now + 35, deadline)
+            rows = ownership.listed_services(
+                self.docker, self.owned.args, self.owned.env
+            )
+            if _dependencies_ready(rows, set(roles)):
+                return
+            sleep(max(0, min(1, deadline - monotonic())))
+        raise PreflightError(
+            "recovery-storage",
+            "The selected private storage dependencies did not become healthy.",
+        )
 
     def stop_dependencies(self) -> None:
         roles = (*_STORAGE, "broker") if self.mode == "stream" else _STORAGE
@@ -278,3 +292,26 @@ def _ring_ids(text: str, addresses: dict[str, str]) -> dict[str, str]:
             "Cassandra does not report the exact three-node roster.",
         )
     return nodes
+
+
+def _dependencies_ready(rows: list[Model], roles: set[str]) -> bool:
+    if any(
+        row["Service"] not in roles and row["State"] not in {"created", "exited"}
+        for row in rows
+    ):
+        raise PreflightError(
+            "recovery-quiescence",
+            "An application service started during the offline recovery operation.",
+        )
+    selected = {row["Service"]: row for row in rows if row["Service"] in roles}
+    if selected.keys() != roles or any(
+        ownership.startup_failed(row) for row in selected.values()
+    ):
+        raise PreflightError(
+            "recovery-storage",
+            "A selected private storage service is missing or failed.",
+        )
+    return all(
+        row["State"] == "running" and row["Health"] == "healthy"
+        for row in selected.values()
+    )
