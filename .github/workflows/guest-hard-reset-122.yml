@@ -1,0 +1,85 @@
+name: Isolated guest hard reset durability
+on:
+  push:
+    branches: [test/guest-hard-reset-122-isolated]
+permissions:
+  contents: read
+jobs:
+  reset:
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [batch, stream]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PRODUCT_SHA: 7e6aba9257d0287b1a07ab50c986d7a9695078d6
+      RAW_SHA: 54d6ec9a03b4fac005d9af80b02c21e1bc8cb0e4
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.RAW_SHA }}
+          path: raw
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.11.32'
+          enable-cache: false
+      - name: Install QEMU prerequisites on the disposable outer runner
+        shell: bash
+        run: |
+          sudo -n apt-get -qq update
+          sudo -n env DEBIAN_FRONTEND=noninteractive apt-get -qq install --no-install-recommends qemu-system-x86 qemu-utils ovmf cloud-image-utils ubuntu-keyring
+          uv venv --python 3.13 "$RUNNER_TEMP/witness-venv"
+          uv pip install --python "$RUNNER_TEMP/witness-venv/bin/python" Pillow==13.0.0
+      - name: Qualify and exercise the pinned guest selection
+        working-directory: product
+        shell: bash
+        timeout-minutes: 42
+        run: |
+          set -euo pipefail
+          umask 077
+          RAW_CHECKOUT="$GITHUB_WORKSPACE/raw" timeout --signal=INT --kill-after=40s 40m \
+            "$RUNNER_TEMP/witness-venv/bin/python" "$GITHUB_WORKSPACE/harness/.github/validation/guest-reset-122/campaign.py"
+      - name: Seal only bounded evidence and reviewed source
+        id: seal
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/evidence-only"
+          mkdir -m 700 "$out"
+          src="$RUNNER_TEMP/tachyron-122/evidence"
+          for name in campaign.json phase-prepare.json phase-start.json pre-reset.json reset-request.json reset-proof.json phase-post.json post-reset-before-recovery.json initial-comparison.json phase-resume.json phase-cleanup.json; do
+            if [[ -f "$src/$name" && ! -L "$src/$name" ]]; then
+              [[ $(stat -c %s "$src/$name") -lt 250000 ]]
+              ! grep -q 'PRIVATE KEY-----' "$src/$name"
+              cp "$src/$name" "$out/"
+            fi
+          done
+          kit="$GITHUB_WORKSPACE/harness/.github/validation/guest-reset-122"
+          cp "$kit"/{guest,campaign,workload,gate,probe}.py "$kit/proposal.md" "$out/"
+          cp "$GITHUB_WORKSPACE/harness/.github/workflows/guest-hard-reset-122.yml" "$out/"
+          printf '%s\n' "$PRODUCT_SHA" "$GITHUB_SHA" "$RAW_SHA" "$GITHUB_RUN_ID" "$LANE" > "$out/revisions.txt"
+          cd "$out"
+          sha256sum -- * > SHA256SUMS.txt
+      - name: Retain results and the independent witnesses
+        if: always() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: guest-reset-${{ matrix.lane }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/evidence-only
+          retention-days: 14
+          if-no-files-found: error
