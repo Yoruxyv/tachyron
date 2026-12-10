@@ -103,6 +103,13 @@ def verify_gateway() -> None:
             "The dashboard did not reference a compiled JavaScript asset"
         )
     require(bool(request(asset[1].decode("ascii"))), "The dashboard asset was empty")
+    require(
+        b"react-dom" in request("/notices/bundled-js.md")
+        and b"Tailwind Labs, Inc." in request("/notices/tailwindcss.txt")
+        and b"SIL OPEN FONT LICENSE" in request("/notices/Inter-OFL.txt"),
+        "The dashboard did not serve its production notices",
+    )
+    request("/notices/missing.txt", status=404)
     require(json.loads(request("/health")) == {"status": "ok"}, "API health mismatch")
     denied = request("/api/operations", status=403, authorized=False)
     require(

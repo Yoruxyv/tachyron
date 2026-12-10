@@ -173,6 +173,10 @@ running in documentation jobs. GitHub and documentation domains are not excluded
 
 ## Workflows
 
+The [release qualification plan](release-qualification.md) covers the shared
+candidate for installation, notice, vulnerability and SBOM review. Routine
+PR checks still exercise ordinary packaging and builds.
+
 The backend test matrix covers regular CPython 3.11, 3.12, 3.13 and 3.14 on
 `ubuntu-latest` and `windows-latest`. Each of the eight jobs installs the locked
 dev extra, runs the complete backend suite in separate ordinary/spawn steps,

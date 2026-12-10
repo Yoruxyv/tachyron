@@ -9,6 +9,10 @@
 !nginx.conf
 !public/
 !public/favicon.svg
+!public/notices/
+!public/notices/**
+!container-notices/
+!container-notices/**
 !src/
 !src/**
 !tests/

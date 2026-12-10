@@ -5,25 +5,33 @@ RUN python -m pip install --no-cache-dir uv==0.11.32 \
     && useradd --uid 10001 --gid 10001 --no-create-home tachyron \
     && install -d -o tachyron -g tachyron -m 0700 /state /scratch /dashboard /outbox /result-replica
 WORKDIR /app
-COPY pyproject.toml uv.lock LICENSE ./
+COPY pyproject.toml uv.lock LICENSE THIRD-PARTY-NOTICES.md container_notices.py ./
 COPY tachyron ./tachyron
+RUN install -d /usr/share/doc/tachyron \
+    && python container_notices.py > /usr/share/doc/tachyron/python-runtime.txt \
+    && dpkg-query -W -f='${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n' \
+        > /usr/share/doc/tachyron/debian-packages.tsv
 
 FROM runtime AS worker
-RUN uv sync --locked --no-dev --extra remote --no-editable
+RUN uv sync --locked --no-dev --extra remote --no-editable \
+    && .venv/bin/python container_notices.py > /usr/share/doc/tachyron/python-app.txt
 USER 10001:10001
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "tachyron.remote"]
 
 FROM runtime AS coordinator
-RUN uv sync --locked --no-dev --extra distributed --no-editable
+RUN uv sync --locked --no-dev --extra distributed --no-editable \
+    && .venv/bin/python container_notices.py > /usr/share/doc/tachyron/python-app.txt
 USER 10001:10001
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "tachyron.remote"]
 
 FROM runtime AS stream
-RUN uv sync --locked --no-dev --extra stream --no-editable
+RUN uv sync --locked --no-dev --extra stream --no-editable \
+    && .venv/bin/python container_notices.py > /usr/share/doc/tachyron/python-app.txt
 USER 10001:10001
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "tachyron.remote.stream"]
 
 FROM runtime AS observability
-RUN uv sync --locked --no-dev --extra stream --extra api --no-editable
+RUN uv sync --locked --no-dev --extra stream --extra api --no-editable \
+    && .venv/bin/python container_notices.py > /usr/share/doc/tachyron/python-app.txt
 USER 10001:10001
 ENTRYPOINT ["/app/.venv/bin/uvicorn", "tachyron.api:app", "--host=0.0.0.0", "--port=8000"]

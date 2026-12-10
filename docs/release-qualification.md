@@ -1,0 +1,79 @@
+# Release qualification
+
+Use one clean candidate for [#106 installation](https://github.com/Yoruxyv/tachyron/issues/106),
+[#109 licenses and notices](https://github.com/Yoruxyv/tachyron/issues/109),
+[#110 vulnerability review](https://github.com/Yoruxyv/tachyron/issues/110), and
+[#111 SBOMs](https://github.com/Yoruxyv/tachyron/issues/111). While the storage
+durability work in [#122](https://github.com/Yoruxyv/tachyron/issues/122) is open,
+use source review and ordinary PR checks. Start the final campaign when the
+maintainer confirms the candidate and its qualified scope.
+
+## Candidate and distribution boundary
+
+Record the release commit, version, supported platform and Python matrix,
+build environment and tool versions. Build once into a staging location.
+Bind each wheel, source archive, browser bundle and OCI image to its SHA-256.
+For each published image record the image-index digest and each published
+platform manifest and base-image digest. Reuse those same bytes for all four
+checks. Rebuild only when candidate inputs or contents change, then
+revalidate each affected artifact against its new digest.
+
+| Delivery                                 | Contents and boundaries                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Source and Python artifacts              | Review the source/tag archives, docs and images. Inspect the Python wheel and sdist for the Tachyron copyright, MIT license, third-party notice guide, dependency metadata and entry points. Extras resolve dependencies separately. Any later offline wheelhouse or bundled interpreter needs its own inventory.                                                                                                        |
+| Dashboard files                          | Account for the JavaScript chunks, generated Tailwind CSS and public assets. The built `notices/` directory includes the Vite license report, the upstream Tailwind and Vite texts, and the project and font notices. The HTML requests Inter and IBM Plex Mono from Google Fonts. No font binary is deliberately included in the bundle. Confirm actual asset and screenshot provenance and any remaining attributions. |
+| Standalone and distributed Python images | Verify the final Debian/CPython runtime, the actual Python package selection, preserved license files and native libraries. `/usr/share/doc/tachyron/` contains the Debian package records, base Python index and app environment index. Distributed worker, coordinator, stream and observability images carry the installed uv wheel and its binary and original license files. Standalone uses uv during the build.   |
+| Dashboard Nginx image                    | Review the inherited Alpine packages and installed Nginx/njs modules with the same treatment as other runtime images. Its `/usr/share/doc/tachyron/` contains the runtime notice guide, original Nginx, njs and BusyBox texts, and an installed Alpine package list. The browser tree and its notices are separately available under `/usr/share/nginx/html/`.                                                           |
+| Compose recipes and upstream images      | Keep the Cassandra and NATS image pulls upstream and pinned by digest. Record their pins and upstream notice references for the deployment inventory. The release does not publish their image bytes. A mirror, image export or offline install kit would require separate redistribution review.                                                                                                                        |
+
+The OCI inventories describe installed package selections. Keep the original
+wheel and OS notice files readable. Apply the same scrutiny to statically
+linked code and to libraries that need their own notice even when the parent
+package carries a different license. A package label or SBOM license field
+cannot establish source or notice compliance by itself.
+
+## Qualification on the same artifacts
+
+1. **Install and exercise #106.** Use clean, supported environments and
+   install from staging with the advertised commands. Exercise core CLI entry
+   points, the API, and compatible `remote`, `distributed` and `stream` extras
+   as applicable. Retain installed identities, observable outcomes and
+   exclusions. Record the exact locked or separately resolved dependency
+   selection used by each test.
+2. **Verify licenses and notices #109.** Use the final archives, JavaScript and
+   CSS outputs, image layers, package inventory, and binary dependencies.
+   Compare noticed components against the actual contents, including linked
+   or vendored code in Pillow, grpcio, uv and other native wheels. Include
+   complete license and copyright texts, applicable Apache NOTICE entries,
+   and any original asset attributions. Confirm the resulting browser and
+   image notices are accessible to recipients and that the package license
+   files survived building and installing both Python artifacts.
+3. **Scan and triage #110.** Record scanner versions, advisory database or
+   feed versions and dates, and rule scopes. Scan the resolved Python
+   installs, browser components, OS packages, carried native code and OCI
+   images. Review findings against runtime exposure and available fixes.
+   Record the basis and owner for any unresolved finding that affects the
+   acceptance decision.
+4. **Generate and reconcile #111.** Produce a documented CycloneDX or SPDX
+   inventory for each released artifact and platform manifest, bound to that
+   digest. Reconcile the inventories with the actual files, dependency
+   metadata and inherited layers. Separate build-only tools, separately
+   installed dependencies and externally referenced service images. Record
+   known scanner omissions and any manual native component evidence.
+
+For an actual GPL or LGPL component, record the precise applicable terms and
+the source delivery or relinking method where required. Match corresponding
+source, packaging patches, and build material to the distributed binary and
+package revision. A generic upstream link is insufficient. Review BusyBox,
+the OS package sources and the native dependencies against the selected
+images before public distribution. Use the collected Python and OS indices to
+locate evidence and retain the exact upstream files alongside release records.
+[Debian copyright policy](https://www.debian.org/doc/debian-policy/ch-docs.html#copyright-information) ·
+[BusyBox licensing](https://busybox.net/license.html) ·
+[Apache-2.0 redistribution terms](https://www.apache.org/licenses/LICENSE-2.0.html).
+
+Keep one reviewable record per artifact with its digest, artifact-level
+evidence, source delivery and notice locations, and the verdict for each
+applicable check. Exclude any component whose rights, license text, or
+required source delivery remain unresolved. Keep #109 open until the final
+shipped artifacts are independently qualified.

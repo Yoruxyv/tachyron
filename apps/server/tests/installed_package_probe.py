@@ -27,13 +27,19 @@ assert tachyron.__file__ is not None
 assert Path(tachyron.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 package = distribution("tachyron")
 assert package.metadata["License-Expression"] == "MIT"
-assert package.metadata["License-File"] == "LICENSE"
-expected_license = (Path(__file__).parents[3] / "LICENSE").read_bytes()
-assert any(
-    file.name == "LICENSE"
-    and file.parent.name == "licenses"
-    and Path(file.locate()).read_bytes() == expected_license
+license_files = {"LICENSE", "THIRD-PARTY-NOTICES.md"}
+assert set(package.metadata.get_all("License-File", [])) == license_files
+installed_licenses = {
+    file.name: Path(file.locate()).read_bytes()
     for file in package.files or ()
+    if file.name in license_files and file.parent.name == "licenses"
+}
+assert installed_licenses == {
+    name: (Path(__file__).parents[1] / name).read_bytes() for name in license_files
+}
+assert (
+    installed_licenses["LICENSE"]
+    == (Path(__file__).parents[3] / "LICENSE").read_bytes()
 )
 
 if sys.argv[1:] == ["--api"]:

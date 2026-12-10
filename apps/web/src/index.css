@@ -1,4 +1,6 @@
 @import 'tailwindcss';
+@source not '../public/notices';
+@source not '../container-notices';
 
 @layer base {
   :root {
