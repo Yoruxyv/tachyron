@@ -42,7 +42,7 @@ third-party annotation. Revisit these comments when Pillow corrects its alias.
 
 ## Local commands
 
-Use uv 0.11.32, Node 24.18.0, and npm 11.6.4. From the repository root:
+Use uv 0.13.4, Node 24.18.0, and npm 11.6.4. From the repository root:
 
 ```powershell
 uv sync --locked --project apps/server --extra dev

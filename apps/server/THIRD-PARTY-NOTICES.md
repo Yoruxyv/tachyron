@@ -16,5 +16,5 @@ exact wheel contents, including bundled libraries and applicable attributions.
 In Tachyron's Python container images, `/usr/share/doc/tachyron/` indexes the
 installed Python and Debian components. The base CPython license is installed
 with the interpreter. Debian copyright and licensing files are under
-`/usr/share/doc/` and `/usr/share/common-licenses/`. Distributed images also
-ship uv. Its original wheel license files remain installed with its metadata.
+`/usr/share/doc/` and `/usr/share/common-licenses/`. The uv image is a
+build input. The Python runtime images copy only the installed app environment.

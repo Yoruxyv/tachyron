@@ -40,7 +40,7 @@ decoded-output checks and recorded the same pixel digest.
 ## Quickstart
 
 Install Git to clone the repository. The native paths use CPython 3.11–3.14 and
-[uv 0.11.32](https://docs.astral.sh/uv/getting-started/installation/).
+[uv 0.13.4](https://docs.astral.sh/uv/getting-started/installation/).
 Windows and Linux are covered by CI. Use a local output filesystem that supports
 hard links, such as NTFS or ext4. On Windows, a short checkout path helps if
 Pillow reports a DLL path length error.

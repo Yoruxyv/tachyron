@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: '0.11.32'
+          version: '0.13.4'
           python-version: '3.11'
           enable-cache: true
           cache-dependency-glob: apps/server/uv.lock
@@ -48,7 +48,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: '0.11.32'
+          version: '0.13.4'
           python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: apps/server/uv.lock
@@ -121,7 +121,7 @@ jobs:
       - run: npm run test:coverage
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: '0.11.32'
+          version: '0.13.4'
           python-version: '3.11'
           enable-cache: true
           cache-dependency-glob: apps/server/uv.lock
@@ -153,7 +153,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: '0.11.32'
+          version: '0.13.4'
           python-version: '3.11'
       - run: uv run --python 3.11 scripts/check_repository.py
 

@@ -8,7 +8,7 @@ and compatibility checks.
 
 ## Set up a development checkout
 
-Use Git, CPython 3.11–3.14, uv 0.11.32, and, for frontend work, Node 24.18.0 or
+Use Git, CPython 3.11–3.14, uv 0.13.4, and, for frontend work, Node 24.18.0 or
 later in the 24.x series with npm 11.6.4. Run these commands from the repository
 root after cloning. If you need a fork to push branches, fork the repository
 first and clone the fork. The backend `dev` extra includes the API dependencies

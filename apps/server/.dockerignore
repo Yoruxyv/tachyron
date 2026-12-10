@@ -2,6 +2,7 @@
 !LICENSE
 !THIRD-PARTY-NOTICES.md
 !container_notices.py
+!debian-security.sh
 !pyproject.toml
 !uv.lock
 !tachyron/

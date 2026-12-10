@@ -1,5 +1,8 @@
-FROM ghcr.io/astral-sh/uv:0.11.32@sha256:df4cae8f3a96d175e2e5f992e597550000edbe78fdc2594d5cd8de1a217f504c AS uv
+FROM ghcr.io/astral-sh/uv:0.13.4@sha256:9f130421e930bfbdc563c00740466603f8723158e90297d07957c2294640262b AS uv
 FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS python-base
+RUN --mount=type=bind,source=debian-security.sh,target=/tmp/debian-security.sh,ro \
+    --mount=type=tmpfs,target=/var/lib/apt/lists \
+    sh /tmp/debian-security.sh
 
 FROM python-base AS build
 COPY --from=uv /uv /bin/uv

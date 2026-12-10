@@ -18,13 +18,13 @@ platform manifest and base-image digest. Reuse those same bytes for all four
 checks. Rebuild only when candidate inputs or contents change, then
 revalidate each affected artifact against its new digest.
 
-| Delivery                                 | Contents and boundaries                                                                                                                                                                                                                                                                                                                                                                                                |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Source and Python artifacts              | Review the source/tag archives, docs and images. Inspect the Python wheel and sdist for the Tachyron copyright, MIT license, third-party notice guide, dependency metadata and entry points. Extras resolve dependencies separately. Any later offline wheelhouse or bundled interpreter needs its own inventory.                                                                                                      |
-| Dashboard files                          | Account for the JavaScript chunks, generated Tailwind CSS and public assets. The built `notices/` directory includes the Vite license report, upstream Tailwind, Preflight and Vite texts, and the project and font notices. The HTML requests Inter and IBM Plex Mono from Google Fonts. Confirm actual asset and screenshot provenance and any remaining attributions.                                               |
-| Standalone and distributed Python images | Verify the final Debian/CPython runtime, the actual Python package selection, preserved license files and native libraries. `/usr/share/doc/tachyron/` contains the Debian package records, base Python index and app environment index. Distributed worker, coordinator, stream and observability images carry the installed uv wheel and its binary and original license files. Standalone uses uv during the build. |
-| Dashboard Nginx image                    | Review the inherited Alpine packages and installed Nginx/njs modules with the same treatment as other runtime images. Its `/usr/share/doc/tachyron/` contains the runtime notice guide, original Nginx, njs and BusyBox texts, and an installed Alpine package list. The browser tree and its notices are separately available under `/usr/share/nginx/html/`.                                                         |
-| Compose recipes and upstream images      | Keep the Cassandra and NATS image pulls upstream and pinned by digest. Record their pins and upstream notice references for the deployment inventory. The release does not publish their image bytes. A mirror, image export or offline install kit would require separate redistribution review.                                                                                                                      |
+| Delivery                                 | Contents and boundaries                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Source and Python artifacts              | Review the source/tag archives, docs and images. Inspect the Python wheel and sdist for the Tachyron copyright, MIT license, third-party notice guide, dependency metadata and entry points. Extras resolve dependencies separately. Any later offline wheelhouse or bundled interpreter needs its own inventory.                                                        |
+| Dashboard files                          | Account for the JavaScript chunks, generated Tailwind CSS and public assets. The built `notices/` directory includes the Vite license report, upstream Tailwind, Preflight and Vite texts, and the project and font notices. The HTML requests Inter and IBM Plex Mono from Google Fonts. Confirm actual asset and screenshot provenance and any remaining attributions. |
+| Standalone and distributed Python images | Verify the final Debian/CPython runtime, the actual Python package selection, preserved license files and native libraries. `/usr/share/doc/tachyron/` contains the Debian package records, base Python index and app environment index. uv is confined to the builder stages; inspect every shipped layer for uv and uvx.                                               |
+| Dashboard Nginx image                    | Review the inherited Alpine packages and installed Nginx/njs modules with the same treatment as other runtime images. Its `/usr/share/doc/tachyron/` contains the runtime notice guide, original Nginx, njs and BusyBox texts, and an installed Alpine package list. The browser tree and its notices are separately available under `/usr/share/nginx/html/`.           |
+| Compose recipes and upstream images      | Keep the Cassandra and NATS image pulls upstream and pinned by digest. Record their pins and upstream notice references for the deployment inventory. The release does not publish their image bytes. A mirror, image export or offline install kit would require separate redistribution review.                                                                        |
 
 The OCI inventories describe installed package selections. Keep the original
 wheel and OS notice files readable. Apply the same scrutiny to statically
@@ -43,7 +43,7 @@ cannot establish source or notice compliance by itself.
 2. **Verify licenses and notices #109.** Use the final archives, JavaScript and
    CSS outputs, image layers, package inventory, and binary dependencies.
    Compare noticed components against the actual contents, including linked
-   or vendored code in Pillow, grpcio, uv and other native wheels. Include
+   or vendored code in Pillow, grpcio and other native wheels. Include
    complete license and copyright texts, applicable Apache NOTICE entries,
    and any original asset attributions. Confirm the resulting browser and
    image notices are accessible to recipients and that the package license
@@ -77,3 +77,41 @@ evidence, source delivery and notice locations, and the verdict for each
 applicable check. Exclude any component whose rights, license text, or
 required source delivery remain unresolved. Keep #109 open until the final
 shipped artifacts are independently qualified.
+
+## Image security remediation
+
+The Python base applies only the signed Debian trixie-security snapshot of
+`20261209T000000Z`. Its glibc packages are `2.41-12+deb13u6` and its OpenSSL
+packages are `3.5.10-1~deb13u1`. The Nginx 1.30.9 Alpine base provides
+OpenSSL `3.5.10-r0` and libxml2 `2.13.9-r5`. The dashboard installs exact
+signed Alpine 3.24 pins for zlib `1.4-r0` and the three BusyBox packages at
+`1.37.0-r32`. The independent advisory results describe package versions.
+Assess reachable code paths separately for the actual deployment profile.
+[Debian glibc](https://security-tracker.debian.org/tracker/CVE-2026-136270) ·
+[Debian OpenSSL](https://security-tracker.debian.org/tracker/CVE-2026-107493) ·
+[Alpine zlib](https://security.alpinelinux.org/vuln/CVE-2026-4738).
+
+After approval, stage the replacement source archive, wheel and sdist once.
+Keep the same locked Python resolutions and verify the new `uv_build` pin
+through the packaging and install matrix. Build the standalone backend and
+four distributed Python images with the digest-pinned uv 0.13.4 builder.
+Run the role entry points with the original extras, identities, permissions
+and mounts. Inspect every raw layer of each saved runtime image for uv, uvx,
+and their distribution metadata, including paths hidden by later layers.
+Recheck installed OS versions and rescan the saved image digests. Record
+superseded base package hits in lower layers separately from active versions.
+[uv advisory](https://github.com/advisories/GHSA-hq85-5cpj-mr62).
+
+Rebuild the dashboard image once and compare the extracted browser files
+with the earlier staged bundle by per-file digest. Reuse the browser bundle
+evidence if the paths and bytes match. Verify the upgraded native packages,
+notice delivery, and standalone Compose on those exact image bytes.
+Thread 2 can use that same image pair for #105 on the isolated engine.
+Retain the earlier candidate and its evidence in a separate directory.
+
+Refresh the corresponding-source inventory for upgraded Debian and Alpine
+packages and the new Nginx base. Keep source coverage for superseded packages
+whose bytes remain in inherited layers. Record uv build provenance separately
+from shipped components. Keep Cassandra and NATS as the same upstream pulls.
+Regenerate digest-bound SBOMs and finish the advisory and source-delivery
+reviews before publishing affected images.
