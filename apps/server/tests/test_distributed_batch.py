@@ -186,10 +186,13 @@ def test_calibration_overload_preserves_existing_retry(tmp_path: Path) -> None:
         assert report is not None
         assert report["reason"] == "resource_limit"
         assert "predicted_seconds" not in report
-        new_session, new_token = new_claim(client)
-        assert new_token != claim
+        evaluation_session, evaluation_token = new_claim(client)
+        assert ledger.tasks[1].state == "active"
+        assert _send(client, evaluation_session, evaluation_token) == "succeeded"
+        retry_session, retry_token = new_claim(client)
+        assert retry_token != claim
         assert ledger.tasks[0].attempt == 2
-        assert _send(client, new_session, new_token) == "succeeded"
+        assert _send(client, retry_session, retry_token) == "succeeded"
 
 
 def test_calibration_detects_replaced_incarnation_between_claims(
