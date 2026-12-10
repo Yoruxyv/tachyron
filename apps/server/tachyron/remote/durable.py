@@ -319,6 +319,8 @@ class DurableBatch(Batch):
 
     def _settled(self, ordinal: int, task: Task, claim: Claim, receipt: str) -> None:
         claim.state = receipt
+        if self.calibration is not None:
+            self.calibration.attempt_outcome(receipt)
         self.deadlines.pop(claim.token)
         if task.state == "queued":
             self.pending.append(claim.entry)
@@ -342,9 +344,6 @@ class DurableBatch(Batch):
         self._settled(ordinal, task, claim, state)
         claim.digest = digest
         claim.size = size
-        if self.calibration is not None and state != "succeeded":
-            reason = "resource_limit" if state == "resource_limit" else "attempt_failed"
-            self.calibration.invalidate(reason)
 
     @override
     def _expire(self) -> None:

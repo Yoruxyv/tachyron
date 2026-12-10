@@ -192,6 +192,24 @@ def test_calibration_overload_preserves_existing_retry(tmp_path: Path) -> None:
         assert _send(client, new_session, new_token) == "succeeded"
 
 
+def test_calibration_detects_replaced_incarnation_between_claims(
+    tmp_path: Path,
+) -> None:
+    ledger = _Ledger()
+    with (
+        _run(tmp_path, ledger, calibration=True) as (batch, lab),
+        lab.channel(lab.workers[0]) as client,
+    ):
+        hello = call(client, "Register")
+        first, second = (hello(registration(), timeout=3) for _ in range(2))
+        assert wire.uuid_field(first, "session") != wire.uuid_field(second, "session")
+        report = batch.calibration_report(stopped=False)
+        assert report is not None
+        assert report["reason"] == "membership_changed"
+        assert "predicted_seconds" not in report
+        assert ledger.tasks[0].state == "queued"
+
+
 def test_uncertain_commit_recovers_one_output(tmp_path: Path) -> None:
     ledger = _Ledger(lose_terminal_reply=True)
     with _run(tmp_path, ledger) as (batch, lab), lab.channel(lab.workers[0]) as first:

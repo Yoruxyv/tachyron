@@ -189,6 +189,18 @@ class CapacityCalibration:
         elif self.evaluation_started is None:
             self._freeze(self.cohorts, claim.worker, sessions, now)
 
+    def attempt_outcome(self, state: str) -> None:
+        """Withdraw on a failed or inconclusive attempt."""
+        if state != "succeeded":
+            self.invalidate(
+                "resource_limit" if state == "resource_limit" else "attempt_failed"
+            )
+
+    def _record_evaluation(self, sessions: Mapping[str, Session], now: float) -> None:
+        if self._available(sessions, now):
+            self.completed_evaluation += 1
+            self.evaluation_done = now
+
     def exposed(
         self, claim: Claim, sessions: Mapping[str, Session], now: float
     ) -> None:
@@ -196,18 +208,17 @@ class CapacityCalibration:
         if not self._within_window(now) or self.cohorts is None:
             return
         if claim.entry.relative_path in self.cohorts.evaluation:
-            if self._available(sessions, now):
-                self.completed_evaluation += 1
-                self.evaluation_done = now
+            self._record_evaluation(sessions, now)
             return
         probe = self.probes.pop(claim.worker, None)
         if probe is None or probe.token != claim.token:
             self.invalidate("incomplete_samples")
             return
-        if self.evaluation_started is None:
-            samples = self.samples[claim.worker].setdefault(probe.kind, [])
-            if len(samples) < _MAX_PER_CLASS:
-                samples.append(now - probe.started)
+        if self.evaluation_started is not None:
+            return
+        samples = self.samples[claim.worker].setdefault(probe.kind, [])
+        if len(samples) < _MAX_PER_CLASS:
+            samples.append(now - probe.started)
 
     def report(
         self, sessions: Mapping[str, Session], now: float, *, stopped: bool

@@ -136,6 +136,34 @@ def main() -> int:
     return _run(args)
 
 
+def _serve_batch(
+    args: argparse.Namespace,
+    batch: Batch,
+    credentials: grpc.ServerCredentials,
+    stop: Event,
+) -> bool:
+    completed = True
+    with listener(batch, args.listen, credentials):
+        deadline = monotonic() + args.timeout
+        while not batch.done():
+            if stop.wait(0.1) or monotonic() >= deadline:
+                batch.cancel()
+                completed = False
+                break
+        stop.wait(0.4)
+    return completed
+
+
+def _emit_calibration(batch: Batch, *, stopped: bool) -> None:
+    if not isinstance(batch, DurableBatch):
+        return
+    report = batch.calibration_report(stopped=stopped)
+    if report is None:
+        return
+    with suppress(OSError):
+        sys.stderr.write(json.dumps(report, sort_keys=True) + "\n")
+
+
 def _coordinate(
     args: argparse.Namespace,
     batch: Batch,
@@ -144,21 +172,9 @@ def _coordinate(
 ) -> int:
     completed = False
     try:
-        with listener(batch, args.listen, credentials):
-            deadline = monotonic() + args.timeout
-            while not batch.done():
-                if stop.wait(0.1) or monotonic() >= deadline:
-                    batch.cancel()
-                    break
-            else:
-                completed = True
-            stop.wait(0.4)
+        completed = _serve_batch(args, batch, credentials, stop)
     finally:
-        if isinstance(batch, DurableBatch):
-            report = batch.calibration_report(stopped=not completed)
-            if report is not None:
-                with suppress(OSError):
-                    sys.stderr.write(json.dumps(report, sort_keys=True) + "\n")
+        _emit_calibration(batch, stopped=not completed)
     sys.stdout.write(json.dumps(batch.results, sort_keys=True) + "\n")
     return (
         0 if all(result[0] == "succeeded" for result in batch.results.values()) else 1
