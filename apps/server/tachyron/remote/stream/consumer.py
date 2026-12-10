@@ -5,10 +5,12 @@ import asyncio
 import json
 import sys
 import time
+from _thread import LockType
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Event as StopEvent
+from threading import Lock
 from typing import TYPE_CHECKING
 
 import grpc
@@ -61,6 +63,7 @@ class Workers:
     credentials: grpc.ServerCredentials
     pins: Mapping[str, str]
     timeout: int = 330
+    rpc_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +73,7 @@ class StreamState:
     sources: Path
     events: Path
     pipeline: str = wire.PIPELINE
+    admission: LockType = field(default_factory=Lock, compare=False, repr=False)
 
     @classmethod
     def open(cls, root: Path, pipeline: str = wire.PIPELINE) -> "StreamState":
@@ -95,10 +99,11 @@ class StreamState:
         if event.pipeline != self.pipeline:
             raise BatchConflictError("Event pipeline differs from the stream")
         path = self.events / event.key
-        if not path.exists():
-            if sum(1 for _ in self.events.iterdir()) >= MAX_EVENTS:
-                raise EventCapacityError("Coordinator event storage is full")
-            path.mkdir(mode=0o700)
+        with self.admission:
+            if not path.exists():
+                if sum(1 for _ in self.events.iterdir()) >= MAX_EVENTS:
+                    raise EventCapacityError("Coordinator event storage is full")
+                path.mkdir(mode=0o700)
         return path
 
 
@@ -114,7 +119,9 @@ def _wait_for_result(
     sample_at = 0.0
     if observer is not None:
         observer.release(batch)
-    with listener(batch, workers.address, workers.credentials):
+    with listener(
+        batch, workers.address, workers.credentials, rpc_limit=workers.rpc_limit
+    ):
         while not batch.done():
             if stop.wait(0.1) or time.monotonic() >= deadline:
                 raise DeferredDeliveryError("Worker processing did not complete")
@@ -134,8 +141,8 @@ def _process(
     if stop.is_set():
         raise DeferredDeliveryError("Consumer stopped before admission")
     path = state.admit(event)
-    manifest = state.manifest(event, stage=True)
     with own_volume(path) as volume:
+        manifest = state.manifest(event, stage=True)
         batch = DurableBatch(
             ledger,
             volume,
@@ -193,18 +200,39 @@ async def _delivery(
     stop: StopEvent,
     observer: "Observations | None" = None,
 ) -> dict[str, object]:
-    sequence = msg.metadata.sequence.stream
     try:
         event = Event.decode(msg.subject, msg.data)
     except (TypeError, ValueError):
-        await msg.nak(delay=2)
-        if observer is not None:
-            observer.stream_event(
-                DeliveryObservation(
-                    sequence, msg.metadata.num_delivered, "invalid_event_retained"
-                )
+        return await _invalid_delivery(msg, observer)
+    return await _deliver_event(msg, event, state, ledger, workers, stop, observer)
+
+
+async def _invalid_delivery(
+    msg: Msg, observer: "Observations | None" = None
+) -> dict[str, object]:
+    sequence = msg.metadata.sequence.stream
+    await msg.nak(delay=2)
+    if observer is not None:
+        observer.stream_event(
+            DeliveryObservation(
+                sequence, msg.metadata.num_delivered, "invalid_event_retained"
             )
-        return {"sequence": sequence, "status": "invalid_event_retained"}
+        )
+    return {"sequence": sequence, "status": "invalid_event_retained"}
+
+
+async def _deliver_event(
+    msg: Msg,
+    event: Event,
+    state: StreamState,
+    ledger: Ledger,
+    workers: Workers,
+    stop: StopEvent,
+    observer: "Observations | None" = None,
+    *,
+    stop_before_ack: bool = False,
+) -> dict[str, object]:
+    sequence = msg.metadata.sequence.stream
     emit({"sequence": sequence, "event": event.key, "status": "delivered"})
     trace = None
     if observer is not None:
@@ -236,6 +264,12 @@ async def _delivery(
         if observer is not None and trace is not None:
             observer.stream_event(replace(trace, status="processing_indeterminate"))
         raise
+    if stop_before_ack and stop.is_set():
+        return {
+            "sequence": sequence,
+            "event": event.key,
+            "status": "unresolved_retained",
+        }
     return await _acknowledge(msg, sequence, event.key, task, observer, trace)
 
 

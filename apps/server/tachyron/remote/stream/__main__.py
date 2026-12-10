@@ -6,6 +6,7 @@ import asyncio
 import platform
 import signal
 from dataclasses import asdict
+from os import getenv
 from pathlib import Path
 from threading import Event
 from types import FrameType
@@ -29,6 +30,7 @@ from tachyron.remote.stream.consumer import (
     status,
 )
 from tachyron.remote.stream.events import stage
+from tachyron.remote.stream.parallel import consume_two
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -111,7 +113,12 @@ async def _dispatch(args: argparse.Namespace, stop: Event) -> int:
             with own_directory(args.state) as root, connect(args.cassandra) as ledger:
                 state = StreamState.open(root, pipeline)
                 if args.mode == "consume":
-                    await consume(js, state, ledger, _workers(args), stop)
+                    workers = _workers(args)
+                    second = getenv("TACHYRON_STREAM_SECOND_LISTEN")
+                    if second is None:
+                        await consume(js, state, ledger, workers, stop)
+                    else:
+                        await consume_two(js, state, ledger, workers, second, stop)
                 else:
                     await reconcile(
                         js,

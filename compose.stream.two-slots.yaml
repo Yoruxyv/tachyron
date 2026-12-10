@@ -1,0 +1,13 @@
+services:
+  consumer:
+    environment:
+      TACHYRON_STREAM_SECOND_LISTEN: 0.0.0.0:5444
+  worker2:
+    command:
+      - stream-worker
+      - --target=consumer:5444
+      - --id=worker2
+      - --scratch=/scratch
+      - --ca=/tls/ca.pem
+      - --cert=/tls/cert.pem
+      - --key=/tls/key.pem

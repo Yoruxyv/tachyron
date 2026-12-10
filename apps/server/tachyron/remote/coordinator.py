@@ -505,7 +505,11 @@ def _unary(
 
 @contextmanager
 def listener(
-    batch: Batch, address: str, credentials: grpc.ServerCredentials
+    batch: Batch,
+    address: str,
+    credentials: grpc.ServerCredentials,
+    *,
+    rpc_limit: int | None = None,
 ) -> Generator[int]:
     """Bind and start the separate mTLS listener, or release its executor on failure."""
 
@@ -565,9 +569,13 @@ def listener(
         request_deserializer=BytesValue.FromString,
         response_serializer=Struct.SerializeToString,
     )
-    with ThreadPoolExecutor(max_workers=3 * wire.MAX_WORKERS) as executor:
+    concurrent = rpc_limit if rpc_limit is not None else 3 * wire.MAX_WORKERS
+    options = (
+        wire.OPTIONS if rpc_limit is None else (*wire.OPTIONS, ("grpc.so_reuseport", 0))
+    )
+    with ThreadPoolExecutor(max_workers=concurrent) as executor:
         server = grpc.server(
-            executor, options=wire.OPTIONS, maximum_concurrent_rpcs=3 * wire.MAX_WORKERS
+            executor, options=options, maximum_concurrent_rpcs=concurrent
         )
         server.add_generic_rpc_handlers(
             (grpc.method_handlers_generic_handler(wire.SERVICE, handlers),)

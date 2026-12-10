@@ -93,6 +93,9 @@ finished. Keep the original volumes and bundle for recovery.
 
 ## Deployment
 
+For an experimental raw two-slot selection on the same single broker, see
+[two-slot stream processing](distributed-stream-two-slots.md).
+
 For fixed-size color output on a fresh raw project, see
 [distributed RGB processing](distributed-rgb.md).
 
