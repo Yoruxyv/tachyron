@@ -88,6 +88,7 @@ def test_single_copy_and_replica_seals_cannot_be_rebound(
     assert volume.seal("job", None, None) == original
     (primary / "seal.json").unlink()
     initial = replica_volume.seal("job", manifest, config)
+    assert (mirror / "result-binding").stat().st_mode & 0o077 == 0
     assert replica_volume.seal("job", None, None) == initial
     with pytest.raises(ValueError, match="incompatible"):
         volume.seal("job", None, None)

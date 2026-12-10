@@ -249,10 +249,18 @@ class ReplicatedVolume(Volume):
             for entry in self.mirror.iterdir()
         ):
             raise IntegrityError("Original result mirror binding is missing")
-        if pending.exists() or pending.is_symlink():
+        try:
+            descriptor = os.open(
+                pending,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+        except FileExistsError:
             info = _private(pending, directory=False)
             if info.st_nlink != 1 or info.st_size > len(expected):
-                raise IntegrityError("Unsafe result mirror binding")
+                raise IntegrityError("Unsafe result mirror binding") from None
+        else:
+            os.close(descriptor)
         durable_write(binding, expected)
 
     @override
