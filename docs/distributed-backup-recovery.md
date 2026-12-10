@@ -69,6 +69,9 @@ imports the exact logical Cassandra roster, verifies the sealed inputs and
 committed bytes, and compares the stream broker checkpoint and outbox
 against the source cut where applicable. Activation commits the one
 protected authority record and leaves the restored project stopped.
+Resuming a restored terminal batch starts only its Cassandra replicas for
+inspection. Its coordinator and workers stay stopped because the archive
+contains no runnable tasks.
 For stream, reconcile retained deliveries and retry an indeterminate
 producer receipt using the same staged identity and bytes before admitting
 new work. A confirmed receipt stays attached to its original sequence.

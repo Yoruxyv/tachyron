@@ -743,8 +743,33 @@ def transition_owned(
             "Owned services are stopped. Containers, volumes and networks were retained.",
         )
         return
+    if resume_terminal_restore(deployment):
+        return
     resume_owned(deployment, current, restarting=action == "restart")
     check_running(deployment.docker, deployment.plan, deployment.args, deployment.env)
+
+
+def resume_terminal_restore(deployment: OwnedDeployment) -> bool:
+    """Expose storage for a recovered terminal batch without restarting its jobs."""
+    plan = deployment.plan
+    if not plan.raw_owned or plan.mode != "batch":
+        return False
+    from scripts.recovery_authority import read_target  # noqa: PLC0415 -- Only raw batch recovery needs custody.
+    from scripts.recovery_site import Site  # noqa: PLC0415 -- Shares launcher ownership checks.
+
+    target = read_target(ownership.receipt_path(plan.project))
+    if target is None or target.phase != "active":
+        return False
+    site = Site(deployment)
+    site.observe()
+    site.start_dependencies()
+    site.observe()
+    report(
+        "PASS",
+        "recovery-batch-terminal",
+        "The restored batch is terminal. Only its Cassandra services are running for inspection.",
+    )
+    return True
 
 
 def describe_owned(current: ownership.Observation) -> None:

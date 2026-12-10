@@ -5,6 +5,7 @@ import io
 import tarfile
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import BinaryIO, cast
 from unittest.mock import Mock
 
@@ -13,6 +14,7 @@ import pytest
 from scripts import compose_launch as launch
 from scripts import deployment_ownership as ownership
 from scripts import recovery_authority as authority
+from scripts import recovery_site
 from scripts.compose_preflight import PreflightError, UsageError, compose_command
 from scripts.recovery_archive import verify_tar
 from scripts.recovery_site import _dependencies_ready
@@ -161,3 +163,23 @@ def test_offline_readiness_ignores_only_stopped_application_services() -> None:
     worker["State"] = "running"
     with pytest.raises(PreflightError, match="An application service started"):
         _dependencies_ready([database, worker], roles)
+
+
+def test_terminal_restore_resumes_storage_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    deployment = cast(
+        "launch.OwnedDeployment",
+        SimpleNamespace(
+            plan=SimpleNamespace(raw_owned=True, mode="batch", project="replacement")
+        ),
+    )
+    monkeypatch.setattr(
+        ownership, "receipt_path", Mock(return_value=Path("replacement.json"))
+    )
+    read = Mock(return_value=None)
+    monkeypatch.setattr(authority, "read_target", read)
+    site = Mock()
+    monkeypatch.setattr(recovery_site, "Site", Mock(return_value=site))
+    assert not launch.resume_terminal_restore(deployment)
+    read.return_value = replace(_READY, phase="active", mode="batch")
+    assert launch.resume_terminal_restore(deployment)
+    site.start_dependencies.assert_called_once_with()
