@@ -22,7 +22,14 @@ def test_python_runtime_notices_cover_uv_and_wheel_native_files(tmp_path: Path) 
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
 
-    install("uv", {"uv-1.0.dist-info/licenses/LICENSE-MIT": "MIT", "bin/uv": "binary"})
+    install(
+        "uv",
+        {
+            "uv-1.0.dist-info/licenses/LICENSE-MIT": "MIT",
+            "bin/uv": "binary",
+            "bin/uvx": "binary",
+        },
+    )
     install(
         "codec", {"codec.libs/libcodec.so.1": "binary", "codec/NOTICE": "Attribution"}
     )
@@ -30,9 +37,10 @@ def test_python_runtime_notices_cover_uv_and_wheel_native_files(tmp_path: Path) 
 
     lines = installed_notice_lines(distributions(path=[str(tmp_path)]))
 
-    assert "uv 1.0" in lines[-4]
+    assert "\nuv 1.0" in lines
     assert f"  Notice: {tmp_path / 'uv-1.0.dist-info/licenses/LICENSE-MIT'}" in lines
     assert f"  Native file: {tmp_path / 'bin/uv'}" in lines
+    assert f"  Native file: {tmp_path / 'bin/uvx'}" in lines
     assert f"  Notice: {tmp_path / 'codec/NOTICE'}" in lines
     assert f"  Native file: {tmp_path / 'codec.libs/libcodec.so.1'}" in lines
     assert "  Notice: review required, no installed text identified" in lines
