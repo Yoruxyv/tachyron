@@ -238,35 +238,42 @@ def outbox(checkpoint: dict[str, object]) -> dict[str, object]:
         path.stem for path in receipts
     }:
         raise ValueError("Outbox roster is incomplete or exceeds its bound")
-    results: dict[str, object] = {}
-    for path in events:
-        receipt_path = path.with_suffix(".receipt")
-        if path.stat().st_size > MAX_MESSAGE or receipt_path.stat().st_size > 1024:
-            raise ValueError("Retained producer entry exceeds its bound")
-        data = path.read_bytes()
-        event = Event.decode("tachyron.ingress.producer1", data)
-        receipt = receipt_path.read_bytes()
-        value = json.loads(receipt)
-        if event.key != path.stem or value["status"] not in {
-            "accepted",
-            "rejected",
-            "indeterminate",
-        }:
-            raise ValueError("Invalid retained producer entry")
-        if value["status"] == "accepted":
-            retained = records.get(value["sequence"])
-            if (
-                retained is None
-                or retained["event"] != event.key
-                or retained["digest"] != event.digest
-            ):
-                raise ValueError("Accepted entry lacks a matching retained sequence")
-        results[event.key] = {
-            "event": sha256(data).hexdigest(),
-            "receipt": sha256(receipt).hexdigest(),
-            "status": value["status"],
-        }
-    return results
+    return {path.stem: verify_offer(path, records) for path in events}
+
+
+def verify_offer(
+    path: Path, records: dict[object, dict[str, object]]
+) -> dict[str, str]:
+    receipt_path = path.with_suffix(".receipt")
+    if path.stat().st_size > MAX_MESSAGE or receipt_path.stat().st_size > 1024:
+        raise ValueError("Retained producer entry exceeds its bound")
+    data = path.read_bytes()
+    event = Event.decode("tachyron.ingress.producer1", data)
+    receipt = receipt_path.read_bytes()
+    value = cast("dict[str, object]", json.loads(receipt))
+    status = value["status"]
+    if (
+        not isinstance(status, str)
+        or event.key != path.stem
+        or status not in {"accepted", "rejected", "indeterminate"}
+    ):
+        raise ValueError("Invalid retained producer entry")
+    if status == "accepted":
+        verify_accepted_offer(event, records.get(value["sequence"]))
+    return {
+        "event": sha256(data).hexdigest(),
+        "receipt": sha256(receipt).hexdigest(),
+        "status": status,
+    }
+
+
+def verify_accepted_offer(event: Event, retained: dict[str, object] | None) -> None:
+    if (
+        retained is None
+        or retained["event"] != event.key
+        or retained["digest"] != event.digest
+    ):
+        raise ValueError("Accepted entry lacks a matching retained sequence")
 
 
 def main() -> int:
