@@ -103,7 +103,7 @@ def require_clear(docker: Docker, plan: Selection) -> None:
     """Reject managed or raw state, including foreign namespaced resources."""
     receipt = ownership.receipt_path(plan.project)
     ownership.require_no_transition(receipt)
-    model = {
+    model: Model = {
         "services": dict.fromkeys(SERVICES),
         # Also guard the existing single-broker namespace's default bridge.
         "volumes": dict.fromkeys(VOLUME_ROLES),

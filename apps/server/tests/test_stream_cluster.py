@@ -62,7 +62,9 @@ def test_init_refuses_incompatible_state_before_creating_missing_resources(
     durable = broker._consumer_config(clustered=True)
     wrong_group = replace(cluster(), leader="unknown")
     absent = NotFoundError()
-    states = {
+    states: dict[
+        str, tuple[NotFoundError | SimpleNamespace, NotFoundError | SimpleNamespace]
+    ] = {
         "foreign-advisory": (
             absent,
             SimpleNamespace(config=advisory, cluster=wrong_group),

@@ -143,8 +143,11 @@ def _check_stream(info: StreamInfo, expected: StreamConfig) -> None:
 def _check_group(cluster: ClusterInfo | None) -> None:
     if cluster is None or cluster.name != CLUSTER_NAME or not cluster.leader:
         raise ValueError("JetStream cluster authority could not be verified")
-    names = [cluster.leader, *(peer.name for peer in cluster.replicas or ())]
-    if sorted(names) != sorted(CLUSTER_BROKERS):
+    names: list[str | None] = [
+        cluster.leader,
+        *(peer.name for peer in cluster.replicas or ()),
+    ]
+    if len(names) != len(CLUSTER_BROKERS) or set(names) != set(CLUSTER_BROKERS):
         raise ValueError("JetStream replica roster differs from the supported profile")
 
 
