@@ -1,0 +1,4 @@
+services:
+  coordinator:
+    environment:
+      TACHYRON_FENCED_HANDOFF: ${TACHYRON_FENCED_HANDOFF:?Supply an explicit fenced handoff request}

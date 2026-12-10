@@ -43,6 +43,9 @@ class _Row(Protocol):
 
 
 class _Result(Protocol):
+    column_names: list[str]
+    current_rows: list[tuple[object, ...]]
+
     @property
     def was_applied(self) -> bool: ...
 

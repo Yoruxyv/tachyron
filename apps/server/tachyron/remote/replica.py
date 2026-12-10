@@ -113,17 +113,10 @@ def _lock_entry(root: Path) -> None:
         raise IntegrityError("Unsafe replica ownership lock")
 
 
-@contextmanager
-def own_replicated_volume(primary: Path, mirror: Path) -> Generator["ReplicatedVolume"]:
-    """Hold both original store locks before verifying or mutating results."""
-    left, right = _placement(primary), _placement(mirror)
-    if primary.is_relative_to(mirror) or mirror.is_relative_to(primary):
-        raise IntegrityError("Result stores overlap")
-    _distinct(left, right)
-    _lock_entry(primary)
-    _lock_entry(mirror)
-    # Exclusive owner locks must stay private, including on a first launch.
-    for root in (primary, mirror):
+def _prepare_private_locks(*roots: Path) -> None:
+    for root in roots:
+        _lock_entry(root)
+    for root in roots:
         try:
             descriptor = os.open(
                 root / ".owner",
@@ -134,6 +127,16 @@ def own_replicated_volume(primary: Path, mirror: Path) -> Generator["ReplicatedV
             _lock_entry(root)
         else:
             os.close(descriptor)
+
+
+@contextmanager
+def own_replicated_volume(primary: Path, mirror: Path) -> Generator["ReplicatedVolume"]:
+    """Hold both original store locks before verifying or mutating results."""
+    left, right = _placement(primary), _placement(mirror)
+    if primary.is_relative_to(mirror) or mirror.is_relative_to(primary):
+        raise IntegrityError("Result stores overlap")
+    _distinct(left, right)
+    _prepare_private_locks(primary, mirror)
     identity = sha256(
         f"{right.device}\n{right.origin}\n{right.inode}".encode()
     ).hexdigest()

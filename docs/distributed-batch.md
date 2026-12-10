@@ -192,6 +192,8 @@ coordinator failover, and distributed restore remain unqualified.
 
 ## Recover or cancel
 
+New raw three-node batches may opt into [operator-controlled coordinator replacement](distributed-coordinator-failover.md) on the original engine and volumes. Existing batches use the recovery procedure below.
+
 Run the same Compose command with the same project, UUID and retained volumes
 after an abrupt coordinator stop. The sealed manifest supplies the input bytes
 and transform on restart. The standalone CLI for the same mode is

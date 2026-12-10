@@ -16,6 +16,7 @@ from tachyron.processing.processor import output_filename
 from tachyron.remote import wire
 from tachyron.remote.calibration import CapacityCalibration
 from tachyron.remote.coordinator import Batch, Claim, Session
+from tachyron.remote.fenced import FencedLedger
 from tachyron.remote.ledger import Ledger, Task
 from tachyron.remote.output import validate_output
 from tachyron.remote.replica import ReplicatedVolume
@@ -94,7 +95,7 @@ class DurableBatch(Batch):
 
     def __init__(
         self,
-        ledger: Ledger,
+        ledger: Ledger | FencedLedger,
         volume: Volume,
         batch: str,
         manifest: DatasetManifest | None,
@@ -155,6 +156,20 @@ class DurableBatch(Batch):
 
     def _record(self, ordinal: int, task: Task) -> None:
         self.results[self.entries[ordinal].relative_path] = (task.state, task.worker)
+
+    def _confirm_task(self, ordinal: int) -> None:
+        try:
+            if self.ledger.read_task(self.batch, ordinal) != self.tasks[ordinal]:
+                raise wire.IndeterminateError("Authoritative task revision changed")
+        except wire.IndeterminateError:
+            self.halted = True
+            raise
+
+    @override
+    def _offer(self, claim: Claim) -> Struct:
+        if isinstance(self.ledger, FencedLedger):
+            self._confirm_task(self.ordinals[claim.entry.relative_path])
+        return super()._offer(claim)
 
     def confirmed_outcome(self, ordinal: int) -> Task | None:
         """Verify a terminal row and its published bytes before external acknowledgement."""
@@ -316,6 +331,8 @@ class DurableBatch(Batch):
                 lease_until_ms=int((time.time() + expiry - now) * 1000),
             )
             claim.expires = expiry
+        elif isinstance(self.ledger, FencedLedger):
+            self._confirm_task(ordinal)
 
     def _settled(self, ordinal: int, task: Task, claim: Claim, receipt: str) -> None:
         claim.state = receipt
@@ -427,7 +444,9 @@ class DurableBatch(Batch):
             ordinal = self.ordinals[claim.entry.relative_path]
             name = _candidate_name(ordinal, self.tasks[ordinal])
             try:
-                if (
+                if isinstance(self.ledger, FencedLedger):
+                    self._confirm_task(ordinal)
+                elif (
                     isinstance(self.volume, ReplicatedVolume)
                     and self.ledger.read_task(self.batch, ordinal)
                     != self.tasks[ordinal]
@@ -458,6 +477,8 @@ class DurableBatch(Batch):
         """Persist a cancellation intent and stop each still nonterminal task."""
         with self.lock:
             self._check_ownership()
+            if isinstance(self.ledger, FencedLedger):
+                self.ledger.verify_owner(self.batch)
             try:
                 self.volume.mark_cancelled()
             except OSError as error:

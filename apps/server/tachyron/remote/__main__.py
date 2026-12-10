@@ -24,6 +24,12 @@ try:
     from tachyron.remote import wire
     from tachyron.remote.coordinator import Batch, listener
     from tachyron.remote.durable import DurableBatch, read_replicated_result
+    from tachyron.remote.fenced import (
+        FencedLedger,
+        Handoff,
+        OwnershipError,
+        own_fenced_volume,
+    )
     from tachyron.remote.ledger import connect
     from tachyron.remote.replica import own_replicated_volume
     from tachyron.remote.storage import IntegrityError, own_volume
@@ -65,6 +71,12 @@ def _parser() -> argparse.ArgumentParser:
         help="Private retained mirror for a new raw batch (optional)",
     )
     durable.add_argument("--batch-id", type=UUID, required=True)
+    durable.add_argument(
+        "--fenced-handoff",
+        type=Handoff.parse,
+        default=os.environ.get("TACHYRON_FENCED_HANDOFF"),
+        help="Opt-in raw batch ownership request PREVIOUS_GENERATION:OPERATION_ID",
+    )
     durable.add_argument("--cassandra", action="append", required=True)
     durable.add_argument("--input", type=Path)
     durable.add_argument("--width", type=int)
@@ -141,12 +153,21 @@ def _serve_batch(
     batch: Batch,
     credentials: grpc.ServerCredentials,
     stop: Event,
+    *,
+    quiesce: bool = False,
 ) -> bool:
+    if quiesce and stop.is_set():
+        return False
     completed = True
     with listener(batch, args.listen, credentials):
         deadline = monotonic() + args.timeout
         while not batch.done():
-            if stop.wait(0.1) or monotonic() >= deadline:
+            stopped = stop.wait(0.1)
+            if quiesce and (
+                stopped or (isinstance(batch, DurableBatch) and batch.halted)
+            ):
+                return False
+            if stopped or monotonic() >= deadline:
                 batch.cancel()
                 completed = False
                 break
@@ -171,11 +192,14 @@ def _coordinate(
     stop: Event,
 ) -> int:
     completed = False
+    quiesce = args.mode == "distributed-coordinator" and args.fenced_handoff is not None
     try:
-        completed = _serve_batch(args, batch, credentials, stop)
+        completed = _serve_batch(args, batch, credentials, stop, quiesce=quiesce)
     finally:
         _emit_calibration(batch, stopped=not completed)
     sys.stdout.write(json.dumps(batch.results, sort_keys=True) + "\n")
+    if quiesce and not completed:
+        return 1
     return (
         0 if all(result[0] == "succeeded" for result in batch.results.values()) else 1
     )
@@ -215,6 +239,71 @@ def _export_result(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_durable(
+    args: argparse.Namespace,
+    pins: dict[str, str],
+    credentials: grpc.ServerCredentials,
+    stop: Event,
+    pipeline: str,
+) -> int:
+    if (args.width is None) != (args.height is None):
+        raise ValueError("Supply both transform dimensions together")
+    transform = wire.transform(
+        pipeline,
+        256 if args.width is None else args.width,
+        256 if args.height is None else args.height,
+    )
+    handoff: Handoff | None = args.fenced_handoff
+    if handoff is not None:
+        if args.result_mirror is not None or args.capacity_calibration:
+            raise OwnershipError(
+                "Select fenced ownership without a result mirror or capacity calibration"
+            )
+        stores = own_fenced_volume(args.state)
+    elif args.result_mirror is None:
+        stores = own_volume(args.state)
+    else:
+        stores = own_replicated_volume(args.state, args.result_mirror)
+
+    with stores as volume, connect(args.cassandra) as ledger:
+        manifest = (
+            build_manifest(args.input)
+            if args.input is not None and not volume.sealed
+            else None
+        )
+        explicit = args.width is not None or pipeline != wire.PIPELINE
+        config = transform if explicit or manifest is not None else None
+        authority = (
+            FencedLedger(ledger, volume.root, handoff)
+            if handoff is not None
+            else ledger
+        )
+        durable_batch = DurableBatch(
+            authority,
+            volume,
+            args.batch_id.hex,
+            manifest,
+            config,
+            pins,
+            capacity_calibration=args.capacity_calibration,
+        )
+        if isinstance(authority, FencedLedger) and authority.owner is not None:
+            owner = authority.owner
+            sys.stderr.write(
+                json.dumps(
+                    {
+                        "owner_generation": owner.generation,
+                        "operation": owner.operation,
+                        "previous_operation": owner.previous_operation,
+                        "batch": args.batch_id.hex,
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+        return _coordinate(args, durable_batch, credentials, stop)
+
+
 def _dispatch(args: argparse.Namespace, stop: Event) -> int:
     if args.mode == "replicated-result":
         return _export_result(args)
@@ -230,36 +319,7 @@ def _dispatch(args: argparse.Namespace, stop: Event) -> int:
         [(key, cert)], ca, require_client_auth=True
     )
     if args.mode == "distributed-coordinator":
-        if (args.width is None) != (args.height is None):
-            raise ValueError("Supply both transform dimensions together")
-        transform = wire.transform(
-            pipeline,
-            256 if args.width is None else args.width,
-            256 if args.height is None else args.height,
-        )
-        stores = (
-            own_volume(args.state)
-            if args.result_mirror is None
-            else own_replicated_volume(args.state, args.result_mirror)
-        )
-        with stores as volume, connect(args.cassandra) as ledger:
-            manifest = (
-                build_manifest(args.input)
-                if args.input is not None and not volume.sealed
-                else None
-            )
-            explicit = args.width is not None or pipeline != wire.PIPELINE
-            config = transform if explicit or manifest is not None else None
-            durable_batch = DurableBatch(
-                ledger,
-                volume,
-                args.batch_id.hex,
-                manifest,
-                config,
-                pins,
-                capacity_calibration=args.capacity_calibration,
-            )
-            return _coordinate(args, durable_batch, credentials, stop)
+        return _run_durable(args, pins, credentials, stop, pipeline)
     config = wire.transform(pipeline, args.width, args.height)
     with TemporaryDirectory(dir=args.scratch, prefix="tachyron-remote-") as scratch:
         batch = Batch(
@@ -286,6 +346,9 @@ def _run(args: argparse.Namespace) -> int:
         return 1
     except IntegrityError:
         sys.stderr.write("Durable batch blob missing, unreadable or corrupt\n")
+        return 1
+    except OwnershipError as error:
+        sys.stderr.write(f"{error}\n")
         return 1
     except grpc.RpcError as error:
         status = error.code()
