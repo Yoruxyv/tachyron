@@ -66,9 +66,10 @@ uv run --locked --project apps/server python -m scripts.compose_launch resume --
 
 Restore verifies the full archive before creating Docker resources. It
 imports the exact logical Cassandra roster, verifies the sealed inputs and
-committed bytes, and compares the stream broker checkpoint and outbox
-against the source cut where applicable. Activation commits the one
-protected authority record and leaves the restored project stopped.
+committed bytes, and refuses exposed results without a successful task.
+For stream, it also compares the broker checkpoint and outbox against the
+source cut. Activation commits the one protected authority record and leaves
+the restored project stopped.
 Resuming a restored terminal batch starts only its Cassandra replicas for
 inspection. Its coordinator and workers stay stopped because the archive
 contains no runnable tasks.
@@ -93,10 +94,11 @@ same destination, archive, and stopped resources.
 
 A process interruption can leave the launcher operation lock. Follow the
 [abandoned lock procedure](deployment-launcher.md#inspect-interrupted-startup-or-restore).
-Keep the protected ownership directory intact. A missing or conflicting
-authority record causes the guarded launcher to refuse activation. Older
-launchers cannot enforce the new record and are outside the handoff
-contract.
+The launcher requires the protected ownership directory and its authority
+records to remain intact throughout the handoff and afterward. If any record
+is lost or changed outside the launcher, keep both projects stopped. Arbitrary
+record deletion and administrative bypass can go undetected. Older launchers
+cannot enforce the new records and are outside the handoff contract.
 
 This preview qualifies an offline move from a reachable, retired source.
 It requires one trusted local authority and the original Docker engine.

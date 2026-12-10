@@ -12,6 +12,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import TypedDict, cast
 
+from tachyron.processing.processor import output_filename
 from tachyron.remote import wire
 from tachyron.remote.durable import _validate_retained_task, verify_terminal_blob
 from tachyron.remote.ledger import Ledger, Task, connect
@@ -142,8 +143,13 @@ def verify_workload(
     retained, _, seal = volume.seal(identity, None, None)
     if seal != digest or set(tasks) != set(range(len(retained.entries))):
         raise ValueError("Workload seal or task identities changed")
+    visible: set[str] = set()
     for ordinal, entry in enumerate(retained.entries):
-        verify_terminal_blob(volume, ordinal, tasks[ordinal], entry)
+        task = tasks[ordinal]
+        verify_terminal_blob(volume, ordinal, task, entry)
+        if task.state == "succeeded":
+            visible.add(output_filename(entry.relative_path))
+    volume.audit_results(visible)
 
 
 def restore(ledger: Ledger, logical: Logical) -> None:
