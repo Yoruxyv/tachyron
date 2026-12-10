@@ -174,6 +174,14 @@ be opened, or Cassandra cannot establish authority, startup refuses. Preserve
 the original state and investigate the missing bytes before retrying. Perform
 repair through the original coordinator's exclusive locks.
 
+For a replicated workload, use the same Compose selection with `run --rm
+--no-deps -T coordinator replicated-result --state=/state --batch-id "$id"
+--cassandra=db1 --cassandra=db2 --cassandra=db3 --ordinal 0` after the original
+coordinator exits. Write stdout to a temporary file and keep it only when the
+command succeeds. It reads the authoritative task and verifies the exact
+returned PNG against the committed size and SHA-256, using either safe copy.
+This operation does not repair files or admit new work.
+
 These are two logical stores. The supported failure scope is a damaged or
 missing result copy, a refused storage write, or process interruption on one
 Docker host. Physical disk and host redundancy, power-loss durability,

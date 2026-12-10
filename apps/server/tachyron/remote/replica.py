@@ -215,6 +215,8 @@ class ReplicatedVolume(Volume):
         batch: str,
         manifest: DatasetManifest | None,
         config: TransformConfig | None,
+        *,
+        read_only: bool = False,
     ) -> tuple[DatasetManifest, TransformConfig, str]:
         retained, transform, seal = super().seal(batch, manifest, config)
         binding = self.mirror / _BINDING
@@ -222,6 +224,10 @@ class ReplicatedVolume(Volume):
         try:
             metadata = _private(binding, directory=False)
         except FileNotFoundError:
+            if read_only:
+                raise IntegrityError(
+                    "Original result mirror binding is missing"
+                ) from None
             self._bind_empty_mirror(binding, expected)
         else:
             if (
@@ -230,9 +236,10 @@ class ReplicatedVolume(Volume):
                 or binding.read_bytes() != expected
             ):
                 raise IntegrityError("Result mirror belongs to another workload")
-        self.mirrored_candidates.mkdir(mode=0o700, exist_ok=True)
+        if not read_only:
+            self.mirrored_candidates.mkdir(mode=0o700, exist_ok=True)
+            _sync_directory(self.mirror)
         _owned_subdirectory(self.mirrored_candidates, self.mirror)
-        _sync_directory(self.mirror)
         return retained, transform, seal
 
     def _bind_empty_mirror(self, binding: Path, expected: bytes) -> None:
@@ -268,6 +275,19 @@ class ReplicatedVolume(Volume):
         for path in (candidate, self.mirrored_candidates / candidate.name):
             path.unlink()
             _sync_directory(path.parent)
+
+    def read_committed(
+        self, name: str, entry: ManifestEntry, size: int, digest: str
+    ) -> bytes:
+        """Read the exact verified bytes of an authoritative candidate."""
+        primary = self.candidates / name
+        mirror = self.mirrored_candidates / name
+        _candidate(primary, alias=self.results / output_filename(entry.relative_path))
+        _candidate(mirror)
+        data = _available(primary, size, digest) or _available(mirror, size, digest)
+        if data is None:
+            raise IntegrityError("Neither committed result copy verifies")
+        return data
 
     def recover_replicas(
         self, committed: Mapping[str, tuple[ManifestEntry, int, str]]

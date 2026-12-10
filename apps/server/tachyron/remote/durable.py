@@ -60,6 +60,34 @@ def verify_terminal_blob(
         volume.verify_result(entry, task.size, task.digest)
 
 
+def read_replicated_result(
+    ledger: Ledger,
+    volume: ReplicatedVolume,
+    batch: str,
+    ordinal: int,
+    *,
+    pipeline: str = wire.PIPELINE,
+) -> bytes:
+    """Read a committed result under the two original store locks."""
+    if not volume.admitted:
+        raise IntegrityError("The durable batch was not admitted")
+    config = None if pipeline == wire.PIPELINE else wire.transform(pipeline)
+    manifest, _, seal = volume.seal(batch, None, config, read_only=True)
+    if not 0 <= ordinal < len(manifest.entries):
+        raise IntegrityError("Result ordinal is outside the sealed roster")
+    ledger.admit(batch, seal, resume=True)
+    task = ledger.read_task(batch, ordinal)
+    _validate_retained_task(task)
+    if task.state != "succeeded":
+        raise IntegrityError("The task has no committed result")
+    return volume.read_committed(
+        _candidate_name(ordinal, task),
+        manifest.entries[ordinal],
+        task.size,
+        task.digest,
+    )
+
+
 class DurableBatch(Batch):
     """Dispatch one sealed workload. Cassandra is the task ownership authority."""
 

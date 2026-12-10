@@ -22,7 +22,7 @@ try:
 
     from tachyron.remote import wire
     from tachyron.remote.coordinator import Batch, listener
-    from tachyron.remote.durable import DurableBatch
+    from tachyron.remote.durable import DurableBatch, read_replicated_result
     from tachyron.remote.ledger import connect
     from tachyron.remote.replica import own_replicated_volume
     from tachyron.remote.storage import IntegrityError, own_volume
@@ -71,6 +71,16 @@ def _parser() -> argparse.ArgumentParser:
     durable.add_argument("--listen", default="127.0.0.1:5443")
     durable.add_argument("--allow", type=Path, required=True)
     durable.add_argument("--timeout", type=int, default=120)
+    result = modes.add_parser(
+        "replicated-result", help="Export one verified committed raw batch PNG"
+    )
+    result.add_argument("--state", type=Path, required=True)
+    result.add_argument(
+        "--result-mirror", type=Path, default=os.environ.get("TACHYRON_RESULT_MIRROR")
+    )
+    result.add_argument("--batch-id", type=UUID, required=True)
+    result.add_argument("--ordinal", type=int, required=True)
+    result.add_argument("--cassandra", action="append", required=True)
     worker = modes.add_parser(
         "worker", help="Connect as one contained remote execution slot"
     )
@@ -155,7 +165,27 @@ def _run_worker(
         return 0 if not stop.is_set() else 1
 
 
+def _export_result(args: argparse.Namespace) -> int:
+    if args.result_mirror is None:
+        raise ValueError("Select the original result mirror")
+    with (
+        own_replicated_volume(args.state, args.result_mirror) as volume,
+        connect(args.cassandra) as ledger,
+    ):
+        data = read_replicated_result(
+            ledger,
+            volume,
+            args.batch_id.hex,
+            args.ordinal,
+            pipeline=wire.configured_pipeline(),
+        )
+    sys.stdout.buffer.write(data)
+    return 0
+
+
 def _dispatch(args: argparse.Namespace, stop: Event) -> int:
+    if args.mode == "replicated-result":
+        return _export_result(args)
     pipeline = wire.configured_pipeline()
     ca, cert, key = args.ca.read_bytes(), args.cert.read_bytes(), args.key.read_bytes()
     if args.mode in ("worker", "stream-worker"):

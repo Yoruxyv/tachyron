@@ -3,12 +3,16 @@
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
 
 from tachyron.processing import build_manifest
 from tachyron.remote import replica, wire
+from tachyron.remote.durable import read_replicated_result
+from tachyron.remote.ledger import Ledger, Task
 from tachyron.remote.storage import IntegrityError, Volume
 
 
@@ -36,6 +40,28 @@ def test_distinct_mounts_may_share_an_ext4_device() -> None:
         replica.Placement("15", "1:0", Path("/primary"), 11),
         replica.Placement("16", "1:0", Path("/replica"), 22),
     )
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_export_requires_a_serial_success_before_reading_bytes(
+    unavailable: bool,
+) -> None:
+    read = Mock()
+    volume = cast(
+        "replica.ReplicatedVolume",
+        SimpleNamespace(
+            admitted=True,
+            seal=Mock(return_value=(SimpleNamespace(entries=[object()]), None, "seal")),
+            read_committed=read,
+        ),
+    )
+    serial = Mock(return_value=Task())
+    if unavailable:
+        serial.side_effect = wire.IndeterminateError("Ledger unavailable")
+    ledger = cast("Ledger", SimpleNamespace(admit=Mock(), read_task=serial))
+    with pytest.raises(wire.IndeterminateError if unavailable else IntegrityError):
+        read_replicated_result(ledger, volume, "job", 0)
+    read.assert_not_called()
 
 
 @pytest.mark.skipif(
