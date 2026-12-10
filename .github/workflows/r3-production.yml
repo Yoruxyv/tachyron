@@ -1,0 +1,71 @@
+name: JetStream R3 production acceptance
+
+on:
+  push:
+    branches: [test/jetstream-r3-production-e8ce89f]
+
+permissions:
+  contents: read
+
+jobs:
+  single-slot:
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 29
+    env:
+      PRODUCT_SHA: e8ce89fdbfcabc411ccf21530171fbdab94b4845
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Initialize private evidence and fixture parent
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/r3-production/evidence"
+          echo "EVIDENCE=$RUNNER_TEMP/r3-production/evidence" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: e8ce89fdbfcabc411ccf21530171fbdab94b4845
+          path: product
+          persist-credentials: false
+      - name: Qualify native ACL tools
+        run: |
+          if ! command -v setfacl >/dev/null || ! command -v getfacl >/dev/null; then
+            sudo -n apt-get -qq update
+            sudo -n apt-get -qq install --no-install-recommends acl
+          fi
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.11.32'
+          python-version: '3.13'
+          enable-cache: false
+      - name: Prepare locked application fixture tools
+        working-directory: product
+        run: uv sync --locked --project apps/server --extra dev
+      - name: Exercise supported clustered startup and recovery
+        working-directory: product
+        timeout-minutes: 24
+        run: |
+          umask 077
+          PYTHONPATH="$PWD" timeout --signal=INT --kill-after=90s 22m \
+            apps/server/.venv/bin/python ../harness/.github/validation/r3-production/application_production.py
+      - name: Seal sanitized evidence
+        if: always()
+        working-directory: harness
+        run: |
+          mkdir -p "$EVIDENCE"
+          cp .github/validation/r3-production/*.py .github/workflows/r3-production.yml "$EVIDENCE/"
+          git rev-parse HEAD > "$EVIDENCE/workflow-revision.txt"
+          cd "$EVIDENCE"
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: jetstream-r3-production
+          path: ${{ env.EVIDENCE }}
+          retention-days: 14
+          if-no-files-found: error
