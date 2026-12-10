@@ -66,25 +66,31 @@ def inventory(ledger: Ledger) -> Logical:
     if len(batches) > 256 or len(tasks) > 1000:
         raise ValueError("Distributed recovery roster exceeds its bound")
     for batch in batches:
-        if not _ID.fullmatch(batch["batch_id"]) or not wire.DIGEST.fullmatch(
-            batch["payload"]
-        ):
-            raise ValueError("Unsupported distributed workload authority")
-        rows = ledger._read(
-            "SELECT payload FROM tachyron_batch.batch_v1 WHERE batch_id = %s",
-            batch["batch_id"],
-        )
-        if len(rows) != 1 or rows[0].payload != batch["payload"]:
-            raise ValueError("Workload could not be confirmed at serial consistency")
+        confirm_batch(ledger, batch)
     for task in tasks:
-        if (
-            task["ordinal"] not in range(1000)
-            or task["shard"] != task["ordinal"] % 16
-            or ledger.read_task(task["batch_id"], task["ordinal"]).encode()
-            != task["payload"]
-        ):
-            raise ValueError("Task could not be confirmed at serial consistency")
+        confirm_task(ledger, task)
     return {"batches": batches, "tasks": tasks}
+
+
+def confirm_batch(ledger: Ledger, batch: BatchRow) -> None:
+    if not _ID.fullmatch(batch["batch_id"]) or not wire.DIGEST.fullmatch(
+        batch["payload"]
+    ):
+        raise ValueError("Unsupported distributed workload authority")
+    rows = ledger._read(
+        "SELECT payload FROM tachyron_batch.batch_v1 WHERE batch_id = %s",
+        batch["batch_id"],
+    )
+    if len(rows) != 1 or rows[0].payload != batch["payload"]:
+        raise ValueError("Workload could not be confirmed at serial consistency")
+
+
+def confirm_task(ledger: Ledger, task: TaskRow) -> None:
+    ordinal = task["ordinal"]
+    if ordinal not in range(1000) or task["shard"] != ordinal % 16:
+        raise ValueError("Task is in an invalid Cassandra partition")
+    if ledger.read_task(task["batch_id"], ordinal).encode() != task["payload"]:
+        raise ValueError("Task could not be confirmed at serial consistency")
 
 
 def validate_state(mode: str, logical: Logical) -> None:

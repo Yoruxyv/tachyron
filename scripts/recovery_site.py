@@ -170,6 +170,19 @@ class Site:
     def replica_ids(self) -> dict[str, str]:
         """Associate all three live logical replicas with actual private endpoints."""
         self.docker.deadline = monotonic() + 35
+        addresses = self._storage_addresses()
+        text = self.docker.call(
+            *self.owned.args,
+            "exec",
+            "-T",
+            "db1",
+            "nodetool",
+            "status",
+            env=self.owned.env,
+        )
+        return _ring_ids(text, addresses)
+
+    def _storage_addresses(self) -> dict[str, str]:
         addresses: dict[str, str] = {}
         for row in ownership.listed_services(
             self.docker, self.owned.args, self.owned.env
@@ -188,31 +201,7 @@ class Site:
             if not address or address in addresses:
                 raise ValueError
             addresses[address] = row["Service"]
-        lines = self.docker.call(
-            *self.owned.args,
-            "exec",
-            "-T",
-            "db1",
-            "nodetool",
-            "status",
-            env=self.owned.env,
-        )
-        nodes: dict[str, str] = {}
-        for line in lines.splitlines():
-            fields = line.split()
-            if fields and fields[0] in {"UN", "DN", "UJ", "DJ", "UL", "DL", "UM", "DM"}:
-                if len(fields) < 6 or fields[0] != "UN" or fields[1] not in addresses:
-                    raise PreflightError(
-                        "recovery-cassandra",
-                        "All three owned Cassandra replicas must be Up/Normal.",
-                    )
-                nodes[addresses[fields[1]]] = str(UUID(fields[-2]))
-        if set(nodes) != set(_STORAGE) or len(set(nodes.values())) != 3:
-            raise PreflightError(
-                "recovery-cassandra",
-                "Cassandra does not report the exact three-node roster.",
-            )
-        return nodes
+        return addresses
 
     def probe(self, action: str, data: object = None) -> dict[str, object]:
         """Invoke only the bounded read or import helper from a fixed stock service."""
@@ -260,3 +249,32 @@ class Site:
         if name not in ownership.expected_names(self.owned.model, "volumes"):
             raise ValueError
         return name
+
+
+def _ring_ids(text: str, addresses: dict[str, str]) -> dict[str, str]:
+    nodes: dict[str, str] = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if not fields or fields[0] not in {
+            "UN",
+            "DN",
+            "UJ",
+            "DJ",
+            "UL",
+            "DL",
+            "UM",
+            "DM",
+        }:
+            continue
+        if len(fields) < 6 or fields[0] != "UN" or fields[1] not in addresses:
+            raise PreflightError(
+                "recovery-cassandra",
+                "All three owned Cassandra replicas must be Up/Normal.",
+            )
+        nodes[addresses[fields[1]]] = str(UUID(fields[-2]))
+    if set(nodes) != set(_STORAGE) or len(set(nodes.values())) != 3:
+        raise PreflightError(
+            "recovery-cassandra",
+            "Cassandra does not report the exact three-node roster.",
+        )
+    return nodes
