@@ -3,7 +3,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 UV_NO_CACHE=1
 RUN python -m pip install --no-cache-dir uv==0.11.32 \
     && groupadd --gid 10001 tachyron \
     && useradd --uid 10001 --gid 10001 --no-create-home tachyron \
-    && install -d -o tachyron -g tachyron -m 0700 /state /scratch /dashboard /outbox
+    && install -d -o tachyron -g tachyron -m 0700 /state /scratch /dashboard /outbox /result-replica
 WORKDIR /app
 COPY pyproject.toml uv.lock LICENSE ./
 COPY tachyron ./tachyron

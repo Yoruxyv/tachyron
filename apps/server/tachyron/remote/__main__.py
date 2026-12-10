@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import platform
 import signal
 import sys
@@ -23,6 +24,7 @@ try:
     from tachyron.remote.coordinator import Batch, listener
     from tachyron.remote.durable import DurableBatch
     from tachyron.remote.ledger import connect
+    from tachyron.remote.replica import own_replicated_volume
     from tachyron.remote.storage import IntegrityError, own_volume
     from tachyron.remote.worker import Worker
 except ModuleNotFoundError as error:
@@ -55,6 +57,12 @@ def _parser() -> argparse.ArgumentParser:
         "distributed-coordinator", help="Admit or resume one durable Cassandra batch"
     )
     durable.add_argument("--state", type=Path, required=True)
+    durable.add_argument(
+        "--result-mirror",
+        type=Path,
+        default=os.environ.get("TACHYRON_RESULT_MIRROR"),
+        help="Private retained mirror for a new raw batch (optional)",
+    )
     durable.add_argument("--batch-id", type=UUID, required=True)
     durable.add_argument("--cassandra", action="append", required=True)
     durable.add_argument("--input", type=Path)
@@ -167,7 +175,12 @@ def _dispatch(args: argparse.Namespace, stop: Event) -> int:
             256 if args.width is None else args.width,
             256 if args.height is None else args.height,
         )
-        with own_volume(args.state) as volume, connect(args.cassandra) as ledger:
+        stores = (
+            own_volume(args.state)
+            if args.result_mirror is None
+            else own_replicated_volume(args.state, args.result_mirror)
+        )
+        with stores as volume, connect(args.cassandra) as ledger:
             manifest = (
                 build_manifest(args.input)
                 if args.input is not None and not volume.sealed

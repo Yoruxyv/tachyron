@@ -137,6 +137,48 @@ coordinator and each worker are capped at 512 MiB and one CPU. The
 `storage-fourth` profile adds a fourth logical storage identity. Start it only
 after the three-node cluster is healthy and check available host resources first.
 
+## Opt in to a second result store
+
+Use a fresh raw three-node batch project with local Linux x86-64 Docker.
+Add the result-replica overlay after the base file. For RGB, also append
+[`compose.rgb.batch.yaml`](distributed-rgb.md#select-rgb-for-a-fresh-project).
+Keep the same Compose files, project, and environment on recovery.
+
+```sh
+docker compose -p tachyron-replicated-a --env-file /private/batch.env \
+  -f compose.distributed.yaml -f compose.distributed.result-replica.yaml \
+  --profile distributed up -d --build
+```
+
+The coordinator verifies separately mounted private directories for `state`
+and `result-replica`. The new workload seal binds the mirror to the retained
+placement. Existing single-copy seals retain their normal workflow. Adding or
+removing the overlay for an already sealed workload causes startup refusal.
+Keep both original volumes and the same replica-capable revision through
+recovery. This opt-in covers raw batch. Managed deployments and stream retain
+their existing single-copy configuration.
+
+A successful terminal transition requires two synced, digest-verified copies
+of the same candidate for the current fenced attempt. Cassandra confirms the
+task before the coordinator exposes its filename under `/state/results`.
+The mirror stays private to the coordinator. The workload spool limit applies
+to each copy, so budget up to twice the existing result bytes across the two
+volumes. The existing per-workload file and attempt limits still apply.
+
+If a write fails, inspect both original mounts and restore their availability
+before restarting the same coordinator. After a complete authoritative read
+of Cassandra, restart reconciles retained candidates. It can repair one
+missing or damaged copy using the other verified copy and reconstruct the
+result alias. If both copies are unverifiable, both original mounts cannot
+be opened, or Cassandra cannot establish authority, startup refuses. Preserve
+the original state and investigate the missing bytes before retrying. Perform
+repair through the original coordinator's exclusive locks.
+
+These are two logical stores. The supported failure scope is a damaged or
+missing result copy, a refused storage write, or process interruption on one
+Docker host. Physical disk and host redundancy, power-loss durability,
+coordinator failover, and distributed restore remain unqualified.
+
 ## Recover or cancel
 
 Run the same Compose command with the same project, UUID and retained volumes

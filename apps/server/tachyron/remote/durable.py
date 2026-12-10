@@ -17,6 +17,7 @@ from tachyron.remote import wire
 from tachyron.remote.coordinator import Batch, Claim, Session
 from tachyron.remote.ledger import Ledger, Task
 from tachyron.remote.output import validate_output
+from tachyron.remote.replica import ReplicatedVolume
 from tachyron.remote.storage import IntegrityError, Volume
 
 _LEASE_SECONDS = 12
@@ -93,6 +94,8 @@ class DurableBatch(Batch):
         self.tasks = ledger.recover(batch, len(self.entries), resume=volume.admitted)
         if not volume.admitted:
             volume.mark_admitted()
+        if isinstance(volume, ReplicatedVolume):
+            self._recover_replica_candidates(volume)
         self._recover()
 
     def _check_ownership(self) -> None:
@@ -177,6 +180,20 @@ class DurableBatch(Batch):
                 task.digest,
             )
         self.volume.cleanup(self.volume.candidates, set(committed))
+
+    def _recover_replica_candidates(self, volume: ReplicatedVolume) -> None:
+        committed: dict[str, tuple[ManifestEntry, int, str]] = {}
+        for ordinal, task in self.tasks.items():
+            _validate_retained_task(task)
+            if task.state == "succeeded":
+                committed[_candidate_name(ordinal, task)] = (
+                    self.entries[ordinal],
+                    task.size,
+                    task.digest,
+                )
+        if sum(size for _, size, _ in committed.values()) > self.limit:
+            raise IntegrityError("Committed results exceed the per-store spool budget")
+        volume.recover_replicas(committed)
 
     @staticmethod
     def _retry_state(task: Task) -> str:
@@ -293,15 +310,9 @@ class DurableBatch(Batch):
                     grpc.StatusCode.CANCELLED, "Upload cancelled before publication"
                 )
             ordinal, task = self._owned(claim)
-            item = self.volume.prepare_candidate(
-                candidate, _candidate_name(ordinal, task), size, digest
+            item = self._prepare_output(
+                claim, candidate, _candidate_name(ordinal, task), size, digest, context
             )
-            if not context.is_active() or time.monotonic() >= claim.expires:
-                item.unlink()
-                raise wire.RejectedError(
-                    grpc.StatusCode.CANCELLED,
-                    "Upload expired before ledger publication",
-                )
             # Keep the candidate on uncertain writes so restart can reconcile it.
             self._settle(claim, "succeeded", digest, size)
             try:
@@ -311,6 +322,35 @@ class DurableBatch(Batch):
                 raise wire.IndeterminateError(
                     "Committed result requires recovery"
                 ) from error
+
+    def _prepare_output(
+        self,
+        claim: Claim,
+        staged: Path,
+        name: str,
+        size: int,
+        digest: str,
+        context: grpc.ServicerContext,
+    ) -> Path:
+        volume = self.volume
+        try:
+            item = volume.prepare_candidate(staged, name, size, digest)
+            if context.is_active() and time.monotonic() < claim.expires:
+                return item
+            if isinstance(volume, ReplicatedVolume):
+                volume.discard_uncommitted(item)
+            else:
+                item.unlink()
+        except (OSError, IntegrityError) as error:
+            if not isinstance(volume, ReplicatedVolume):
+                raise
+            self.halted = True
+            raise wire.IndeterminateError(
+                "Both result stores must verify before publication"
+            ) from error
+        raise wire.RejectedError(
+            grpc.StatusCode.CANCELLED, "Upload expired before ledger publication"
+        )
 
     @override
     def _reserve(self, claim: Claim, size: int, digest: str) -> Struct | None:
@@ -324,6 +364,13 @@ class DurableBatch(Batch):
             ordinal = self.ordinals[claim.entry.relative_path]
             name = _candidate_name(ordinal, self.tasks[ordinal])
             try:
+                if (
+                    isinstance(self.volume, ReplicatedVolume)
+                    and self.ledger.read_task(self.batch, ordinal)
+                    != self.tasks[ordinal]
+                ):
+                    self.halted = True
+                    raise wire.IndeterminateError("Committed task revision changed")
                 self.volume.verify(self.volume.candidates / name, size, digest)
                 self.volume.verify_result(claim.entry, size, digest)
             except (OSError, IntegrityError) as error:

@@ -97,6 +97,8 @@ def own_volume(path: Path) -> Generator[Volume]:
 class Volume:
     """Operator-private storage on a single persistent local filesystem."""
 
+    replica_identity: str | None = None
+
     def __init__(self, root: Path):
         self.root = root
         self.inputs = root / "inputs"
@@ -143,7 +145,8 @@ class Volume:
         raw = self._seal_bytes(batch, manifest, config)
         data = cast("Mapping[str, object]", json.loads(raw))
         if (
-            data["version"] != 1
+            data["version"] != (2 if self.replica_identity is not None else 1)
+            or data.get("result_replica") != self.replica_identity
             or data["batch"] != batch
             or data["runtime"] != wire.runtime(pipeline)
         ):
@@ -195,7 +198,12 @@ class Volume:
         manifest.limits.check_output(config, len(manifest.entries))
         raw = json.dumps(
             {
-                "version": 1,
+                "version": 2 if self.replica_identity is not None else 1,
+                **(
+                    {"result_replica": self.replica_identity}
+                    if self.replica_identity is not None
+                    else {}
+                ),
                 "batch": batch,
                 "volume": uuid4().hex,
                 "runtime": wire.runtime(config.pipeline),

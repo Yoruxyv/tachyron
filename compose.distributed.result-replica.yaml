@@ -1,0 +1,9 @@
+services:
+  coordinator:
+    environment:
+      TACHYRON_RESULT_MIRROR: /result-replica
+    volumes:
+      - result-replica:/result-replica
+
+volumes:
+  result-replica:
