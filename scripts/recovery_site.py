@@ -126,24 +126,26 @@ class Site:
         if set(images) != set(services):
             raise ValueError
         for service, image in sorted(images.items()):
-            if not private.IMAGE_ID.fullmatch(image):
-                raise ValueError
             if (
-                self.docker.call("image", "inspect", "--format", "{{.Id}}", image)
+                not private.IMAGE_ID.fullmatch(image)
+                or self.docker.call("image", "inspect", "--format", "{{.Id}}", image)
                 != image
             ):
                 raise ValueError
             if "build" in services[service]:
-                tag = f"{self.project}-{service}:latest"
-                tagged = self.docker.call(
-                    "image", "ls", "--no-trunc", "-q", "--filter", f"reference={tag}"
-                )
-                if tagged and tagged != image:
-                    raise PreflightError(
-                        "recovery-images",
-                        "A destination image tag refers to a different image.",
-                    )
-                docker_operation(self.docker, ["image", "tag", image, tag], timeout=10)
+                self._tag_image(service, image)
+
+    def _tag_image(self, service: str, image: str) -> None:
+        tag = f"{self.project}-{service}:latest"
+        tagged = self.docker.call(
+            "image", "ls", "--no-trunc", "-q", "--filter", f"reference={tag}"
+        )
+        if tagged and tagged != image:
+            raise PreflightError(
+                "recovery-images",
+                "A destination image tag refers to a different image.",
+            )
+        docker_operation(self.docker, ["image", "tag", image, tag], timeout=10)
 
     def start_dependencies(self) -> None:
         roles = (*_STORAGE, "broker") if self.mode == "stream" else _STORAGE

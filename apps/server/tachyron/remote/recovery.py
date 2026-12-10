@@ -93,16 +93,25 @@ def validate_state(mode: str, logical: Logical) -> None:
     expected = {row["batch_id"] for row in batches}
     if not batches or (mode == "batch" and len(batches) != 1):
         raise ValueError("Expected at least one fully admitted workload")
-    if mode == "stream":
-        if {path.name for path in (ROOT / "events").iterdir()} != expected:
-            raise ValueError(
-                "Stream event state does not match the authoritative roster"
-            )
-    elif ROOT.joinpath("events").exists():
+    if (
+        mode == "stream"
+        and {path.name for path in (ROOT / "events").iterdir()} != expected
+    ):
+        raise ValueError("Stream event state does not match the authoritative roster")
+    if mode == "batch" and ROOT.joinpath("events").exists():
         raise ValueError("Unexpected stream state in a batch archive")
+    tasks = terminal_roster(logical["tasks"], expected)
+    for row in batches:
+        identity = row["batch_id"]
+        root = ROOT if mode == "batch" else ROOT / "events" / identity
+        verify_workload(root, identity, row["payload"], tasks[identity])
 
+
+def terminal_roster(
+    rows: list[TaskRow], expected: set[str]
+) -> dict[str, dict[int, Task]]:
     tasks: dict[str, dict[int, Task]] = {batch: {} for batch in expected}
-    for row in logical["tasks"]:
+    for row in rows:
         task = Task(**json.loads(row["payload"]))
         _validate_retained_task(task)
         if (
@@ -111,11 +120,7 @@ def validate_state(mode: str, logical: Logical) -> None:
         ):
             raise ValueError("A task is nonterminal or repeated")
         tasks[row["batch_id"]][row["ordinal"]] = task
-
-    for row in batches:
-        identity = row["batch_id"]
-        root = ROOT if mode == "batch" else ROOT / "events" / identity
-        verify_workload(root, identity, row["payload"], tasks[identity])
+    return tasks
 
 
 def verify_workload(

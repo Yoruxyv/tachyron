@@ -421,43 +421,17 @@ def restore_target(
         raise invalid("The source is not retired and eligible for this restore.")
     ownership.require_no_rotation(receipt)
     ownership.require_no_renewal(receipt)
+    target = destination_receipt(receipt, state)
     with volume.checked(path, state.manifest) as archive:
-        target = ownership.read_receipt(receipt)
-        if state.phase == "ready" and (
-            target is None or target["resources"] != state.target_resources
-        ):
-            raise invalid("The verified destination receipt is missing or changed.")
-        link = custody.read_target(receipt)
-        if custody.read_source(receipt) is not None or (
-            target is not None and link != state
-        ):
-            raise invalid("The destination already has unrelated ownership evidence.")
         prepare_target(plan, root, source, archive)
         site = site_for(plan, None, fresh=True)
         compatible(site, state, archive)
         check_resume(site.docker, plan, site.owned.settings, site.owned.model)
-        selection = site.selected()
-        if state.target_selection not in {None, selection}:
-            raise invalid(
-                "The destination configuration does not match the bound restore."
-            )
-        custody.bind_target(receipt, state)
-        if state.phase == "retired":
-            state = replace(state, phase="restoring", target_selection=selection)
-            state.write(receipt.parent)
-        if target is None:
-            ownership.reserve(receipt, selection)
-        elif target != {"selection": selection, "resources": None}:
-            if target == {"selection": selection, "resources": state.target_resources}:
-                activate(plan, path, prepare_only=True)
-                return
-            raise invalid("The pending destination receipt changed.")
-        if state.target_resources is not None:
-            if not discard:
-                raise invalid(
-                    "Restore is pending. Inspect it before using --discard-partial on the exact owned target."
-                )
-            state = discard_exact_target(site, state)
+        state = bind_restore(site, receipt, state, target)
+        if target is not None and target["resources"] is not None:
+            activate(plan, path, prepare_only=True)
+            return
+        state = clear_interrupted_target(site, state, discard)
         state = create_target(site, state, archive)
         restore_bytes(site, state, archive)
         replace(state, phase="ready").write(receipt.parent)
@@ -466,6 +440,49 @@ def restore_target(
         "recovery-ready",
         "The stopped destination is verified. Explicit activation is required.",
     )
+
+
+def destination_receipt(receipt: Path, state: Recovery) -> ownership.Ownership | None:
+    target = ownership.read_receipt(receipt)
+    if state.phase == "ready" and (
+        target is None or target["resources"] != state.target_resources
+    ):
+        raise invalid("The verified destination receipt is missing or changed.")
+    if custody.read_source(receipt) is not None or (
+        target is not None and custody.read_target(receipt) != state
+    ):
+        raise invalid("The destination already has unrelated ownership evidence.")
+    return target
+
+
+def bind_restore(
+    site: Site, receipt: Path, state: Recovery, target: ownership.Ownership | None
+) -> Recovery:
+    selection = site.selected()
+    if state.target_selection not in {None, selection}:
+        raise invalid("The destination configuration does not match the bound restore.")
+    if target is not None and (
+        target["selection"] != selection
+        or target["resources"] not in {None, state.target_resources}
+    ):
+        raise invalid("The pending destination receipt changed.")
+    custody.bind_target(receipt, state)
+    if state.phase == "retired":
+        state = replace(state, phase="restoring", target_selection=selection)
+        state.write(receipt.parent)
+    if target is None:
+        ownership.reserve(receipt, selection)
+    return state
+
+
+def clear_interrupted_target(site: Site, state: Recovery, discard: bool) -> Recovery:
+    if state.target_resources is None:
+        return state
+    if not discard:
+        raise invalid(
+            "Restore is pending. Inspect it before using --discard-partial on the exact owned target."
+        )
+    return discard_exact_target(site, state)
 
 
 def activate(plan: Selection, path: Path, *, prepare_only: bool = False) -> None:
