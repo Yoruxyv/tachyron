@@ -20,8 +20,10 @@ docker compose -p "$project" --env-file "$settings" \
 The first internal mTLS listener enrolls only `worker1` on port 5443. The
 second enrolls only `worker2` on port 5444. Keep both ports on the existing
 private worker network. Each worker still authenticates and advertises one
-slot. The deployment uses the stock single-broker configuration. Qualify
-combinations with other broker topologies separately.
+slot. Use the stock single-broker configuration. Do not combine
+`compose.stream.two-slots.yaml` with `compose.stream.cluster.yaml`. The
+consumer refuses this combination before connecting to the broker or opening
+workload state.
 
 ## Read completion and recovery
 

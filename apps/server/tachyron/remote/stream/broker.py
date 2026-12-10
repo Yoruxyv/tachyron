@@ -13,6 +13,7 @@ from nats.errors import Error as NATSError
 from nats.js import JetStreamContext
 from nats.js.api import (
     AckPolicy,
+    ClusterInfo,
     ConsumerConfig,
     ConsumerInfo,
     DeliverPolicy,
@@ -43,6 +44,9 @@ MAX_DELIVERIES = 5
 ACK_WAIT = 15
 DEDUPE = 3
 ALERT_STREAM = "TACHYRON_STREAM_ALERTS_V1"
+DEFAULT_SERVER = "nats://broker:4222"
+CLUSTER_NAME = "tachyron-local-r3"
+CLUSTER_BROKERS = ("broker", "broker2", "broker3")
 _ALERT_SUBJECT = f"$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.{STREAM}.{CONSUMER}"
 _FILTER = f"{SUBJECT}.*"
 _CAPACITY_ERRORS = frozenset(("maximum messages exceeded", "maximum bytes exceeded"))
@@ -64,8 +68,12 @@ class _ReceiptFields(TypedDict):
     sequence: int | None
 
 
-async def dial(server: str, user: str, password_file: Path) -> Client:
-    """Connect to one broker with scoped credentials and bounded connection setup."""
+async def dial(
+    server: str, user: str, password_file: Path, *, clustered: bool = False
+) -> Client:
+    """Connect with scoped credentials and bounded connection setup."""
+    if clustered and server != DEFAULT_SERVER:
+        raise ValueError("Clustered JetStream requires the fixed broker roster")
     url = urlsplit(server)
     if (
         url.scheme not in ("nats", "tls")
@@ -83,7 +91,7 @@ async def dial(server: str, user: str, password_file: Path) -> Client:
         raise ValueError("Invalid broker password file")
     client = Client()
     await client.connect(
-        server,
+        [f"nats://{name}:4222" for name in CLUSTER_BROKERS] if clustered else server,
         user=user,
         password=password.decode("utf-8"),
         inbox_prefix=f"_INBOX.{user}",
@@ -91,12 +99,13 @@ async def dial(server: str, user: str, password_file: Path) -> Client:
         # nats-py treats zero as unlimited during the initial connection.
         max_reconnect_attempts=1,
         connect_timeout=2,
+        dont_randomize=clustered,
     )
     return client
 
 
 def _stream_config(
-    name: str, subject: str, *, limit: int = MAX_MESSAGE
+    name: str, subject: str, *, limit: int = MAX_MESSAGE, clustered: bool = False
 ) -> StreamConfig:
     return StreamConfig(
         name=name,
@@ -110,7 +119,7 @@ def _stream_config(
         max_bytes=MAX_BYTES,
         max_msg_size=limit,
         duplicate_window=DEDUPE,
-        num_replicas=1,
+        num_replicas=3 if clustered else 1,
         deny_purge=True,
         allow_rollup_hdrs=False,
         allow_msg_ttl=False,
@@ -123,9 +132,26 @@ def _check_stream(info: StreamInfo, expected: StreamConfig) -> None:
         raise ValueError(
             "Broker stream configuration differs from the supported profile"
         )
+    if expected.num_replicas == 3:
+        if any(
+            actual.get(key) for key in ("mirror", "sources", "sealed", "allow_direct")
+        ):
+            raise ValueError("Unexpected clustered stream policy")
+        _check_group(info.cluster)
 
 
-def _consumer_config() -> ConsumerConfig:
+def _check_group(cluster: ClusterInfo | None) -> None:
+    if cluster is None or cluster.name != CLUSTER_NAME or not cluster.leader:
+        raise ValueError("JetStream cluster authority could not be verified")
+    names: list[str | None] = [
+        cluster.leader,
+        *(peer.name for peer in cluster.replicas or ()),
+    ]
+    if len(names) != len(CLUSTER_BROKERS) or set(names) != set(CLUSTER_BROKERS):
+        raise ValueError("JetStream replica roster differs from the supported profile")
+
+
+def _consumer_config(*, clustered: bool = False) -> ConsumerConfig:
     return ConsumerConfig(
         durable_name=CONSUMER,
         ack_policy=AckPolicy.EXPLICIT,
@@ -135,24 +161,95 @@ def _consumer_config() -> ConsumerConfig:
         max_ack_pending=MAX_PENDING,
         max_deliver=MAX_DELIVERIES,
         max_waiting=8,
+        num_replicas=3 if clustered else None,
     )
 
 
-async def check_profile(js: JetStreamContext) -> tuple[StreamInfo, ConsumerInfo]:
-    """Reject unsafe retention, acknowledgement, or delivery changes."""
-    stream = await js.stream_info(STREAM)
-    _check_stream(stream, _stream_config(STREAM, _FILTER))
-    consumer: ConsumerInfo = await js.consumer_info(STREAM, CONSUMER)
+def _check_consumer(consumer: ConsumerInfo, *, clustered: bool) -> None:
     actual = consumer.config.as_dict()
-    if any(actual.get(key) != val for key, val in _consumer_config().as_dict().items()):
+    expected = _consumer_config(clustered=clustered).as_dict()
+    if any(actual.get(key) != val for key, val in expected.items()):
         raise ValueError(
             "Broker consumer configuration differs from the supported profile"
         )
+    if clustered:
+        if any(
+            actual.get(key)
+            for key in (
+                "mem_storage",
+                "deliver_subject",
+                "filter_subjects",
+                "backoff",
+                "inactive_threshold",
+                "headers_only",
+                "rate_limit_bps",
+                "pause_until",
+            )
+        ):
+            raise ValueError("Unexpected clustered durable consumer policy")
+        _check_group(consumer.cluster)
+
+
+def _stream_configs(*, clustered: bool) -> tuple[StreamConfig, StreamConfig]:
+    return (
+        _stream_config(STREAM, _FILTER, clustered=clustered),
+        _stream_config(ALERT_STREAM, _ALERT_SUBJECT, limit=4096, clustered=clustered),
+    )
+
+
+async def check_profile(
+    js: JetStreamContext, *, clustered: bool = False
+) -> tuple[StreamInfo, ConsumerInfo]:
+    """Reject unsafe retention, acknowledgement, or delivery changes."""
+    ingress, advisory = _stream_configs(clustered=clustered)
+    stream = await js.stream_info(STREAM)
+    _check_stream(stream, ingress)
+    if clustered:
+        _check_stream(await js.stream_info(ALERT_STREAM), advisory)
+    consumer: ConsumerInfo = await js.consumer_info(STREAM, CONSUMER)
+    _check_consumer(consumer, clustered=clustered)
     return stream, consumer
 
 
-async def initialize(js: JetStreamContext) -> None:
+async def _initialize_cluster(js: JetStreamContext) -> None:
+    """Validate all retained policy before sending any create-only requests."""
+    missing: list[StreamConfig] = []
+    for name, config in zip(
+        (STREAM, ALERT_STREAM), _stream_configs(clustered=True), strict=True
+    ):
+        try:
+            existing = await js.stream_info(name)
+        except NotFoundError:
+            missing.append(config)
+        else:
+            _check_stream(existing, config)
+    try:
+        consumer = await js.consumer_info(STREAM, CONSUMER)
+    except NotFoundError:
+        consumer = None
+    if consumer is not None:
+        _check_consumer(consumer, clustered=True)
+    provisioner = cast("_Provisioner", js)
+    for config in missing:
+        _check_stream(await provisioner.add_stream(config=config), config)
+    if consumer is None:
+        # nats-py 2.16's add_consumer is an upsert. The create action refuses
+        # differently configured consumers even if one appeared after the read.
+        config = _consumer_config(clustered=True)
+        await js._api_request(
+            f"$JS.API.CONSUMER.CREATE.{STREAM}.{CONSUMER}.{_FILTER}",
+            json.dumps(
+                {"stream_name": STREAM, "config": config.as_dict(), "action": "create"}
+            ).encode(),
+        )
+    await check_profile(js, clustered=True)
+
+
+async def initialize(js: JetStreamContext, *, clustered: bool = False) -> None:
     """Create missing streams and durable pull consumer without rewriting existing policy."""
+    if clustered:
+        await _initialize_cluster(js)
+        return
     provisioner = cast("_Provisioner", js)
     for name, config in (
         (STREAM, _stream_config(STREAM, _FILTER)),

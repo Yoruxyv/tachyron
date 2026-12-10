@@ -3,10 +3,10 @@
 
 import argparse
 import asyncio
+import os
 import platform
 import signal
 from dataclasses import asdict
-from os import getenv
 from pathlib import Path
 from threading import Event
 from types import FrameType
@@ -20,7 +20,7 @@ from tachyron.remote import wire
 from tachyron.remote.__main__ import _pins
 from tachyron.remote.ledger import connect
 from tachyron.remote.storage import own_directory
-from tachyron.remote.stream.broker import dial, initialize, publish
+from tachyron.remote.stream.broker import DEFAULT_SERVER, dial, initialize, publish
 from tachyron.remote.stream.consumer import (
     StreamState,
     Workers,
@@ -35,7 +35,7 @@ from tachyron.remote.stream.parallel import consume_two
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--server", default="nats://broker:4222")
+    parser.add_argument("--server", default=DEFAULT_SERVER)
     parser.add_argument("--user", required=True)
     parser.add_argument("--password-file", required=True, type=Path)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -86,12 +86,14 @@ def _workers(args: argparse.Namespace) -> Workers:
     return Workers(args.listen, credentials, _pins(args.allow), args.timeout)
 
 
-async def _publish(args: argparse.Namespace, pipeline: str) -> int:
+async def _publish(args: argparse.Namespace, pipeline: str, *, clustered: bool) -> int:
     with own_directory(args.outbox) as outbox:
         event = stage(
             outbox, args.user, args.event_id, args.generation, args.image, pipeline
         )
-        async with await dial(args.server, args.user, args.password_file) as nc:
+        async with await dial(
+            args.server, args.user, args.password_file, clustered=clustered
+        ) as nc:
             receipt = await publish(
                 JetStreamContext(nc, timeout=2), outbox, event, replay=args.replay
             )
@@ -101,24 +103,38 @@ async def _publish(args: argparse.Namespace, pipeline: str) -> int:
 
 async def _dispatch(args: argparse.Namespace, stop: Event) -> int:
     pipeline = wire.configured_pipeline()
+    profile = os.environ.get("TACHYRON_STREAM_BROKER_PROFILE", "single")
+    if profile not in {"single", "r3"}:
+        raise ValueError("Unsupported JetStream profile")
+    clustered = profile == "r3"
+    second = os.environ.get("TACHYRON_STREAM_SECOND_LISTEN")
+    if args.mode == "consume" and clustered and second is not None:
+        emit(
+            {
+                "status": "stopped",
+                "detail": "Clustered JetStream supports one processing slot",
+            }
+        )
+        return 1
     if args.mode == "publish":
-        return await _publish(args, pipeline)
-    async with await dial(args.server, args.user, args.password_file) as nc:
+        return await _publish(args, pipeline, clustered=clustered)
+    async with await dial(
+        args.server, args.user, args.password_file, clustered=clustered
+    ) as nc:
         js = JetStreamContext(nc, timeout=2)
         if args.mode == "init":
-            await initialize(js)
+            await initialize(js, clustered=clustered)
         elif args.mode == "status":
-            await status(js)
+            await status(js, clustered=clustered)
         else:
             with own_directory(args.state) as root, connect(args.cassandra) as ledger:
                 state = StreamState.open(root, pipeline)
-                if args.mode == "consume":
-                    workers = _workers(args)
-                    second = getenv("TACHYRON_STREAM_SECOND_LISTEN")
-                    if second is None:
-                        await consume(js, state, ledger, workers, stop)
-                    else:
-                        await consume_two(js, state, ledger, workers, second, stop)
+                if args.mode == "consume" and second is not None:
+                    await consume_two(js, state, ledger, _workers(args), second, stop)
+                elif args.mode == "consume":
+                    await consume(
+                        js, state, ledger, _workers(args), stop, clustered=clustered
+                    )
                 else:
                     await reconcile(
                         js,
@@ -127,6 +143,7 @@ async def _dispatch(args: argparse.Namespace, stop: Event) -> int:
                         args.start,
                         args.through,
                         prune=args.mode == "prune",
+                        clustered=clustered,
                     )
     return 0
 

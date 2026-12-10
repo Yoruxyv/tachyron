@@ -1,0 +1,70 @@
+x-clustered-broker: &clustered-broker
+  read_only: true
+  networks:
+    ingress: {}
+    routes: {}
+
+x-clustered-client: &clustered-client
+  environment:
+    TACHYRON_STREAM_BROKER_PROFILE: r3
+
+services:
+  broker:
+    <<: *clustered-broker
+    networks:
+      ingress: {}
+      routes:
+        aliases: [broker-route]
+    volumes:
+      - ${TACHYRON_STREAM_ROUTES:?Prepare the private cluster bundle}/broker.conf:/etc/nats/stream.conf:ro
+
+  broker2:
+    <<: *clustered-broker
+    extends:
+      file: compose.stream.yaml
+      service: broker
+    networks:
+      ingress: {}
+      routes:
+        aliases: [broker2-route]
+    volumes:
+      - ${TACHYRON_STREAM_ROUTES:?Prepare the private cluster bundle}/broker2.conf:/etc/nats/stream.conf:ro
+      - jetstream2:/data
+
+  broker3:
+    <<: *clustered-broker
+    extends:
+      file: compose.stream.yaml
+      service: broker
+    networks:
+      ingress: {}
+      routes:
+        aliases: [broker3-route]
+    volumes:
+      - ${TACHYRON_STREAM_ROUTES:?Prepare the private cluster bundle}/broker3.conf:/etc/nats/stream.conf:ro
+      - jetstream3:/data
+
+  stream-init:
+    <<: *clustered-client
+    depends_on:
+      broker2:
+        condition: service_healthy
+      broker3:
+        condition: service_healthy
+    restart: 'on-failure:5'
+
+  consumer:
+    <<: *clustered-client
+    restart: 'on-failure:5'
+  producer:
+    <<: *clustered-client
+  operator:
+    <<: *clustered-client
+
+networks:
+  routes:
+    internal: true
+
+volumes:
+  jetstream2:
+  jetstream3:
