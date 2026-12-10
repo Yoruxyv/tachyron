@@ -91,7 +91,7 @@ def png(row, level):
 
 
 class Lab:
-    def __init__(self, base, state):
+    def __init__(self, base, state, *, ack_probe=False):
         self.base = base
         self.state = state
         self.project = f"tachyron-io-{RUN}-{MODE}"
@@ -104,6 +104,7 @@ class Lab:
         self.daemon = ordinary_invoke("active Docker daemon","systemctl","show","--value","--property=MainPID","docker.service")
         require(self.daemon.isdecimal() and int(self.daemon)>1, "Docker service PID unavailable")
         require(not any(raw.resources(self.project).values()), "original project not vacant")
+        self.ack_probe = ack_probe
         self.setup()
 
     def setup(self):
@@ -130,6 +131,13 @@ class Lab:
         for name in WORKERS:
             overrides[name].update({"entrypoint":[PYTHON,"/io-witness/gate.py"],
                                     "volumes":[f"{self.witness}:/io-witness:ro"]})
+        if self.ack_probe:
+            require(MODE=="stream","stream acknowledgement probe is stream-only")
+            script=self.witness/"ack_witness.py"
+            script.write_bytes((KIT/"ack_witness.py").read_bytes())
+            script.chmod(0o644)
+            overrides[self.front].update({"entrypoint":[PYTHON,"/io-witness/ack_witness.py"],
+                                         "volumes":[f"{self.witness}:/io-witness:ro"]})
         overlay.write_text(json.dumps({"services":overrides,"volumes":{"state":{"driver":"local","driver_opts":{
             "type":"none","o":"bind","device":str(self.state)}}}}))
         self.args = (*args,"-f",str(overlay))
