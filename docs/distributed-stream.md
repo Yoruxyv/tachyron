@@ -136,6 +136,68 @@ docker compose -f compose.stream.yaml --profile stream-tools run --rm --no-deps 
   --user=operator --password-file=/run/operator-password status
 ```
 
+## Opt-in clustered JetStream preview
+
+Use a fresh raw stream project on native Linux x86-64 with local Docker Engine
+28 or newer, Compose 2.24.4 or newer, the `acl` utilities, and the locked server
+environment. Allow four private bridges and enough space for three independent
+broker volumes. The managed launcher and dashboard continue to use one broker.
+An existing project, pending managed receipt, or private bundle cannot be
+adopted or converted by this command.
+
+```sh
+uv run --locked --project apps/server --extra stream python -m scripts.compose_stream_cluster \
+  --project my-stream-r3 --config-dir /private/my-stream-r3 --input /private/synthetic.png
+```
+
+The fresh-start command provisions worker mTLS and scoped NATS role credentials.
+It also creates a separate route credential, stored only in owner-private
+broker configuration files. Each broker binds its authenticated route listener
+to the broker-only bridge. The private ingress bridge provides fixed client
+endpoints `broker`, `broker2`, and `broker3`. No broker port is published to the
+host. Clients try the fixed roster with bounded attempts. The ingress stream,
+advisory stream, and durable pull consumer have three file-backed replicas.
+Each Raft group needs a majority of two. The application consumer continues
+to process one delivery at a time.
+
+Use the same project, environment file, and both Compose files for all raw
+operations after startup. Clear shell overrides for `TACHYRON_STREAM_*` and
+`COMPOSE_*` so Compose uses the selected bundle. From the repository root:
+
+```sh
+cluster() {
+  docker compose -p my-stream-r3 --env-file /private/my-stream-r3/compose.env \
+    -f compose.stream.yaml -f compose.stream.cluster.yaml --profile stream "$@"
+}
+cluster --profile stream-tools run --rm --no-deps producer \
+  --user=producer1 --password-file=/producer/password publish --outbox=/state \
+  --event-id=5bf5a7ef-4f2f-4f01-ac09-14fc750d5545 --image=/producer/input
+cluster --profile stream-tools run --rm --no-deps operator \
+  --user=operator --password-file=/run/operator-password status
+```
+
+If one broker process stops, retain its named volume and restart that same
+service. A producer accepts an offer only on confirmed PubAck. During quorum
+loss, preserve each indeterminate outbox entry and its staged bytes. Restore
+the original broker members and verify operator status before retrying with
+the same UUID, omitting `--image`. A repeated retained sequence can resolve to
+the same Cassandra result. Reconcile it against the ACK floor, authoritative
+task outcome, and committed output before pruning. If the consumer needs to
+resume, use `cluster up -d --no-deps --no-build --no-recreate consumer` after
+verifying quorum and the retained project. Pause it for operator inspection.
+
+An interrupted fresh start can leave a private bundle or partial resources.
+Inspect and preserve them. Use a separate unused project and bundle for a
+fresh attempt. After a forced launcher exit, verify that its processes and
+Docker operations have ended before clearing an abandoned operation lock.
+Follow the [launcher recovery procedure](deployment-launcher.md#inspect-interrupted-startup-or-restore).
+Keep all original volumes and the private bundle for recovery.
+
+This preview qualifies broker-process interruption on a single Docker host.
+Physical-host failover, physical power-loss durability, broker replacement
+with an empty volume, managed credential rotation for this topology, and
+multi-slot processing remain outside its scope.
+
 ## Acceptance, replay, and recovery
 
 The producer stages the exact bytes before offering them to the broker. An

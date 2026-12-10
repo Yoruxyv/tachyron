@@ -295,9 +295,11 @@ async def consume(
     workers: Workers,
     stop: StopEvent,
     observer: "Observations | None" = None,
+    *,
+    clustered: bool = False,
 ) -> None:
     """Process sequential deliveries and surface uncertain broker acknowledgements."""
-    await check_profile(js)
+    await check_profile(js, clustered=clustered)
     subscription = await js.pull_subscribe_bind(
         consumer=CONSUMER,
         stream=STREAM,
@@ -358,11 +360,12 @@ async def reconcile(
     through: int,
     *,
     prune: bool,
+    clustered: bool = False,
 ) -> None:
     """Inspect a bounded checkpoint or delete only proven, acknowledged terminal records."""
     if not 1 <= start <= through or through - start >= CHECKPOINT_LIMIT:
         raise ValueError("Specify a checkpoint range of at most 64 positive sequences")
-    _, consumer = await check_profile(js)
+    _, consumer = await check_profile(js, clustered=clustered)
     if prune and (
         consumer.ack_floor is None or through > consumer.ack_floor.stream_seq
     ):
@@ -424,9 +427,9 @@ async def _reconcile_sequence(
         )
 
 
-async def status(js: JetStreamContext) -> None:
+async def status(js: JetStreamContext, *, clustered: bool = False) -> None:
     """Report retained ingress, pending deliveries and retained max-delivery advisories."""
-    stream, consumer = await check_profile(js)
+    stream, consumer = await check_profile(js, clustered=clustered)
     alerts = await js.stream_info(ALERT_STREAM)
     emit(
         {
