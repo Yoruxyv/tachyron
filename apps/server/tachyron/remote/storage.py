@@ -61,11 +61,18 @@ def _sync_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
-def durable_write(path: Path, data: bytes) -> None:
+def durable_write(path: Path, data: bytes, *, private: bool = False) -> None:
     """Install an atomic, synced file using a bounded per-name temporary path."""
     temporary = path.with_name(f".{path.name}.tmp")
     try:
-        with temporary.open("wb") as stream:
+        if private:
+            # A prior process can leave this entry behind while holding the volume lock.
+            temporary.unlink(missing_ok=True)
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            stream = os.fdopen(descriptor, "wb")
+        else:
+            stream = temporary.open("wb")
+        with stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
@@ -189,24 +196,26 @@ class Volume:
         config: TransformConfig | None,
     ) -> bytes:
         path = self.root / "seal.json"
-        if not self.sealed:
-            if manifest is None or config is None or self.admitted or self.cancelled:
-                raise ValueError("A new durable batch requires an input dataset")
-            if self.fence_identity is not None:
-                marker = _FENCED_STAGING + f"{batch}:{self.fence_identity}".encode()
-                if not path.exists():
-                    durable_write(path, marker)
-                elif read_input(self.root, path.name, DEFAULT_LIMITS) != marker:
-                    raise IntegrityError(
-                        "Fenced input staging belongs to another batch"
-                    )
-            raw = self._stage_inputs(batch, manifest, config)
-            durable_write(path, raw)
+        if self.sealed:
+            raw = read_input(self.root, path.name, DEFAULT_LIMITS)
+            if len(raw) > _SEAL_BYTES:
+                raise ValueError("Durable batch seal exceeds its byte limit")
             return raw
-        raw = read_input(self.root, path.name, DEFAULT_LIMITS)
-        if len(raw) > _SEAL_BYTES:
-            raise ValueError("Durable batch seal exceeds its byte limit")
+        if manifest is None or config is None or self.admitted or self.cancelled:
+            raise ValueError("A new durable batch requires an input dataset")
+        self._bind_fenced_staging(batch, path)
+        raw = self._stage_inputs(batch, manifest, config)
+        durable_write(path, raw)
         return raw
+
+    def _bind_fenced_staging(self, batch: str, path: Path) -> None:
+        if self.fence_identity is None:
+            return
+        marker = _FENCED_STAGING + f"{batch}:{self.fence_identity}".encode()
+        if not path.exists():
+            durable_write(path, marker, private=True)
+        elif read_input(self.root, path.name, DEFAULT_LIMITS) != marker:
+            raise IntegrityError("Fenced input staging belongs to another batch")
 
     def _stage_inputs(
         self, batch: str, manifest: DatasetManifest, config: TransformConfig

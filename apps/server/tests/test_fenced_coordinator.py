@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Hans Valerie
 """Deterministic regression tests for conditional ownership and sealed admission."""
 
+import stat
 import sys
 from collections.abc import Sequence
 from dataclasses import replace
@@ -11,7 +12,7 @@ from typing import cast
 import pytest
 from PIL import Image
 
-from tachyron.processing import build_manifest
+from tachyron.processing import DatasetManifest, TransformConfig, build_manifest
 from tachyron.remote import wire
 from tachyron.remote.fenced import (
     FencedLedger,
@@ -138,6 +139,7 @@ def test_handoff_recovers_exact_lost_cas_and_never_reuses_active_generation(
     database.lost = phase
     first = database.open(tmp_path, _FIRST)
     first.admit(_BATCH, _SEAL, resume=False)
+    assert stat.S_IMODE(first.intent.stat().st_mode) == 0o600
     expected = Owner(1, _FIRST.operation, "", _SEAL, active=True)
     assert first.owner == expected
     assert Owner.decode(database.rows[-2]) == replace(expected, active=False)
@@ -207,3 +209,30 @@ def test_conditional_result_rejects_mixed_evidence() -> None:
     assert not _applied(_reply(False, False))
     with pytest.raises(wire.IndeterminateError, match="Inconsistent"):
         _applied(_reply(False, True))
+
+
+@_native_storage
+def test_interrupted_staging_resumes_only_with_same_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data, state = tmp_path / "source", tmp_path / "state"
+    data.mkdir()
+    state.mkdir()
+    Image.new("RGB", (4, 4), "blue").save(data / "sample.png")
+    manifest, config = build_manifest(data), wire.transform(wire.PIPELINE)
+    volume = Volume(state, fence_identity="original")
+
+    def interrupted(
+        _batch: str, _manifest: DatasetManifest, _config: TransformConfig
+    ) -> bytes:
+        raise OSError("Interrupted after binding the volume")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(volume, "_stage_inputs", interrupted)
+        with pytest.raises(OSError, match="after binding"):
+            volume.seal(_BATCH, manifest, config)
+    with pytest.raises(ValueError, match="Expecting value"):
+        Volume(state).seal(_BATCH, manifest, config)
+    with pytest.raises(ValueError, match="another batch"):
+        Volume(state, fence_identity="different").seal(_BATCH, manifest, config)
+    assert volume.seal(_BATCH, manifest, config)[0].sha256 == manifest.sha256

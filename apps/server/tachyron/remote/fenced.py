@@ -176,7 +176,7 @@ class FencedLedger:
                 raise OwnershipError(
                     "Reconcile the retained fenced handoff before replacing it"
                 )
-        durable_write(self.intent, requested)
+        durable_write(self.intent, requested, private=True)
 
     def _advance(
         self, batch: str, seal: str, current: Owner | None, retained: _RecordPair
