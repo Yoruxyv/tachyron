@@ -5,9 +5,10 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
@@ -120,6 +121,11 @@ def parse(
         help="Batch input directory or one stream input file for prepare.",
     )
     parser.add_argument("--topology", action="store_true")
+    parser.add_argument(
+        "--raw",
+        action="store_true",
+        help="Manage a stock raw batch or single-broker stream project.",
+    )
     parser.add_argument("--storage-fourth", action="store_true")
     parser.add_argument(
         "--env-file", type=Path, help="Explicit standalone interpolation file."
@@ -158,13 +164,24 @@ def parse(
         or (distributed and args.env_file is not None)
         or (args.action == "prepare" and (not distributed or args.input is None))
         or (args.action != "prepare" and args.input is not None)
+        or (
+            args.raw
+            and (
+                not distributed
+                or args.topology
+                or args.storage_fourth
+                or renewing
+                or rotating
+                or args.action == "open-dashboard"
+            )
+        )
     ):
         raise UsageError
     env_file = args.config_dir / "compose.env" if args.config_dir else args.env_file
     plan = deployment_selection(
         args.mode,
         args.project,
-        distributed,
+        distributed and not args.raw,
         args.topology,
         args.storage_fourth,
         env_file,
@@ -178,7 +195,12 @@ def parse(
         )
     if args.rollback:
         action = "rollback-certificates"
-    return action, plan, args.config_dir, args.input
+    return (
+        action,
+        replace(plan, raw_owned=True) if args.raw else plan,
+        args.config_dir,
+        args.input,
+    )
 
 
 @contextmanager
@@ -399,8 +421,9 @@ def check_running(
     docker: Docker, plan: Selection, args: list[str], env: dict[str, str]
 ) -> None:
     """Verify process health and access while leaving workload admission to the operator."""
-    dashboard_health()
-    if plan.mode != "standalone":
+    if plan.dashboard:
+        dashboard_health()
+    if plan.observability:
         docker.deadline = monotonic() + 35
         verify_container_files(docker, args, env, plan)
         verify_operator(docker, args, env, plan.mode)
@@ -427,6 +450,9 @@ def start(plan: Selection) -> None:
         args, env = compose_command(plan, settings)
         key = ownership.selection_key(docker, plan, args, model, before)
         ownership.reserve(path, key)
+        if plan.raw_owned:
+            start_raw(docker, plan, model, settings, key)
+            return
         start_stack(docker, args, env)
         docker.deadline = monotonic() + 35
         current = ownership.observe(docker, plan, model, args, env)
@@ -450,7 +476,12 @@ def start(plan: Selection) -> None:
 
 
 def run_lifecycle_step(
-    docker: Docker, args: list[str], env: dict[str, str], step: Literal["stop", "start"]
+    docker: Docker,
+    args: list[str],
+    env: dict[str, str],
+    step: Literal["stop", "start"],
+    *,
+    services: Sequence[str] = (),
 ) -> None:
     """Use Compose ordering and grace periods while keeping all existing resources."""
     if docker.context is None:
@@ -459,7 +490,7 @@ def run_lifecycle_step(
         )
     try:
         result = subprocess.run(  # noqa: S603 -- Fixed operations on the verified Compose invocation.
-            [docker.executable, "--context", docker.context, *args, step],
+            [docker.executable, "--context", docker.context, *args, step, *services],
             cwd=ROOT,
             env=env,
             timeout=START_TIMEOUT,
@@ -557,7 +588,13 @@ class OwnedDeployment:
         self, operation: Literal["stop", "start"], current: ownership.Observation
     ) -> None:
         ownership.require_exclusive_volumes(self.docker, self.model, current.containers)
-        run_lifecycle_step(self.docker, self.args, self.env, operation)
+        if self.plan.raw_owned and operation == "start":
+            services = sorted(set(self.model["services"]) - ownership.RAW_TOOLS)
+            run_lifecycle_step(
+                self.docker, self.args, self.env, operation, services=services
+            )
+        else:
+            run_lifecycle_step(self.docker, self.args, self.env, operation)
 
 
 def resolve_selection(
@@ -585,6 +622,43 @@ def verify_selection(
             "The engine, checkout, Compose selection or private configuration changed. Use the original deployment settings.",
         )
     return owned
+
+
+def start_raw(
+    docker: Docker, plan: Selection, model: Model, settings: ComposeSettings, key: str
+) -> None:
+    """Create idle stock tools and record complete ownership before starting workloads."""
+    from scripts.compose_backup import docker_operation  # noqa: PLC0415 -- Shares launcher selection helpers.
+
+    args, env = compose_command(plan, settings)
+    docker_operation(
+        docker,
+        [*args, "create", "--no-recreate", "--build"],
+        env=env,
+        timeout=START_TIMEOUT,
+    )
+    docker.deadline = monotonic() + 35
+    current = ownership.observe(docker, plan, model, args, env)
+    if (
+        current.phase != "stopped"
+        or ownership.selection_key(
+            docker, plan, args, model, fingerprint(plan, settings)
+        )
+        != key
+    ):
+        raise PreflightError(
+            "deployment-partial",
+            "Raw startup was not confirmed as the recorded stopped selection.",
+        )
+    receipt = ownership.receipt_path(plan.project)
+    ownership.complete(receipt, key, current.resources)
+    transition_owned(
+        "resume",
+        verify_selection(
+            docker, plan, {"selection": key, "resources": current.resources}
+        ),
+        current,
+    )
 
 
 def stop_owned(
@@ -633,7 +707,7 @@ def resume_owned(
     """Revalidate after a stop, then start the recorded services if needed."""
     if current.phase == "running":
         return
-    if restarting:
+    if restarting and deployment.plan.dashboard:
         check_resume_port(current)
     inputs = fingerprint(deployment.plan, deployment.settings)
     if deployment.receipt["selection"] != ownership.selection_key(
@@ -654,7 +728,8 @@ def transition_owned(
         check_resume(
             deployment.docker, deployment.plan, deployment.settings, deployment.model
         )
-        check_resume_port(current)
+        if deployment.plan.dashboard:
+            check_resume_port(current)
     if fingerprint(deployment.plan, deployment.settings) != deployment.inputs:
         raise PreflightError(
             "compose-config", "Compose inputs changed during lifecycle checks."
@@ -686,6 +761,7 @@ def describe_owned(current: ownership.Observation) -> None:
 def lifecycle(action: str, plan: Selection) -> None:
     """Dispatch read-only status and owned lifecycle requests."""
     path = ownership.receipt_path(plan.project)
+    ownership.require_recovery_authority(path)
     renewing = action in {
         "renew-certificates",
         "renew-compromised",
@@ -755,7 +831,18 @@ def lifecycle(action: str, plan: Selection) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one explicit launcher operation with sanitized outcomes."""
     try:
-        action, plan, root, source = parse(argv)
+        requested = tuple(sys.argv[1:] if argv is None else argv)
+        if requested and requested[0] in {
+            "capture-distributed",
+            "retire-distributed",
+            "restore-distributed",
+            "activate-distributed",
+        }:
+            from scripts.compose_recovery import execute  # noqa: PLC0415 -- Offline distributed recovery only.
+
+            execute(requested)
+            return 0
+        action, plan, root, source = parse(requested)
         if root is not None and action in {"prepare", "start", "resume", "restart"}:
             from scripts.deployment_config import prepare, verify_bundle  # noqa: PLC0415 -- TLS tooling is distributed-only.
 

@@ -249,6 +249,14 @@ def require_no_rotation(receipt: Path) -> None:
 def require_no_transition(receipt: Path) -> None:
     require_no_rotation(receipt)
     require_no_renewal(receipt)
+    require_recovery_authority(receipt)
+
+
+def require_recovery_authority(receipt: Path) -> None:
+    """Apply distributed recovery holds to all launcher operations."""
+    from scripts.recovery_authority import require_active  # noqa: PLC0415 -- Recovery shares protected records.
+
+    require_active(receipt)
 
 
 def require_no_renewal(receipt: Path) -> None:
@@ -432,24 +440,38 @@ class Observation:
     startup_failed: bool = False
 
 
-def phase(rows_: list[Model]) -> Phase:
-    """Treat the stream initializer as a successful one-shot service."""
-    if all(
-        (row["State"] == "exited" and row["ExitCode"] == 0)
-        if row["Service"] == "stream-init"
-        else row["State"] == "running" and row["Health"] in {"", "healthy"}
-        for row in rows_
+RAW_BATCH_JOBS = {"coordinator", "worker1", "worker2"}
+RAW_TOOLS = {"producer", "operator"}
+
+
+def _service_ready(row: Model, completed_batch: bool) -> bool:
+    if row["Service"] == "stream-init":
+        return row["State"] == "exited" and row["ExitCode"] == 0
+    if (
+        completed_batch
+        and row["Service"] in RAW_BATCH_JOBS
+        and row["State"] == "exited"
     ):
+        return row["ExitCode"] == 0
+    return row["State"] == "running" and row["Health"] in {"", "healthy"}
+
+
+def phase(rows_: list[Model], completed_batch: bool = False) -> Phase:
+    """Treat the stream initializer as a successful one-shot service."""
+    if all(_service_ready(row, completed_batch) for row in rows_):
         return "running"
     if all(row["State"] in {"exited", "created"} for row in rows_):
         return "stopped"
     return "partial"
 
 
-def startup_failed(service: Model) -> bool:
+def startup_failed(service: Model, completed_batch: bool = False) -> bool:
     """Identify a service that cannot complete post-start readiness."""
     state = service["State"]
-    if service["Service"] == "stream-init" and state == "exited":
+    if state == "exited" and (
+        service["Service"] == "stream-init"
+        or (completed_batch and service["Service"] in RAW_BATCH_JOBS)
+    ):
         return service["ExitCode"] != 0
     return (
         state in {"dead", "exited", "paused", "removing"}
@@ -496,12 +518,14 @@ def observe(
         networks = network_identifiers(
             docker, expected_names(model, "networks"), containers
         )
+        active = _workload_services(plan, services)
+        completed_batch = plan.raw_owned and plan.mode == "batch"
         return Observation(
             digest([identifiers, [volumes, networks]]),
-            phase(services),
+            phase(active, completed_batch),
             published,
             containers,
-            any(startup_failed(service) for service in services),
+            any(startup_failed(service, completed_batch) for service in active),
         )
     except PreflightError:
         raise
@@ -517,6 +541,19 @@ def observe(
             "deployment-inventory",
             "Could not verify all project containers, networks and persistent volumes.",
         ) from None
+
+
+def _workload_services(plan: Selection, services: list[Model]) -> list[Model]:
+    if not plan.raw_owned or plan.mode != "stream":
+        return services
+    if any(
+        row["Service"] in RAW_TOOLS and row["State"] not in {"exited", "created"}
+        for row in services
+    ):
+        raise PreflightError(
+            "deployment-conflict", "A retained stream tool container is active."
+        )
+    return [row for row in services if row["Service"] not in RAW_TOOLS]
 
 
 def scoped_states(docker: Docker, project: str) -> tuple[int, int, int, int]:

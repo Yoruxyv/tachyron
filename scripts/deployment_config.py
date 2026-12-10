@@ -318,7 +318,9 @@ def manifest(plan: Selection, payload: bytes) -> dict[str, object]:
     }
 
 
-def prepare(root: Path, plan: Selection, source: Path) -> None:
+def prepare(
+    root: Path, plan: Selection, source: Path, *, batch_identity: str | None = None
+) -> None:
     """Provision once, with a completion marker written after private setup succeeds."""
     root = private_root(root)
     if root.exists():
@@ -352,7 +354,7 @@ def prepare(root: Path, plan: Selection, source: Path) -> None:
         "cassandra": ["db1", "db2", "db3"],
     }
     if image is None:
-        workload = str(uuid4())
+        workload = batch_identity or str(uuid4())
         values.update(
             TACHYRON_BATCH_ID=workload,
             TACHYRON_BATCH_INPUT=source.as_posix(),

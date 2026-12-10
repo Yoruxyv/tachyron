@@ -66,6 +66,7 @@ class Selection:
     topology: bool
     fourth: bool
     env_file: Path | None
+    raw_owned: bool = False
 
     @property
     def files(self) -> tuple[Path, ...]:
@@ -316,7 +317,8 @@ def compose_command(
     flags, stored_env = settings
     args = ["compose", "--project-directory", str(ROOT), "-p", plan.project, *flags]
     env = stored_env.copy()
-    profiles = plan.profiles + (("stream-tools",) if stream_tools else ())
+    tools = stream_tools or (plan.raw_owned and plan.mode == "stream")
+    profiles = plan.profiles + (("stream-tools",) if tools else ())
     env["COMPOSE_PROFILES"] = ",".join(profiles)
     for file in plan.files[:1] if base else plan.files:
         args.extend(("-f", str(file)))
@@ -373,6 +375,8 @@ def model_services(model: Model, plan: Selection) -> Model:
     }[plan.mode]
     expected |= {"dashboard"} if plan.dashboard else set()
     expected |= {"db4"} if plan.fourth else set()
+    if plan.raw_owned and plan.mode == "stream":
+        expected |= {"producer", "operator"}
     if set(services) != expected:
         raise PreflightError(
             "compose-model",
