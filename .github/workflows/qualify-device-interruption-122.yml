@@ -1,0 +1,44 @@
+name: Qualify disposable device mapper for storage interruption
+on:
+  push:
+    branches: [test/qualify-device-interruption-122]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Qualify only a new file-backed device
+        shell: bash
+        run: |
+          set -euo pipefail
+          kit="$GITHUB_WORKSPACE/.github/validation/device-io-122"
+          evidence="$RUNNER_TEMP/tach122-evidence"
+          mkdir -m 700 "$evidence"
+          cp "$kit"/{protocol.md,qualify.py} "$evidence/"
+          cp "$GITHUB_WORKSPACE/.github/workflows/qualify-device-interruption-122.yml" "$evidence/"
+          printf '%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$ImageVersion" > "$evidence/revisions.txt"
+          token="$GITHUB_RUN_ID-$(openssl rand -hex 8)"
+          root="$RUNNER_TEMP/tach122-$token"
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
+          mkdir -m 700 "$root"
+          sudo -n python3 -I "$kit/qualify.py" "$root" "$token" > "$evidence/qualification.json"
+      - name: Seal the evidence
+        id: seal
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/tach122-evidence"
+          sha256sum -- * > SHA256SUMS.txt
+      - name: Retain the prerequisite result
+        if: always() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: device-qualification-122-${{ github.run_id }}
+          path: ${{ runner.temp }}/tach122-evidence
+          retention-days: 14
+          if-no-files-found: error
