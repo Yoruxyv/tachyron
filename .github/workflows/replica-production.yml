@@ -1,0 +1,76 @@
+name: Replicated committed results production acceptance
+
+on:
+  push:
+    branches: [test/result-replica-production-7c32f14]
+
+permissions:
+  contents: read
+
+jobs:
+  batch-storage:
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [grayscale, rgb]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    env:
+      LANE: ${{ matrix.lane }}
+      PRODUCT_SHA: 7c32f140bf7bc642092493cccbd8cf2a8f6a5bae
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Initialize private evidence and fixture parent
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/replicated-results/evidence"
+          echo "EVIDENCE=$RUNNER_TEMP/replicated-results/evidence" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 7c32f140bf7bc642092493cccbd8cf2a8f6a5bae
+          path: product
+          persist-credentials: false
+      - name: Qualify native ACL tools
+        run: |
+          if ! command -v setfacl >/dev/null || ! command -v getfacl >/dev/null; then
+            sudo -n apt-get -qq update
+            sudo -n apt-get -qq install --no-install-recommends acl
+          fi
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.11.32'
+          python-version: '3.13'
+          enable-cache: false
+      - name: Prepare locked application fixture tools
+        working-directory: product
+        run: uv sync --locked --project apps/server --extra dev
+      - name: Exercise production replicas, fenced publication and verified exports
+        working-directory: product
+        timeout-minutes: 20
+        run: |
+          umask 077
+          PYTHONPATH="$PWD" timeout --signal=INT --kill-after=90s 18m \
+            apps/server/.venv/bin/python ../harness/.github/validation/replicated-results/replica_host.py
+      - name: Seal sanitized evidence
+        if: always()
+        working-directory: harness
+        run: |
+          mkdir -p "$EVIDENCE"
+          cp .github/validation/replicated-results/*.py .github/workflows/replica-production.yml "$EVIDENCE/"
+          git rev-parse HEAD > "$EVIDENCE/workflow-revision.txt"
+          cd "$EVIDENCE"
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+      - name: Retain evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: replicated-results-production-${{ matrix.lane }}
+          path: ${{ env.EVIDENCE }}
+          retention-days: 14
+          if-no-files-found: error
