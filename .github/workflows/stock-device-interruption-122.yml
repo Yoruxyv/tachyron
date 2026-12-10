@@ -1,0 +1,72 @@
+name: Test stock publication during isolated result-device EIO
+on:
+  push:
+    branches: [test/stock-device-interruption-122-direct-witness]
+permissions:
+  contents: read
+jobs:
+  storage:
+    if: github.repository == 'Yoruxyv/tachyron' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [batch, stream]
+    env:
+      PRODUCT_SHA: 7e6aba9257d0287b1a07ab50c986d7a9695078d6
+      RAW_SHA: 54d6ec9a03b4fac005d9af80b02c21e1bc8cb0e4
+      LANE: ${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          path: product
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.RAW_SHA }}
+          path: raw
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.11.32'
+          enable-cache: false
+      - name: Run one isolated device experiment
+        working-directory: product
+        timeout-minutes: 27
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
+          evidence="$RUNNER_TEMP/tach122-evidence"
+          mkdir -m 700 "$evidence"
+          kit="$GITHUB_WORKSPACE/harness/.github/validation/device-io-122"
+          cp "$kit"/{protocol.md,campaign.py,qualify.py,direct_check.py,gate.py,probe.py} "$evidence/"
+          cp "$GITHUB_WORKSPACE/harness/.github/workflows/stock-device-interruption-122.yml" "$evidence/"
+          printf '%s\n' "$PRODUCT_SHA" "$GITHUB_SHA" "$RAW_SHA" "$GITHUB_RUN_ID" "$LANE" "$ImageVersion" > "$evidence/revisions.txt"
+          command -v setfacl
+          uv sync --locked --project apps/server --extra dev
+          RAW_CHECKOUT="$GITHUB_WORKSPACE/raw" PYTHONPATH="$PWD" timeout --signal=INT --kill-after=55s 24m \
+            apps/server/.venv/bin/python "$kit/campaign.py"
+      - name: Seal bounded evidence
+        id: seal
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/tach122-evidence"
+          test -z "$(find . -maxdepth 1 -type f -size +250000c -print)"
+          ! grep -l 'PRIVATE KEY-----' ./*.json 2>/dev/null | grep -q .
+          sha256sum -- * > SHA256SUMS.txt
+      - name: Retain each lane separately
+        if: always() && steps.seal.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: device-io-122-${{ matrix.lane }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/tach122-evidence
+          retention-days: 14
+          if-no-files-found: error
