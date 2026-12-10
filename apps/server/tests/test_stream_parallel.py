@@ -224,6 +224,8 @@ def test_cancel_joins_live_jobs_before_releasing_owner(
             await wait(lambda: all(flag.is_set() for flag in started))
             job.cancel()
             await wait(fixture.stop.is_set)
+            job.cancel()
+            await asyncio.sleep(0)
             assert not job.done()
         finally:
             release.set()

@@ -2,6 +2,7 @@
 """Own two raw stream delivery permits under a single consumer lifetime."""
 
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from threading import Event as StopEvent
 from typing import TypeVar
@@ -122,7 +123,7 @@ async def _duplicate(
         return
     except BaseException:
         stop.set()
-        await _join({reading}, propagate=False)
+        await _join({reading})
         raise
     if stop.is_set():
         return
@@ -157,22 +158,24 @@ async def _job(
         raise
 
 
-async def _join(jobs: set[asyncio.Task[_T]], *, propagate: bool) -> None:
-    # Canceling the caller must never cancel a to_thread wrapper or release
-    # the surrounding ledger and directory guards before the thread returns.
+async def _join(jobs: set[asyncio.Task[_T]]) -> list[_T | BaseException]:
+    # Shielding preserves ownership until each worker thread has actually returned.
     joined = asyncio.gather(*jobs, return_exceptions=True)
-    interrupted = False
-    while not joined.done():
-        try:
-            await asyncio.shield(joined)
-        except asyncio.CancelledError:
-            interrupted = True
-    if interrupted:
-        raise asyncio.CancelledError
-    if propagate:
-        for result in joined.result():
-            if isinstance(result, BaseException):
-                raise result
+    try:
+        return await asyncio.shield(joined)
+    except asyncio.CancelledError:
+        while not joined.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(joined)
+        raise
+
+
+def _raise_job_failure(results: list[BaseException | None]) -> None:
+    failure = next(
+        (result for result in results if isinstance(result, BaseException)), None
+    )
+    if failure is not None:
+        raise failure
 
 
 def _retire(held: dict[int, _Held]) -> None:
@@ -252,8 +255,8 @@ async def consume_two(
                 await _schedule(msg, held, slots, state, ledger, stop)
     except BaseException:
         stop.set()
-        await _join({item.job for item in held.values()}, propagate=False)
+        await _join({item.job for item in held.values()})
         raise
     else:
         stop.set()
-        await _join({item.job for item in held.values()}, propagate=True)
+        _raise_job_failure(await _join({item.job for item in held.values()}))
