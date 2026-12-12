@@ -104,10 +104,19 @@ confirms reachability and liveness. For distributed workloads, check
 authenticated access, dependency availability and worker participation after
 explicit workload admission. [Readiness checks](docs/deployment-preflight.md#readiness-after-startup)
 
-For standalone, choose **Experiments → Import folder** after startup. Confirm a
-folder containing only PNG and JPEG images, then start a **Manual** run to see
-worker observations. To check the **Benchmark** workflow, enable **Quick test**
-and set measured repetitions to 1.
+For standalone, use a folder of PNG or JPEG images. If you need sample input,
+[create the two-image example](docs/processing.md#reproducible-example) before
+starting the API. After startup, finish or skip **Quick Start** and open
+**Experiments → Import folder**. Review the included files, check the confirmation
+box, and submit the import. Wait for **Dataset registered**.
+
+Choose **Manual** to process the images once and check acknowledged outcomes in
+the [Live Worker Monitor](docs/operational-telemetry.md#live-worker-monitor). To
+check the **Benchmark** workflow, enable **Quick test** and set measured
+repetitions to 1. After it completes, open **History**, select the saved run, and
+choose **Compare this run**. If the benchmark reports insufficient capacity,
+select fewer workers or free memory before retrying.
+[Read the comparison](docs/dashboard.md#read-a-comparison)
 
 #### Native setup
 

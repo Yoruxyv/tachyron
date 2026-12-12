@@ -67,8 +67,8 @@ the existing sampler does not establish how many workers executed tasks.
 
 Use `tachyron-benchmark run --include-sequential`, set
 `"include_sequential": true` in a benchmark job, or select **Compare with
-sequential execution and verify outputs** in Benchmark settings. Set optional
-worker counts as usual. The default pool matrix is 1/2/4/8. The direct
+sequential execution** in Benchmark settings. Set optional worker counts as usual.
+The default pool matrix is 1/2/4/8. The direct
 configuration has `workers: 0` in artifacts and runs on the calling process
 through `run_sequential`. It uses the same manifest, transform, output layout
 and processing safeguards as the spawned pools. The custom comparison
