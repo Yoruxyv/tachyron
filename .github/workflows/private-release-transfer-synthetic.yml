@@ -1,4 +1,3 @@
-
 name: Test private release asset transfer
 on:
   workflow_dispatch:
