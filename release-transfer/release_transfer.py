@@ -469,19 +469,16 @@ def transfer(client: GitHub, target: Target, root: Path, packet: Packet) -> None
         local_file(root, entry)
     client.destination(target)
     assets = client.assets(target)
-    if packet.name.casefold() in assets:
-        require(
-            all(entry.name.casefold() in assets for entry in entries),
-            "existing packet marker has missing payload assets",
-        )
+    to_upload = [entry for entry in entries if entry.name.casefold() not in assets]
+    require(
+        packet.name.casefold() not in assets or not to_upload,
+        "existing packet marker has missing payload assets",
+    )
     # Check conflicts before adding a file. The marker is always written last.
-    for entry in entries:
-        existing = assets.get(entry.name.casefold())
-        if existing is not None:
-            verify_body(client, checked_asset(entry, existing), entry)
-    for entry in entries:
-        if entry.name.casefold() in assets:
-            continue
+    existing_entries = [entry for entry in entries if entry.name.casefold() in assets]
+    for entry in existing_entries:
+        verify_body(client, checked_asset(entry, assets[entry.name.casefold()]), entry)
+    for entry in to_upload:
         remote = client.upload(target, entry, local_file(root, entry))
         verify_body(client, checked_asset(entry, remote), entry)
     client.destination(target)
