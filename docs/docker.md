@@ -52,9 +52,9 @@ endpoint through the proxy. Liveness alone does not establish worker capacity.
 3. Choose **Adaptive** and check the recorded decision. The default policy needs
    at least 576 images for calibration trials. A smaller workload can run with
    the fallback configuration. [Calibration budgets](adaptive-execution.md#preflight-and-progressive-budgets)
-4. For a quick **Benchmark**, enable **Tiny functional test**, use one measured
-   repetition, and choose direct sequential execution with 1 and 2 pool workers
-   in the custom comparison. Review output parity and the saved benchmark.
+4. For a quick **Benchmark**, enable **Quick test** and use one measured
+   repetition. Choose the **1 / 2** preset and enable **Compare with sequential
+   execution**. Review output parity and the saved benchmark.
 
 The tiny comparison checks the workflow. Use the
 [benchmark methodology](benchmarking.md) for a performance study.
