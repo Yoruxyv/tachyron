@@ -78,6 +78,55 @@ applicable check. Exclude any component whose rights, license text, or
 required source delivery remain unresolved. Keep #109 open until the final
 shipped artifacts are independently qualified.
 
+## Generate SBOM sidecars
+
+Run the generator from the checkout that produced the staged candidate. It
+writes a CycloneDX JSON file next to each input as
+`<artifact filename>.cdx.json`. Keep those pairs together. Compare the
+component SHA-256 with `sha256sum` of the file before distribution.
+
+```sh
+python3 scripts/release_sbom.py package staging/tachyron-0.1.0-py3-none-any.whl
+python3 scripts/release_sbom.py package staging/tachyron-0.1.0.tar.gz
+python3 scripts/release_sbom.py dashboard staging/tachyron-web-0.1.0.zip --version 0.1.0
+python3 scripts/release_sbom.py image staging/dashboard-linux-amd64.tar --syft syft
+```
+
+- **Python archives.** The generator reads wheel `METADATA` or sdist
+  `PKG-INFO`. Declared requirements, including extras and markers, appear
+  as properties because these archives do not carry the separately installed
+  libraries. Compare them against the staged package metadata. Record exact
+  direct and transitive versions for each qualified install profile separately.
+- **Dashboard.** Stage the built browser tree as a ZIP with `notices/` at its
+  root. The generator takes JS identities from Vite's emitted report, checks
+  them against the build's npm lockfile, and adds Tailwind and Vite for their
+  embedded CSS and helper code. Check the report against the emitted chunks.
+  Build and test dependencies with no shipped output are excluded. Remote
+  fonts, public assets and components without report metadata require manual
+  review.
+- **Images.** Use [Syft 1.57.2](https://github.com/anchore/syft/releases/tag/v1.57.2)
+  and verify its release download before use. Pass the staged single-platform
+  OCI archive for every shipped platform and image role. This covers standalone
+  API, dashboard, worker, coordinator, stream and observability when shipped.
+  With Buildx, stage using `--platform linux/amd64 --provenance=false
+--output type=oci,dest=staging/<role>-linux-amd64.tar` with the appropriate
+  Dockerfile and target. The scanner inspects the final filesystem and
+  records its own version. The sidecar also records the OCI platform manifest
+  digest. For a multi-platform release, retain the published index digest
+  with the per-platform sidecars and verify that it references their recorded
+  manifests. Export the exact candidate manifests if using a registry as staging.
+- **Image reconciliation.** Compare detected Python and Debian or Alpine
+  versions against the installed-package records in
+  `/usr/share/doc/tachyron/`. For the dashboard image, reconcile the browser
+  inventory against the files in `/usr/share/nginx/html/` and retain that
+  evidence alongside the image sidecar. Review statically linked and vendored
+  code, assets without metadata, and superseded files in lower layers
+  separately. Builder-only tools and upstream Cassandra and NATS are outside
+  the final filesystem inventory.
+
+Keep the release commit, build tool versions and reconciliation findings with
+the sidecars. If an artifact changes, regenerate and verify its sidecar.
+
 ## Image security remediation
 
 The Python base applies only the signed Debian trixie-security snapshot of
