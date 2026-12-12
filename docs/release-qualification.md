@@ -82,14 +82,24 @@ shipped artifacts are independently qualified.
 
 The Python base applies only the signed Debian trixie-security snapshot of
 `20261209T000000Z`. Its glibc packages are `2.41-12+deb13u6` and its OpenSSL
-packages are `3.5.10-1~deb13u1`. The Nginx 1.30.9 Alpine base provides
+packages are `3.5.10-1~deb13u1`. The Debian `libzstd1` package is
+`1.5.7+dfsg-1+deb13u1`. The Nginx 1.30.9 Alpine base provides
 OpenSSL `3.5.10-r0` and libxml2 `2.13.9-r5`. The dashboard installs exact
 signed Alpine 3.24 pins for zlib `1.4-r0` and the three BusyBox packages at
 `1.37.0-r32`. The independent advisory results describe package versions.
 Assess reachable code paths separately for the actual deployment profile.
 [Debian glibc](https://security-tracker.debian.org/tracker/CVE-2026-136270) ·
 [Debian OpenSSL](https://security-tracker.debian.org/tracker/CVE-2026-107493) ·
+[Debian zstd](https://security-tracker.debian.org/tracker/CVE-2026-124851) ·
 [Alpine zlib](https://security.alpinelinux.org/vuln/CVE-2026-4738).
+
+Inspect lower layers for inherited copies of `libzstd1`. Inventory Pillow's
+private zstd library separately and verify its exact build and patch status.
+The image decoder checks content against its PNG and JPEG allowlist even for
+recognized filename extensions. Preserve that restriction when assessing TIFF
+codec reachability. For the Debian shadow finding, check for the affected `uidmap`
+helpers as well as packages built from shadow, such as `login.defs`.
+[Debian shadow](https://security-tracker.debian.org/tracker/CVE-2026-135901).
 
 After approval, stage the replacement source archive, wheel and sdist once.
 Keep the same locked Python resolutions and verify the new `uv_build` pin
