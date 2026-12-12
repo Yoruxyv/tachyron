@@ -637,6 +637,22 @@ def test_malformed_and_unsupported_content_fails_without_outputs(
     assert [p.name for p in result.output_dir.iterdir()] == ["run.json"]
 
 
+def test_tiff_content_named_png_is_rejected_before_publication(tmp_path: Path) -> None:
+    """Reject TIFF at the PNG and JPEG decoding boundary regardless of suffix."""
+    dataset = tmp_path / "input"
+    dataset.mkdir()
+    with Image.new("RGB", (2, 2)) as image:
+        image.save(dataset / "image.png", format="TIFF")
+
+    result = run_sequential(
+        build_manifest(dataset), tmp_path / "run", TransformConfig()
+    )
+
+    assert result.failed == 1
+    assert result.outcomes[0].error_code == "invalid_image"
+    assert [path.name for path in result.output_dir.iterdir()] == ["run.json"]
+
+
 def test_rgb_color_key_transparency_uses_white_background(tmp_path: Path) -> None:
     """Check rgb color key transparency uses white background.
 
