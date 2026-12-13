@@ -22,8 +22,8 @@ JPEGs at 256 × 256 output with direct sequential execution and pools of 1,
 ## Quickstart
 
 Install Git and check out the source. Run the startup commands from the
-repository root. Keep loopback port 8000 free. The native dashboard also uses
-port 5173.
+repository root. Keep loopback port 8000 free. The native dashboard uses
+port 5173 by default.
 
 ```sh
 git clone https://github.com/Yoruxyv/tachyron.git
@@ -32,11 +32,11 @@ cd tachyron
 
 ### Dashboard users
 
-| Startup path                        | Requirements                                                                                                                               | Dashboard |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------- |
-| Native standalone                   | CPython 3.11–3.14, uv 0.13.4, Node.js 24.18.0 or later in the 24.x series, and npm 11                                                      | Port 5173 |
-| Standalone Compose                  | CPython 3.11 or newer for launcher or preflight commands, plus a local Docker Engine 28+ in Linux mode with the Compose v2 or newer plugin | Port 8000 |
-| Managed Distributed Batch or Stream | CPython 3.11 or newer, uv 0.13.4, and a local Linux x86-64 Docker engine with the same Docker and Compose minimums                         | Port 8000 |
+| Startup path                        | Requirements                                                                                                                               | Dashboard            |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
+| Native standalone                   | CPython 3.11–3.14, uv 0.13.4, Node.js 24.18.0 or later in the 24.x series, and npm 11                                                      | Port 5173 by default |
+| Standalone Compose                  | CPython 3.11 or newer for launcher or preflight commands, plus a local Docker Engine 28+ in Linux mode with the Compose v2 or newer plugin | Port 8000            |
+| Managed Distributed Batch or Stream | CPython 3.11 or newer, uv 0.13.4, and a local Linux x86-64 Docker engine with the same Docker and Compose minimums                         | Port 8000            |
 
 Use the checkout's exact [uv version](https://github.com/astral-sh/uv/releases/tag/0.13.4).
 On Windows, use `npm.cmd` if PowerShell blocks the npm script. On Linux,
@@ -52,9 +52,10 @@ Run this in an interactive terminal.
 python -m scripts.compose_launch quick
 ```
 
-- **Standalone (native)** installs locked API and frontend dependencies, starts
-  both processes, and opens the browser after readiness checks. Press Ctrl+C in
-  the launch terminal to stop both processes.
+- **Standalone (native)** installs locked API and frontend dependencies, selects
+  the first available dashboard port from 5173, 4174, and 4173, starts both
+  processes, and opens the browser after readiness checks. Press Ctrl+C in the
+  launch terminal to stop both processes.
 - **Distributed Batch** prompts for a dataset folder. **Distributed Stream**
   prompts for one approved image. Each creates a fresh managed Compose project
   and a private configuration directory under your home directory, then opens
@@ -197,6 +198,10 @@ grayscale PNGs. The distributed workspace shows workload outcomes, active
 worker sessions, committed participation, verified downloads, and evidence
 exports. Its diagnostic views cover observed topology, RPC, storage, broker
 activity in Stream, task recovery, and performance.
+
+Stock Distributed Batch accepts up to 1,000 images and 512 MiB of combined
+compressed input. Network communication and task coordination add overhead,
+so a distributed run can take longer than a standalone run on the same workload.
 
 | Mode                   | Admit and verify a workload                                                                                                                                                                                                                                                                                                                                                              |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
