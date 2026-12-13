@@ -78,6 +78,73 @@ applicable check. Exclude any component whose rights, license text, or
 required source delivery remain unresolved. Keep #109 open until the final
 shipped artifacts are independently qualified.
 
+## Generate SBOM sidecars
+
+Use the shared release generator with its locked development dependencies.
+It validates [CycloneDX 1.6 JSON](https://cyclonedx.org/schema/bom-1.6.schema.json)
+using the offline schemas shipped by the CycloneDX Python library. Use the
+npm lockfile from the candidate's source revision for dashboard artifacts.
+Record the candidate and generator commits separately when reviewing archived
+inputs.
+
+```sh
+uv run --locked --project apps/server python -m scripts.release_sbom package staging/tachyron-0.1.0-py3-none-any.whl
+uv run --locked --project apps/server python -m scripts.release_sbom package staging/tachyron-0.1.0.tar.gz
+uv run --locked --project apps/server python -m scripts.release_sbom source staging/tachyron-source.tar --version 0.1.0
+uv run --locked --project apps/server python -m scripts.release_sbom dashboard staging/tachyron-web-0.1.0.zip --version 0.1.0
+uv run --locked --project apps/server python -m scripts.release_sbom image staging/dashboard-linux-amd64.tar --syft syft
+```
+
+The default sidecar is `<artifact filename>.cdx.json` next to the input.
+For sealed staging, pass `--output review/<artifact filename>.cdx.json`
+with an existing review directory. Use private local temporary storage with
+room for a copy of the largest artifact. The generator scans the copy,
+checks the input identity and SHA-256 again, and atomically replaces the
+sidecar after validation. A failed attempt leaves any previous sidecar
+intact. Recheck the artifact SHA-256 before using a previous sidecar or
+distributing a pair. The artifact digest is in `metadata.component.hashes`.
+The sidecars record actual Python, schema-validator, and applicable Syft
+versions and describe inventory limits.
+
+- **Python archives.** The generator reads the wheel `METADATA` or sdist
+  `PKG-INFO`. It records declared requirements, including extras and markers,
+  as properties. Reconcile exact direct and transitive versions against each
+  installed profile. Hash-bound requirements exports are supporting inputs.
+  Review native, statically linked, and vendored contents independently.
+- **Generic source archives.** Use a TAR or ZIP with regular files and an
+  explicit release version. The sidecar lists archived file paths and their
+  SHA-256 digests. Compare the entries to the release tree. Identify vendored
+  sources, build and development inputs, and source with missing provenance.
+  Use the installed or built artifacts to establish runtime dependency versions.
+- **Dashboard.** Stage the built browser tree as a ZIP with `notices/` at its
+  root. The generator checks JS identities from Vite's emitted report against
+  the build's npm lockfile, records that lockfile's SHA-256, and records Tailwind
+  and Vite for embedded CSS and helper code. Check the report against emitted
+  chunks. Review remote fonts, public assets, and components absent from
+  the report. Build and test dependencies with no shipped output are excluded.
+- **Images.** Verify the distribution of
+  [Syft 1.57.2](https://github.com/anchore/syft/releases/tag/v1.57.2) before use.
+  Supply a single-platform OCI archive for each shipped role and platform.
+  With Buildx, use `--platform linux/amd64 --provenance=false --output type=oci,dest=<path>`
+  with the appropriate Dockerfile and target. The generator verifies SHA-256
+  descriptors for the manifest, config, and compressed layer blobs before
+  scanning the final filesystem. The subject carries the OCI manifest digest
+  separately from the archive digest. For multi-platform publishing, retain
+  the index digest and verify its references to the per-platform manifests.
+- **Image reconciliation.** Compare detected Python and Debian or Alpine
+  versions against the installed-package records in
+  `/usr/share/doc/tachyron/`. Check the base image identity, inherited layers,
+  compressed layer order and config diff IDs. Review lower-layer files
+  hidden by later layers, shared and statically linked native code, vendored
+  libraries, and packages with unavailable metadata. For the dashboard
+  image, compare the browser inventory against `/usr/share/nginx/html/`.
+  Record build-only tools and separately pulled Cassandra and NATS in
+  their applicable build or deployment inventories.
+
+Retain the build tool versions, component reconciliation and unresolved gaps
+with each sidecar. A schema-valid sidecar still requires comparison against
+the actual distributed bytes and supporting evidence.
+
 ## Image security remediation
 
 The Python base applies only the signed Debian trixie-security snapshot of
