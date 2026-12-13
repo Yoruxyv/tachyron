@@ -145,6 +145,7 @@ test('keeps keyboard focus in the current route across operator access changes',
   ).toBeVisible();
   await expect(heading).toBeFocused();
 
+  await page.getByText('Advanced: enter an operator token').click();
   await input.fill(fixtureToken);
   await submit.press('Enter');
   await expect(lock).toBeVisible();
