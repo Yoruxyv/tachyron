@@ -224,13 +224,11 @@ function SessionViews({
   snapshot,
   token,
   lost,
-  lock,
 }: {
   readonly view: DiagnosticView;
   readonly snapshot: Snapshot;
   readonly token: string;
   readonly lost: boolean;
-  readonly lock: () => void;
 }) {
   const controlsVisible =
     (view === 'overview' && snapshot.mode === 'batch') ||
@@ -244,7 +242,7 @@ function SessionViews({
           observation.
         </output>
       )}
-      <EvidenceScope snapshot={snapshot} lost={lost} lock={lock} />
+      <EvidenceScope snapshot={snapshot} lost={lost} />
       {view === 'overview' && <WorkloadOverview snapshot={snapshot} />}
       <div hidden={!controlsVisible}>
         <ClusterControls snapshot={snapshot} canControl={!lost} token={token} />
@@ -293,7 +291,6 @@ function OperatorWorkspace({
       snapshot={snapshot}
       token={token}
       lost={lost}
-      lock={() => changeCredential('')}
     />
   );
 }

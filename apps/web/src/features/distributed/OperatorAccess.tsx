@@ -14,10 +14,11 @@ export function OperatorAccess({
   const [value, setValue] = useState('');
   return (
     <section className="card distributed-panel">
-      <h2>Distributed workspace locked</h2>
+      <h2>Distributed access unavailable</h2>
       <p>
-        A refresh or an explicit lock clears access in this tab. In a terminal
-        on the deployment host, open the Tachyron repository folder and run:
+        This tab has no valid operator session. It may have expired, or this
+        browser could not restore it. In a terminal on the deployment host, open
+        the Tachyron repository folder and run:
       </p>
       <QuickLaunchCommand />
       <p>

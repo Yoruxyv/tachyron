@@ -23,7 +23,7 @@ describe('distributed workspace', () => {
     render(<DistributedWorkspace />);
     expect(
       await screen.findByRole('heading', {
-        name: 'Distributed workspace locked',
+        name: 'Distributed access unavailable',
       }),
     ).toBeVisible();
     expect(

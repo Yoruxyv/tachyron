@@ -76,8 +76,8 @@ and mutual trust checks already in preflight. Generated leaves are valid for
 
 The dashboard operator token is written to `operator.token` in the private
 directory. On deployments with grant support, use the launcher to open the
-Distributed workspace without copying the token. Manual entry remains available.
-The dashboard keeps the token in page memory. For stream, broker credentials are
+Distributed workspace without copying the token. Manual entry is available under
+**Advanced** for recovery. For stream, broker credentials are
 separate from the dashboard token and scope each identity to its own reply
 inbox and the broker subjects it needs.
 
@@ -183,8 +183,23 @@ uv run --locked --project apps/server --extra dev python -m scripts.compose_laun
 The launcher verifies the ownership receipt, loopback publication, and that the
 gateway reaches the owned API process. It opens the default browser with a
 single-use grant that expires after 60 seconds. The browser removes the grant
-from the address bar and keeps the exchanged operator token in page memory.
-After a refresh or explicit lock, run the command again, or run
+from the address bar. The managed loopback dashboard keeps a scoped access
+credential in page memory. It stores a non-extractable signing key in
+origin-scoped IndexedDB and an identifier in the tab's session storage. The
+operator token stays on the server for the managed session flow.
+
+A refresh proves possession of the browser key using a single-use, 15-second
+challenge and replaces the page credential. A session expires after 30 minutes
+or after five minutes without authenticated requests. Opening the dashboard
+with a new launcher grant replaces the previous session. One managed session is
+active per API process. API restart and
+operator-token replacement invalidate access and restoration. The loopback
+HTTP service uses explicit authorization headers and same-origin request
+checks. Nothing in this flow authorizes a browser that lacks a valid grant or
+proof. Another process running in the same browser origin, or script execution
+inside the dashboard origin, is outside this protection boundary.
+
+If restoration fails, run the launcher again or run
 `python -m scripts.compose_launch quick` and choose **Reopen a managed
 dashboard**. Supply the same private configuration folder printed at startup.
 The launcher opens a new authenticated tab using that deployment's owned

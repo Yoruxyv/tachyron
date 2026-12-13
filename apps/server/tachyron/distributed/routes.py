@@ -4,6 +4,7 @@
 from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
+from re import fullmatch
 from secrets import compare_digest
 from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Protocol, cast
@@ -51,10 +52,47 @@ def _running_preview(request: Request) -> "Preview":
     return preview
 
 
-def _preview(request: Request, *, onboarding_hint: bool = False) -> "Preview":
+_MANAGED_HOST = "127.0.0.1:8000"
+_MANAGED_ORIGIN = "http://" + _MANAGED_HOST
+
+
+def _managed_request(request: Request, *, require_origin: bool = False) -> bool:
+    origin = request.headers.get("origin")
+    return (
+        request.headers.get("host") == _MANAGED_HOST
+        and (origin == _MANAGED_ORIGIN or (origin is None and not require_origin))
+        and request.headers.get("sec-fetch-site") in {None, "same-origin"}
+    )
+
+
+def _current_operator(preview: "Preview") -> bytes | None:
+    try:
+        token = read_operator_token(preview.config.operator_token_file)
+    except (OSError, ValueError):
+        token = b""
+    if token and compare_digest(sha256(token).digest(), preview.operator_key):
+        return token
+    preview.dashboard_grant.session.revoke()
+    return None
+
+
+def _preview(
+    request: Request, *, onboarding_hint: bool = False, managed: bool = True
+) -> "Preview":
     preview = _running_preview(request)
     supplied = request.headers.getlist("authorization")
-    if len(supplied) != 1 or not preview.authorized(supplied[0]):
+    authorized = len(supplied) == 1 and (
+        preview.authorized(supplied[0])
+        or (
+            managed
+            and _managed_request(
+                request, require_origin=request.method not in {"GET", "HEAD"}
+            )
+            and preview.dashboard_grant.session.authorized(supplied[0])
+            and _current_operator(preview) is not None
+        )
+    )
+    if not authorized:
         headers = {**_HEADERS, "WWW-Authenticate": "Bearer"}
         if onboarding_hint and not supplied:
             headers["X-Tachyron-Deployment-Mode"] = preview.config.mode
@@ -82,7 +120,7 @@ def dashboard_target(request: Request) -> JSONResponse:
 @router.post("/dashboard-grant")
 def issue_dashboard_grant(request: Request) -> JSONResponse:
     """Issue a single-use handoff only for the authenticated, verified target."""
-    preview = _preview(request)
+    preview = _preview(request, managed=False)
     if request.headers.getlist("x-tachyron-dashboard-target") != [
         _dashboard_target(preview)
     ]:
@@ -92,20 +130,68 @@ def issue_dashboard_grant(request: Request) -> JSONResponse:
 
 @router.post("/dashboard-grant/redeem")
 def redeem_dashboard_grant(request: Request) -> JSONResponse:
-    """Exchange a live grant for the current operator token in page memory."""
+    """Exchange a live grant for managed access or legacy in-memory access."""
     preview = _running_preview(request)
     if request.headers.get("origin") != "http://" + request.headers["host"]:
         raise HTTPException(403, "request_forbidden", headers=_HEADERS)
+    keys = request.headers.getlist("x-tachyron-session-key")
+    key = None
+    if keys:
+        if not _managed_request(request, require_origin=True):
+            raise HTTPException(403, "request_forbidden", headers=_HEADERS)
+        if len(keys) != 1 or not fullmatch("[0-9a-f]{64}", keys[0]):
+            raise HTTPException(400, "invalid_session_key", headers=_HEADERS)
+        key = bytes.fromhex(keys[0])
     supplied = request.headers.getlist("authorization")
     if len(supplied) != 1 or not preview.dashboard_grant.consume(supplied[0]):
         raise HTTPException(401, "dashboard_grant_refused", headers=_HEADERS)
-    try:
-        token = read_operator_token(preview.config.operator_token_file)
-    except (OSError, ValueError):
-        raise HTTPException(401, "dashboard_grant_refused", headers=_HEADERS) from None
-    if not compare_digest(sha256(token).digest(), preview.operator_key):
+    token = _current_operator(preview)
+    if token is None:
         raise HTTPException(401, "dashboard_grant_refused", headers=_HEADERS)
+    if key is not None:
+        identifier, access = preview.dashboard_grant.session.start(key)
+        return JSONResponse({"token": access, "session": identifier}, headers=_HEADERS)
+    preview.dashboard_grant.session.revoke()
     return JSONResponse({"token": token.decode("ascii")}, headers=_HEADERS)
+
+
+def _session_request(request: Request) -> tuple["Preview", str]:
+    if not _managed_request(request, require_origin=True):
+        raise HTTPException(403, "request_forbidden", headers=_HEADERS)
+    preview = _running_preview(request)
+    identifiers = request.headers.getlist("x-tachyron-session")
+    if (
+        len(identifiers) != 1
+        or not fullmatch("[0-9a-f]{32}", identifiers[0])
+        or _current_operator(preview) is None
+    ):
+        raise HTTPException(401, "dashboard_session_refused", headers=_HEADERS)
+    return preview, identifiers[0]
+
+
+@router.post("/dashboard-session/challenge")
+def dashboard_session_challenge(request: Request) -> JSONResponse:
+    """Begin a one-time restoration exchange for an existing browser session."""
+    preview, identifier = _session_request(request)
+    nonce = preview.dashboard_grant.session.challenge(identifier)
+    if nonce is None:
+        raise HTTPException(401, "dashboard_session_refused", headers=_HEADERS)
+    return JSONResponse({"nonce": nonce}, headers=_HEADERS)
+
+
+@router.post("/dashboard-session/restore")
+def dashboard_session_restore(request: Request) -> JSONResponse:
+    """Replace the page credential only after proof of browser-key possession."""
+    preview, identifier = _session_request(request)
+    proofs = request.headers.getlist("x-tachyron-session-proof")
+    if len(proofs) != 1 or not fullmatch("[0-9a-f]{64}", proofs[0]):
+        raise HTTPException(401, "dashboard_session_refused", headers=_HEADERS)
+    access = preview.dashboard_grant.session.restore(
+        identifier, bytes.fromhex(proofs[0])
+    )
+    if access is None:
+        raise HTTPException(401, "dashboard_session_refused", headers=_HEADERS)
+    return JSONResponse({"token": access}, headers=_HEADERS)
 
 
 def _node_resources(preview: "Preview") -> list[dict[str, object]]:
