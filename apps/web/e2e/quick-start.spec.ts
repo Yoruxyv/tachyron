@@ -100,7 +100,15 @@ test('remembers Skip and Escape, supports replay, and preserves an experiment dr
   await expect(dialog).toHaveCount(0);
   await page.goto('/#cluster/overview');
   await expect(
-    page.getByRole('heading', { name: 'Distributed preview is disabled' }),
+    page.getByRole('heading', {
+      name: 'This dashboard is connected to Standalone',
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Copy command' }),
+  ).toBeVisible();
+  await expect(
+    page.getByText('python -m scripts.compose_launch quick'),
   ).toBeVisible();
   await expect(
     page.getByRole('link', { name: 'Deployment setup guide' }),
@@ -153,7 +161,9 @@ for (const [mode, action, guide] of [
     );
     await dialog.getByRole('button', { name: 'Finish' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByLabel('Operator token')).toBeVisible();
+    await expect(
+      page.getByText('python -m scripts.compose_launch quick'),
+    ).toBeVisible();
     await expect(page).toHaveURL(/#cluster\/workers$/u);
     await page.reload();
     await expect(dialog).toHaveCount(0);

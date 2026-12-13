@@ -2,6 +2,27 @@
   padding: var(--space-5, 1.25rem);
 }
 
+.distributed-setup code {
+  overflow-wrap: anywhere;
+}
+
+.distributed-setup ol,
+.distributed-setup ul {
+  padding-inline-start: 1.5rem;
+}
+
+.distributed-setup ol {
+  list-style: decimal;
+}
+
+.distributed-setup ul {
+  list-style: disc;
+}
+
+.distributed-setup li + li {
+  margin-top: 0.5rem;
+}
+
 .distributed-panel > :first-child {
   margin-top: 0;
 }

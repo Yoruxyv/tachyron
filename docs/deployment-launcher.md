@@ -145,6 +145,33 @@ For stream, set the selection to the original stream project, private directory
 and topology flag. For a customized standalone project, repeat its original
 `--project` and `--env-file` flags. Use the same local engine and checkout.
 
+### Quick Launch
+
+Run `python -m scripts.compose_launch quick` from the checkout with Python
+3.11 or newer. Standalone installs the locked API and frontend dependencies
+and runs both processes in the current terminal. It checks the API, the proxy
+and the frontend before opening the browser. Press Ctrl+C to stop both.
+
+Batch and Stream check the Docker context, engine and port 8000. Batch asks for
+a grayscale image folder. Stream asks for one image of at most 1 MiB. Quick
+Launch creates a fresh managed project and a private configuration directory
+under your home directory, then opens the dashboard using the existing managed
+browser grant. Keep the printed project and directory for `status`,
+`open-dashboard` or `stop` with the same `--mode`, `--project` and
+`--config-dir` options as the new deployment. The workloads and stored data
+remain specific to each deployment.
+
+To switch modes, stop the local standalone API from its original terminal
+or stop the current managed deployment with its original launcher options.
+All modes use loopback port 8000 for the API or managed gateway. Then run Quick
+Launch again and choose the new mode. An accessible Docker engine can still
+have uncertain network capacity. If Docker confirms address-pool exhaustion,
+review local bridge allocations or choose an engine with available capacity.
+If startup fails after creating the project, keep the private directory and
+receipt and inspect the project with `status` before trying again. A healthy
+dashboard and authenticated API indicate access. Check the Workers and
+Cassandra views, and Stream for JetStream, before admitting a workload.
+
 ### Open the managed dashboard
 
 With the batch or stream deployment running, reuse its original selection:
@@ -157,8 +184,11 @@ The launcher verifies the ownership receipt, loopback publication, and that the
 gateway reaches the owned API process. It opens the default browser with a
 single-use grant that expires after 60 seconds. The browser removes the grant
 from the address bar and keeps the exchanged operator token in page memory.
-Refresh or close the page and run the command again. Token rotation and API
-restart invalidate outstanding grants.
+After a refresh or explicit lock, run the command again, or run
+`python -m scripts.compose_launch quick` and choose **Reopen a managed
+dashboard**. Supply the same private configuration folder printed at startup.
+The launcher opens a new authenticated tab using that deployment's owned
+gateway. Token rotation and API restart invalidate outstanding grants.
 
 Both the running dashboard and API images must support grants. An older
 deployment can still use manual token entry. The command leaves its receipt and

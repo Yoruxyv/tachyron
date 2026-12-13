@@ -23,9 +23,10 @@ for (const width of [1440, 390, 320]) {
         location.hash = fragment;
       }, grouped);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(heading);
-      await expect(
-        page.locator('.desktop-navigation [aria-current="page"]'),
-      ).toHaveAttribute('href', `#${legacy}`);
+      const current = page.locator('.desktop-navigation [aria-current="page"]');
+      await expect(current).toHaveAttribute('href', `#${legacy}`);
+      await expect(current).toHaveCSS('background-color', 'rgb(48, 48, 48)');
+      await expect(current).toHaveCSS('box-shadow', 'none');
       await page.evaluate((fragment) => {
         location.hash = fragment;
       }, legacy);

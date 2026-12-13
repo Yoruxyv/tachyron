@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { QuickLaunchCommand } from './QuickLaunchCommand';
+
 export function OperatorAccess({
   enter,
   rejected,
@@ -12,11 +14,17 @@ export function OperatorAccess({
   const [value, setValue] = useState('');
   return (
     <section className="card distributed-panel">
-      <h2>Distributed operator access</h2>
+      <h2>Distributed workspace locked</h2>
       <p>
-        Run the launcher’s <code>open-dashboard</code> command with your
-        original deployment options to open an unlocked tab. Run it again after
-        refreshing the page, or enter the operator token below.
+        A refresh or an explicit lock clears access in this tab. In a terminal
+        on the deployment host, open the Tachyron repository folder and run:
+      </p>
+      <QuickLaunchCommand />
+      <p>
+        Choose <strong>Reopen a managed dashboard</strong> and enter the private
+        configuration folder printed at startup. The launcher opens a fresh
+        authenticated tab. If you know the original project options, use{' '}
+        <code>open-dashboard</code> with those options.
       </p>
       {rejected && <output>The server refused the operator token.</output>}
       {replaced && (
@@ -24,29 +32,32 @@ export function OperatorAccess({
           Deployment changed. Unlock the current workspace to continue.
         </output>
       )}
-      <form
-        className="distributed-controls"
-        onSubmit={(event) => {
-          event.preventDefault();
-          enter(value);
-        }}
-      >
-        <label>
-          <span>Operator token</span>
-          <input
-            type="password"
-            autoComplete="off"
-            minLength={32}
-            maxLength={128}
-            required
-            value={value}
-            onChange={(event) => setValue(event.target.value)}
-          />
-        </label>
-        <button type="submit" className="primary">
-          Unlock workspace
-        </button>
-      </form>
+      <details>
+        <summary>Advanced: enter an operator token</summary>
+        <form
+          className="distributed-controls"
+          onSubmit={(event) => {
+            event.preventDefault();
+            enter(value);
+          }}
+        >
+          <label>
+            <span>Operator token</span>
+            <input
+              type="password"
+              autoComplete="off"
+              minLength={32}
+              maxLength={128}
+              required
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+            />
+          </label>
+          <button type="submit" className="primary">
+            Unlock workspace
+          </button>
+        </form>
+      </details>
     </section>
   );
 }

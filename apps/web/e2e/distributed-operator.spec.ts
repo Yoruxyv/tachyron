@@ -75,6 +75,11 @@ test('redeems a launcher grant once and locks again on refresh', async ({
 
   await page.reload();
   await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByText('python -m scripts.compose_launch quick'),
+  ).toBeVisible();
+  await expect(page.getByLabel('Operator token')).toBeHidden();
+  await page.getByText('Advanced: enter an operator token').click();
   await expect(page.getByLabel('Operator token')).toBeVisible();
   await expect(page.getByText('open-dashboard', { exact: true })).toBeVisible();
 
@@ -132,6 +137,7 @@ test('keeps keyboard focus in the current route across operator access changes',
     name: 'Lock distributed workspace',
   });
 
+  await page.getByText('Advanced: enter an operator token').click();
   await input.fill('rejected-browser-fixture-token'.repeat(2));
   await submit.press('Enter');
   await expect(
@@ -145,15 +151,22 @@ test('keeps keyboard focus in the current route across operator access changes',
   await expect(heading).toBeFocused();
 
   await lock.press('Enter');
-  await expect(input).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Copy command' }),
+  ).toBeVisible();
+  await expect(input).toBeHidden();
   await expect(heading).toBeFocused();
+  await page.getByText('Advanced: enter an operator token').click();
   await expect(input).toHaveValue('');
 
   await input.fill(fixtureToken);
   await submit.press('Enter');
   await lock.focus();
   permitted = false;
-  await expect(input).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Copy command' }),
+  ).toBeVisible();
+  await expect(input).toBeHidden();
   await expect(lock).toHaveCount(0);
   await expect(heading).toBeFocused();
   await expect(page).toHaveURL(/#cluster\/workers$/u);
