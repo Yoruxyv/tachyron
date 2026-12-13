@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const batchSummary = {
   version: 1,
@@ -163,63 +163,80 @@ test('keeps keyboard focus in the current route across operator access changes',
   await expect(page).toHaveURL(/#cluster\/workers$/u);
 });
 
+const managedOrigin = 'http://127.0.0.1:8000';
+const sessionPath = managedOrigin + '/api/distributed/v1';
+const restoreFixture = {
+  identifier: '1'.repeat(32),
+  nonce: '2'.repeat(64),
+  grant: 'a'.repeat(43),
+  initial: 'b'.repeat(43),
+  resumed: 'c'.repeat(43),
+};
+
+/** Route each managed endpoint to its own handler, with a separate static fallback. */
+async function mockManagedSession(page: Page, baseURL: string | undefined) {
+  const { identifier, nonce, grant, initial, resumed } = restoreFixture;
+  const session = {
+    key: '',
+    registrations: 0,
+    accepted: initial,
+    restores: 0,
+    expired: false,
+  };
+  await page.route(managedOrigin + '/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const response = await route.fetch({ url: new URL(path, baseURL).href });
+    await route.fulfill({ response });
+  });
+  await page.route(sessionPath + '/dashboard-grant/redeem', async (route) => {
+    session.registrations += 1;
+    const headers = route.request().headers();
+    expect(headers.authorization).toBe('Bearer ' + grant);
+    session.key = headers['x-tachyron-session-key'] ?? '';
+    expect(session.key).toMatch(/^[0-9a-f]{64}$/);
+    await route.fulfill({ json: { token: initial, session: identifier } });
+  });
+  await page.route(
+    sessionPath + '/dashboard-session/challenge',
+    async (route) => {
+      expect(route.request().headers()['x-tachyron-session']).toBe(identifier);
+      await route.fulfill(
+        session.expired ? { status: 401, json: {} } : { json: { nonce } },
+      );
+    },
+  );
+  await page.route(
+    sessionPath + '/dashboard-session/restore',
+    async (route) => {
+      const proof = createHmac('sha256', Buffer.from(session.key, 'hex'))
+        .update(['tachyron-dashboard-restore-v1', identifier, nonce].join(':'))
+        .digest('hex');
+      expect(route.request().headers()['x-tachyron-session-proof']).toBe(proof);
+      session.restores += 1;
+      session.accepted = resumed;
+      await route.fulfill({ json: { token: resumed } });
+    },
+  );
+  await page.route(sessionPath + '/summary', async (route) => {
+    const authorized =
+      route.request().headers().authorization === 'Bearer ' + session.accepted;
+    await route.fulfill(
+      authorized ? { json: batchSummary } : { status: 401, json: {} },
+    );
+  });
+  return session;
+}
+
 test('restores a managed tab with a non-extractable key and recovers after expiry', async ({
   page,
   baseURL,
 }) => {
-  const origin = 'http://127.0.0.1:8000';
-  const identifier = '1'.repeat(32);
-  const nonce = '2'.repeat(64);
-  const grant = 'a'.repeat(43);
-  const initial = 'b'.repeat(43);
-  const resumed = 'c'.repeat(43);
-  let key = '';
-  let registrations = 0;
-  let accepted = initial;
-  let restores = 0;
-  let expired = false;
-
-  // Route every request to the managed origin through the test fixture.
-  await page.route(origin + '/**', async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    const headers = request.headers();
-    if (path.endsWith('/dashboard-grant/redeem')) {
-      registrations += 1;
-      expect(headers.authorization).toBe('Bearer ' + grant);
-      key = headers['x-tachyron-session-key'] ?? '';
-      expect(key).toMatch(/^[0-9a-f]{64}$/);
-      await route.fulfill({ json: { token: initial, session: identifier } });
-    } else if (path.endsWith('/dashboard-session/challenge')) {
-      expect(headers['x-tachyron-session']).toBe(identifier);
-      if (expired) await route.fulfill({ status: 401, json: {} });
-      else await route.fulfill({ json: { nonce } });
-    } else if (path.endsWith('/dashboard-session/restore')) {
-      expect(headers['x-tachyron-session-proof']).toBe(
-        createHmac('sha256', Buffer.from(key, 'hex'))
-          .update(
-            ['tachyron-dashboard-restore-v1', identifier, nonce].join(':'),
-          )
-          .digest('hex'),
-      );
-      restores += 1;
-      accepted = resumed;
-      await route.fulfill({ json: { token: resumed } });
-    } else if (path.endsWith('/distributed/v1/summary')) {
-      if (headers.authorization === 'Bearer ' + accepted)
-        await route.fulfill({ json: batchSummary });
-      else await route.fulfill({ status: 401, json: {} });
-    } else {
-      const upstream = new URL(path, baseURL);
-      const response = await route.fetch({ url: upstream.href });
-      await route.fulfill({ response });
-    }
-  });
-
-  await page.goto(origin + '/open-dashboard#distributed?grant=' + grant);
+  const { identifier, grant, initial } = restoreFixture;
+  const session = await mockManagedSession(page, baseURL);
+  await page.goto(managedOrigin + '/open-dashboard#distributed?grant=' + grant);
   const controls = page.getByRole('heading', { name: 'Workload controls' });
   await expect(controls).toBeVisible();
-  await expect(page).toHaveURL(origin + '/#distributed');
+  await expect(page).toHaveURL(managedOrigin + '/#distributed');
   expect(
     await page.evaluate(() =>
       sessionStorage.getItem('tachyron.dashboard-session.v1'),
@@ -234,13 +251,13 @@ test('restores a managed tab with a non-extractable key and recovers after expir
 
   await page.reload();
   await expect(controls).toBeVisible();
-  expect(restores).toBe(1);
-  await page.goto(origin + '/#cluster/workers');
+  expect(session.restores).toBe(1);
+  await page.goto(managedOrigin + '/#cluster/workers');
   await expect(
     page.getByRole('region', { name: 'Evidence scope' }),
   ).toBeVisible();
-  expect(restores).toBe(1);
-  expired = true;
+  expect(session.restores).toBe(1);
+  session.expired = true;
   await page.reload();
   await expect(
     page.getByRole('heading', { name: 'Distributed access unavailable' }),
@@ -249,14 +266,14 @@ test('restores a managed tab with a non-extractable key and recovers after expir
     page.getByRole('button', { name: 'Copy command' }),
   ).toBeVisible();
   await expect(page.getByLabel('Operator token')).toBeHidden();
-  expect(restores).toBe(1);
+  expect(session.restores).toBe(1);
 
   await page.addInitScript(() => {
     Object.defineProperty(window.crypto, 'subtle', { value: undefined });
   });
-  await page.goto(origin + '/open-dashboard#distributed?grant=' + grant);
+  await page.goto(managedOrigin + '/open-dashboard#distributed?grant=' + grant);
   await expect(
     page.getByRole('heading', { name: 'Distributed access unavailable' }),
   ).toBeVisible();
-  expect(registrations).toBe(1);
+  expect(session.registrations).toBe(1);
 });
