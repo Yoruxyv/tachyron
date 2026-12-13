@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from scripts import deployment_ownership as ownership
 from scripts.compose_preflight import PreflightError
+from scripts.preflight_config import Model
 
 if TYPE_CHECKING:
     from scripts.compose_launch import OwnedDeployment
@@ -43,11 +44,24 @@ finally:
 """
 
 
+def _completed_batch_workers(rows: list[Model]) -> bool:
+    """Allow clean one-shot worker exits while the batch dashboard remains usable."""
+    return all(
+        (row["State"] == "running" and row["Health"] in {"", "healthy"})
+        or (
+            row["Service"] in {"worker1", "worker2"}
+            and row["State"] == "exited"
+            and row["ExitCode"] == 0
+        )
+        for row in rows
+    )
+
+
 def _owned_endpoints(
     deployment: "OwnedDeployment", current: ownership.Observation
 ) -> tuple[str, str]:
     """Resolve only the dashboard and API IDs in the observed receipt."""
-    if current.phase != "running" or not current.published:
+    if current.phase == "stopped" or not current.published:
         raise PreflightError(
             "dashboard-binding",
             "The owned deployment and its dashboard must be running.",
@@ -63,6 +77,13 @@ def _owned_endpoints(
         or not {"dashboard", backend} <= identifiers.keys()
     ):
         raise PreflightError("deployment-conflict", "Owned service identities changed.")
+    if current.phase != "running" and not (
+        deployment.plan.mode == "batch" and _completed_batch_workers(services)
+    ):
+        raise PreflightError(
+            "dashboard-binding",
+            "Keep the owned dashboard and API running. Check launcher status for stopped or unhealthy services.",
+        )
     return identifiers["dashboard"], identifiers[backend]
 
 

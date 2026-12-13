@@ -111,7 +111,7 @@ export const deploymentGuide = {
 const unlock: Step = {
   title: 'Unlock Distributed',
   notes: [
-    'For a running managed deployment with grant support, run open-dashboard with its original launcher options. Run it again after refreshing the page.',
+    'For a managed deployment, choose Reopen a managed dashboard in Quick Launch if your session cannot be restored. You can also run open-dashboard with the original launcher options.',
     'On an older deployment, open Distributed and enter the operator token from its private operator.token file.',
   ],
 };

@@ -6,11 +6,9 @@ import { measured } from './formatMeasurement';
 export function EvidenceScope({
   snapshot,
   lost,
-  lock,
 }: {
   readonly snapshot: Snapshot;
   readonly lost: boolean;
-  readonly lock: () => void;
 }) {
   const ledger =
     lost && snapshot.ledgerStatus === 'observed'
@@ -35,9 +33,6 @@ export function EvidenceScope({
           )}
         </p>
       </div>
-      <button type="button" onClick={lock}>
-        Lock distributed workspace
-      </button>
       <details className="distributed-evidence-id">
         <summary>Evidence identity and capture time</summary>
         <dl className="distributed-stats">

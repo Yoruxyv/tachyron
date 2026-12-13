@@ -5,7 +5,6 @@ import {
   type DistributedSummary as Snapshot,
 } from '@/api/distributed';
 import Select from '@/components/Select';
-import { deploymentGuide } from '@/features/quick-start/steps';
 import {
   diagnosticHref,
   diagnosticIds,
@@ -15,6 +14,7 @@ import {
 
 import { CassandraPanel } from './CassandraPanel';
 import { ClusterControls } from './ClusterControls';
+import { DistributedSetup } from './DistributedSetup';
 import { MatchedPerformancePanel } from './MatchedPerformancePanel';
 import { LatencyTable, NodeResources } from './MeasurementTables';
 import { ObservedRates } from './ObservedRates';
@@ -224,13 +224,11 @@ function SessionViews({
   snapshot,
   token,
   lost,
-  lock,
 }: {
   readonly view: DiagnosticView;
   readonly snapshot: Snapshot;
   readonly token: string;
   readonly lost: boolean;
-  readonly lock: () => void;
 }) {
   const controlsVisible =
     (view === 'overview' && snapshot.mode === 'batch') ||
@@ -244,7 +242,7 @@ function SessionViews({
           observation.
         </output>
       )}
-      <EvidenceScope snapshot={snapshot} lost={lost} lock={lock} />
+      <EvidenceScope snapshot={snapshot} lost={lost} />
       {view === 'overview' && <WorkloadOverview snapshot={snapshot} />}
       <div hidden={!controlsVisible}>
         <ClusterControls snapshot={snapshot} canControl={!lost} token={token} />
@@ -274,31 +272,18 @@ function OperatorWorkspace({
         replaced={replaced}
       />
     );
-  if (!snapshot) {
-    let title = 'Connecting to distributed API';
-    if (snapshot === null) title = 'Distributed preview is disabled';
-    if (lost) title = 'Distributed API unavailable';
+  if (snapshot === null) return <DistributedSetup />;
+  if (!snapshot)
     return (
       <section className="card distributed-panel">
-        <h2>{title}</h2>
-        <p>
-          {snapshot === null
-            ? 'Enable the distributed observability profile on the local server to open this workspace.'
-            : 'The dashboard checks the operator API for an observation.'}
-        </p>
-        {snapshot === null && (
-          <a
-            className="diagnostic-action"
-            href={deploymentGuide.href}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {deploymentGuide.label}
-          </a>
-        )}
+        <h2>
+          {lost
+            ? 'Distributed API unavailable'
+            : 'Connecting to distributed API'}
+        </h2>
+        <p>The dashboard checks the operator API for an observation.</p>
       </section>
     );
-  }
   return (
     <SessionViews
       key={snapshot.scope}
@@ -306,7 +291,6 @@ function OperatorWorkspace({
       snapshot={snapshot}
       token={token}
       lost={lost}
-      lock={() => changeCredential('')}
     />
   );
 }

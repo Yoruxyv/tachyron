@@ -17,8 +17,7 @@
     --shell-surface: #101216;
     --shell-header: #0f1115;
     --shell-divider: #262b32;
-    --shell-selected: #292d34;
-    --shell-selection-mark: #a7bdf5;
+    --shell-selected: #303030;
     --shell-sidebar-width: 238px;
     --shell-radius: 9px;
     scrollbar-color: #414850 #15181d;
@@ -233,7 +232,9 @@
   background: var(--shell-selected);
   color: #fafafb;
   font-weight: 600;
-  box-shadow: inset 2px 0 var(--shell-selection-mark);
+}
+.navigation a[aria-current='page']:hover {
+  background: #3a3a3a;
 }
 .activity-dot {
   width: 7px;
