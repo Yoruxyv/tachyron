@@ -35,6 +35,7 @@ from scripts.compose_preflight import (
     private_config,
     render,
     report,
+    report_bridge_capacity,
 )
 from scripts.dashboard_open import open_dashboard
 from scripts.preflight_config import ConfigError, Model, bind, disjoint_batch_dataset
@@ -86,7 +87,10 @@ def parse(
 ) -> tuple[str, Selection, Path | None, Path | None]:
     """Require an explicit action and constrain distributed flags to managed bundles."""
     parser = argparse.ArgumentParser(
-        description=__doc__, exit_on_error=False, allow_abbrev=False
+        description=__doc__,
+        epilog="Use python -m scripts.compose_launch quick for guided startup.",
+        exit_on_error=False,
+        allow_abbrev=False,
     )
     parser.add_argument(
         "action",
@@ -438,6 +442,7 @@ def start(plan: Selection) -> None:
         settings = interpolation(plan)
         before = fingerprint(plan, settings)
         model = check_startup(docker, plan, settings)
+        report_bridge_capacity(docker, len(model.get("networks", {})))
         report("PASS", "preflight", "Fresh startup prerequisites passed.")
         check_namespace(docker, plan, model)
         if fingerprint(plan, settings) != before:
@@ -857,6 +862,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run one explicit launcher operation with sanitized outcomes."""
     try:
         requested = tuple(sys.argv[1:] if argv is None else argv)
+        if requested == ("quick",):
+            from scripts.quick_launch import quick_launch  # noqa: PLC0415 -- Interactive startup only.
+
+            quick_launch()
+            return 0
         if requested and requested[0] in {
             "capture-distributed",
             "retire-distributed",

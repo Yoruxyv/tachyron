@@ -148,6 +148,54 @@ def test_open_dashboard_checks_binding_and_target_before_open(
         assert issued.args[-1] == target
 
 
+@pytest.mark.parametrize(
+    ("mode", "worker_exit", "gateway_state", "trusted", "allowed"),
+    [
+        ("batch", 0, "running", True, True),
+        ("batch", 1, "running", True, False),
+        ("batch", 0, "exited", True, False),
+        ("batch", 0, "running", False, False),
+        ("stream", 0, "running", True, False),
+    ],
+)
+def test_grant_after_batch_workers_exit(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    worker_exit: int,
+    gateway_state: str,
+    trusted: bool,
+    allowed: bool,
+) -> None:
+    """Allow a finished managed batch to reopen without weakening ownership checks."""
+    deployment = Mock()
+    deployment.plan.mode = mode
+    worker_id = "3" * 64
+    backend = "coordinator" if mode == "batch" else "consumer"
+    services: list[dict[str, object]] = [
+        {"Service": "dashboard", "ID": "1" * 64, "State": gateway_state, "Health": ""},
+        {"Service": backend, "ID": "2" * 64, "State": "running", "Health": "healthy"},
+        {
+            "Service": "worker1",
+            "ID": worker_id,
+            "State": "exited",
+            "ExitCode": worker_exit,
+        },
+    ]
+    monkeypatch.setattr(
+        launch.ownership, "listed_services", Mock(return_value=services)
+    )
+    receipt_ids = frozenset(("1" * 64, "2" * 64, worker_id if trusted else "4" * 64))
+    current = launch.ownership.Observation("resources", "partial", True, receipt_ids)
+    if allowed:
+        assert dashboard_open._owned_endpoints(deployment, current) == (
+            "1" * 64,
+            "2" * 64,
+        )
+    else:
+        with pytest.raises(preflight.PreflightError):
+            dashboard_open._owned_endpoints(deployment, current)
+
+
 def test_preflight_shares_interpolation_with_start(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

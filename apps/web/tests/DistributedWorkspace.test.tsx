@@ -21,13 +21,22 @@ describe('distributed workspace', () => {
       vi.fn().mockResolvedValue(new Response(null, { status: 401 })),
     );
     render(<DistributedWorkspace />);
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Distributed access unavailable',
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByText('python -m scripts.compose_launch quick'),
+    ).toBeVisible();
+    fireEvent.click(screen.getByText('Advanced: enter an operator token'));
     expect(await screen.findByLabelText('Operator token')).toHaveAttribute(
       'type',
       'password',
     );
     expect(screen.queryByRole('button', { name: 'Start consumer' })).toBeNull();
   });
-  it('offers setup when the preview is disabled', async () => {
+  it('identifies Standalone and explains how to switch modes', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
@@ -35,11 +44,52 @@ describe('distributed workspace', () => {
     render(<DistributedWorkspace />);
     expect(
       await screen.findByRole('heading', {
-        name: 'Distributed preview is disabled',
+        name: 'This dashboard is connected to Standalone',
       }),
     ).toBeVisible();
+    expect(
+      screen.getByText('python -m scripts.compose_launch quick'),
+    ).toBeVisible();
+    expect(screen.getByText(/Stop Standalone to free port 8000/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Start consumer' })).toBeNull();
   });
+
+  it.each([true, false])(
+    'reports when copying the launch command succeeds or fails (%s)',
+    async (success) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(new Response(null, { status: 404 })),
+      );
+      const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      const writeText = success
+        ? vi.fn().mockResolvedValue(undefined)
+        : vi.fn().mockRejectedValue(new Error('denied'));
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText },
+      });
+      try {
+        render(<DistributedWorkspace />);
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Copy command' }),
+        );
+        expect(
+          await screen.findByText(
+            success
+              ? 'Command copied.'
+              : 'Clipboard unavailable. Select and copy the command above.',
+          ),
+        ).toBeVisible();
+        expect(writeText).toHaveBeenCalledExactlyOnceWith(
+          'python -m scripts.compose_launch quick',
+        );
+      } finally {
+        if (original) Object.defineProperty(navigator, 'clipboard', original);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    },
+  );
 
   it('keeps unavailable task evidence distinct from broker counts', async () => {
     const fixture = {
@@ -132,6 +182,7 @@ it('keeps one authorized session across diagnostics and locks after a deployment
     }),
   );
   const app = render(<DistributedWorkspace />);
+  fireEvent.click(await screen.findByText('Advanced: enter an operator token'));
   const input = await screen.findByLabelText('Operator token');
   const token = 'fixture-token'.repeat(3);
   fireEvent.change(input, { target: { value: token } });

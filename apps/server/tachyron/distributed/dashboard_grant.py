@@ -7,6 +7,8 @@ from secrets import compare_digest, token_urlsafe
 from threading import Lock
 from time import monotonic
 
+from tachyron.distributed.dashboard_session import DashboardSession
+
 
 def read_operator_token(path: Path) -> bytes:
     """Read a bounded operator token from its private mount."""
@@ -26,6 +28,7 @@ class DashboardGrant:
     """Keep one outstanding grant digest per running operator API."""
 
     def __init__(self) -> None:
+        self.session = DashboardSession()
         self._lock = Lock()
         self._pending: tuple[bytes, float] | None = None
 

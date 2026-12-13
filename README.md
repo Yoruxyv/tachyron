@@ -118,6 +118,19 @@ choose **Compare this run**. If the benchmark reports insufficient capacity,
 select fewer workers or free memory before retrying.
 [Read the comparison](docs/dashboard.md#read-a-comparison)
 
+#### Quick Launch
+
+From the Tachyron checkout, run:
+
+```sh
+python -m scripts.compose_launch quick
+```
+
+Choose **Standalone**, **Distributed Batch**, or **Distributed Stream**.
+Standalone uses Python, uv, Node.js and npm locally. Batch and Stream use a
+supported local Docker engine and ask for the folder or image for that mode.
+[Quick Launch and switching modes](docs/deployment-launcher.md#quick-launch)
+
 #### Native setup
 
 Install Node.js 24.18.0 or later in the 24.x series and npm 11 alongside Python

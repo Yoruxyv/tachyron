@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { createHmac } from 'node:crypto';
+
+import { expect, test, type Page } from '@playwright/test';
 
 const batchSummary = {
   version: 1,
@@ -21,7 +23,7 @@ const batchSummary = {
   stream_inputs: [],
 };
 
-test('redeems a launcher grant once and locks again on refresh', async ({
+test('an older grant response returns to recovery on refresh', async ({
   page,
 }) => {
   const grant = 'a'.repeat(43);
@@ -47,7 +49,7 @@ test('redeems a launcher grant once and locks again on refresh', async ({
   });
 
   await page.goto(`/open-dashboard#distributed?grant=${grant}`);
-  const lock = page.getByRole('button', { name: 'Lock distributed workspace' });
+  const controls = page.getByRole('heading', { name: 'Workload controls' });
   const quickStart = page.getByRole('button', {
     name: 'Quick Start',
     exact: true,
@@ -57,7 +59,7 @@ test('redeems a launcher grant once and locks again on refresh', async ({
     name: 'Start the configured batch',
   });
 
-  await expect(lock).toBeVisible();
+  await expect(controls).toBeVisible();
   await quickStart.click();
   await dialog.getByRole('button', { name: 'Start Quick Start' }).click();
   await expect(batchStep).toBeFocused();
@@ -71,22 +73,27 @@ test('redeems a launcher grant once and locks again on refresh', async ({
   ).toBeFocused();
   await dialog.getByRole('button', { name: 'Finish' }).click();
   await expect(quickStart).toBeFocused();
-  await expect(lock).toBeVisible();
+  await expect(controls).toBeVisible();
 
   await page.reload();
   await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByText('python -m scripts.compose_launch quick'),
+  ).toBeVisible();
+  await expect(page.getByLabel('Operator token')).toBeHidden();
+  await page.getByText('Advanced: enter an operator token').click();
   await expect(page.getByLabel('Operator token')).toBeVisible();
   await expect(page.getByText('open-dashboard', { exact: true })).toBeVisible();
 
   await page.getByLabel('Operator token').fill(token);
   await page.getByRole('button', { name: 'Unlock workspace' }).click();
-  await expect(lock).toBeVisible();
+  await expect(controls).toBeVisible();
   await quickStart.click();
   await dialog.getByRole('button', { name: 'Start Quick Start' }).click();
   await expect(batchStep).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(quickStart).toBeFocused();
-  await expect(lock).toBeVisible();
+  await expect(controls).toBeVisible();
   expect(exchanges).toBe(1);
 });
 
@@ -128,10 +135,9 @@ test('keeps keyboard focus in the current route across operator access changes',
   });
   const input = page.getByLabel('Operator token');
   const submit = page.getByRole('button', { name: 'Unlock workspace' });
-  const lock = page.getByRole('button', {
-    name: 'Lock distributed workspace',
-  });
+  const scope = page.getByRole('region', { name: 'Evidence scope' });
 
+  await page.getByText('Advanced: enter an operator token').click();
   await input.fill('rejected-browser-fixture-token'.repeat(2));
   await submit.press('Enter');
   await expect(
@@ -139,22 +145,135 @@ test('keeps keyboard focus in the current route across operator access changes',
   ).toBeVisible();
   await expect(heading).toBeFocused();
 
+  await page.getByText('Advanced: enter an operator token').click();
   await input.fill(fixtureToken);
   await submit.press('Enter');
-  await expect(lock).toBeVisible();
+  await expect(scope).toBeVisible();
   await expect(heading).toBeFocused();
 
-  await lock.press('Enter');
-  await expect(input).toBeVisible();
-  await expect(heading).toBeFocused();
-  await expect(input).toHaveValue('');
-
-  await input.fill(fixtureToken);
-  await submit.press('Enter');
-  await lock.focus();
+  const details = scope.getByText('Evidence identity and capture time');
+  await details.focus();
   permitted = false;
-  await expect(input).toBeVisible();
-  await expect(lock).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Copy command' }),
+  ).toBeVisible();
+  await expect(input).toBeHidden();
+  await expect(scope).toHaveCount(0);
   await expect(heading).toBeFocused();
   await expect(page).toHaveURL(/#cluster\/workers$/u);
+});
+
+const managedOrigin = 'http://127.0.0.1:8000';
+const sessionPath = managedOrigin + '/api/distributed/v1';
+const restoreFixture = {
+  identifier: '1'.repeat(32),
+  nonce: '2'.repeat(64),
+  grant: 'a'.repeat(43),
+  initial: 'b'.repeat(43),
+  resumed: 'c'.repeat(43),
+};
+
+/** Route each managed endpoint to its own handler, with a separate static fallback. */
+async function mockManagedSession(page: Page, baseURL: string | undefined) {
+  const { identifier, nonce, grant, initial, resumed } = restoreFixture;
+  const session = {
+    key: '',
+    registrations: 0,
+    accepted: initial,
+    restores: 0,
+    expired: false,
+  };
+  await page.route(managedOrigin + '/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const response = await route.fetch({ url: new URL(path, baseURL).href });
+    await route.fulfill({ response });
+  });
+  await page.route(sessionPath + '/dashboard-grant/redeem', async (route) => {
+    session.registrations += 1;
+    const headers = route.request().headers();
+    expect(headers.authorization).toBe('Bearer ' + grant);
+    session.key = headers['x-tachyron-session-key'] ?? '';
+    expect(session.key).toMatch(/^[0-9a-f]{64}$/);
+    await route.fulfill({ json: { token: initial, session: identifier } });
+  });
+  await page.route(
+    sessionPath + '/dashboard-session/challenge',
+    async (route) => {
+      expect(route.request().headers()['x-tachyron-session']).toBe(identifier);
+      await route.fulfill(
+        session.expired ? { status: 401, json: {} } : { json: { nonce } },
+      );
+    },
+  );
+  await page.route(
+    sessionPath + '/dashboard-session/restore',
+    async (route) => {
+      const proof = createHmac('sha256', Buffer.from(session.key, 'hex'))
+        .update(['tachyron-dashboard-restore-v1', identifier, nonce].join(':'))
+        .digest('hex');
+      expect(route.request().headers()['x-tachyron-session-proof']).toBe(proof);
+      session.restores += 1;
+      session.accepted = resumed;
+      await route.fulfill({ json: { token: resumed } });
+    },
+  );
+  await page.route(sessionPath + '/summary', async (route) => {
+    const authorized =
+      route.request().headers().authorization === 'Bearer ' + session.accepted;
+    await route.fulfill(
+      authorized ? { json: batchSummary } : { status: 401, json: {} },
+    );
+  });
+  return session;
+}
+
+test('restores a managed tab with a non-extractable key and recovers after expiry', async ({
+  page,
+  baseURL,
+}) => {
+  const { identifier, grant, initial } = restoreFixture;
+  const session = await mockManagedSession(page, baseURL);
+  await page.goto(managedOrigin + '/open-dashboard#distributed?grant=' + grant);
+  const controls = page.getByRole('heading', { name: 'Workload controls' });
+  await expect(controls).toBeVisible();
+  await expect(page).toHaveURL(managedOrigin + '/#distributed');
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem('tachyron.dashboard-session.v1'),
+    ),
+  ).toBe(identifier);
+  expect(
+    await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+  ).not.toContain(initial);
+  await expect(
+    page.getByRole('button', { name: /lock distributed/i }),
+  ).toHaveCount(0);
+
+  await page.reload();
+  await expect(controls).toBeVisible();
+  expect(session.restores).toBe(1);
+  await page.goto(managedOrigin + '/#cluster/workers');
+  await expect(
+    page.getByRole('region', { name: 'Evidence scope' }),
+  ).toBeVisible();
+  expect(session.restores).toBe(1);
+  session.expired = true;
+  await page.reload();
+  await expect(
+    page.getByRole('heading', { name: 'Distributed access unavailable' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Copy command' }),
+  ).toBeVisible();
+  await expect(page.getByLabel('Operator token')).toBeHidden();
+  expect(session.restores).toBe(1);
+
+  await page.addInitScript(() => {
+    Object.defineProperty(window.crypto, 'subtle', { value: undefined });
+  });
+  await page.goto(managedOrigin + '/open-dashboard#distributed?grant=' + grant);
+  await expect(
+    page.getByRole('heading', { name: 'Distributed access unavailable' }),
+  ).toBeVisible();
+  expect(session.registrations).toBe(1);
 });
