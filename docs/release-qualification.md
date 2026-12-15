@@ -158,7 +158,8 @@ Assess reachable code paths separately for the actual deployment profile.
 [Debian glibc](https://security-tracker.debian.org/tracker/CVE-2026-136270) ·
 [Debian OpenSSL](https://security-tracker.debian.org/tracker/CVE-2026-107493) ·
 [Debian zstd](https://security-tracker.debian.org/tracker/CVE-2026-124851) ·
-[Alpine zlib](https://security.alpinelinux.org/vuln/CVE-2026-4738).
+[Alpine 3.24 security database](https://secdb.alpinelinux.org/v3.24/main.json)
+records the zlib fix for `CVE-2026-4738` under `1.4-r0`.
 
 Inspect lower layers for inherited copies of `libzstd1`. Inventory Pillow's
 private zstd library separately and verify its exact build and patch status.
