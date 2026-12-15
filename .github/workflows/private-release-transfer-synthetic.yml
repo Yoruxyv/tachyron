@@ -1,0 +1,48 @@
+name: Test private release asset transfer
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: private-release-transfer-synthetic
+  cancel-in-progress: false
+jobs:
+  synthetic:
+    if: >-
+      github.repository == 'Yoruxyv/tachyron' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.repository.private == false &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    environment: private-release-transfer-test
+    timeout-minutes: 10
+    env:
+      REVIEWED_WORKFLOW_COMMIT: ${{ vars.REVIEWED_WORKFLOW_COMMIT }}
+    steps:
+      - name: Require the exact approved source workflow commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" == "$REVIEWED_WORKFLOW_COMMIT" ]]
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Generate synthetic bytes only
+        id: fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(python3 release-transfer/synthetic_packet.py "$RUNNER_TEMP/synthetic-transfer")"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Verify private release transfer and one-time credential
+        env:
+          PRIVATE_RELEASE_TOKEN: ${{ secrets.PRIVATE_RELEASE_TEST_TOKEN }}
+          PRIVATE_RELEASE_TARGET: ${{ secrets.PRIVATE_RELEASE_TEST_TARGET }}
+          PRIVATE_RELEASE_ISSUANCE: ${{ secrets.PRIVATE_RELEASE_TEST_ISSUANCE }}
+          PACKET_SHA: ${{ steps.fixture.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 release-transfer/synthetic_proof.py "$RUNNER_TEMP/synthetic-transfer" "$PACKET_SHA"
